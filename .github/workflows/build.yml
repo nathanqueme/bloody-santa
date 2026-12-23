@@ -1,0 +1,62 @@
+name: build
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: { part: [Check, Test, Page] }
+    env:
+      BLOOD: "0.0.19"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/blood
+          key: blood-0.0.19-linux-x86_64
+      - name: Blood
+        run: |
+          if [ ! -x ~/blood/blood ]; then
+            base=https://github.com/anomalyco/blood/releases/download/v$BLOOD
+            curl -fsSLO $base/blood-$BLOOD-linux-x86_64.tar.gz
+            curl -fsSLO $base/SHA256SUMS.txt
+            grep "  blood-$BLOOD-linux-x86_64.tar.gz\$" SHA256SUMS.txt | sha256sum -c
+            mkdir -p ~/blood && tar -xzf blood-$BLOOD-linux-x86_64.tar.gz -C ~/blood
+          fi
+          echo "$HOME/blood" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        if: matrix.part == 'Page'
+        with:
+          path: ~/debs
+          key: clang-20-noble-1
+      - name: Clang
+        if: matrix.part == 'Page'
+        run: |
+          if ! ls ~/debs/clang-20_*.deb >/dev/null 2>&1; then
+            mkdir -p ~/debs/partial
+            opts="-o Acquire::http::Timeout=15 -o Acquire::Retries=4"
+            sudo sed -i 's#mirror+file:/etc/apt/apt-mirrors.txt#http://archive.ubuntu.com/ubuntu#; s#http://azure.archive.ubuntu.com#http://archive.ubuntu.com#' /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+            sudo apt-get $opts update -qq
+            sudo apt-get $opts install -y -qq --no-install-recommends --download-only -o Dir::Cache::archives=$HOME/debs clang-20 lld-20
+            sudo chown -R $USER ~/debs
+          fi
+          sudo dpkg -i ~/debs/*.deb >/dev/null
+      - name: Check
+        if: matrix.part == 'Check'
+        run: blood check --all-errors 2>&1 | tee check.txt; test ${PIPESTATUS[0]} -eq 0
+      - name: Test
+        if: matrix.part == 'Test'
+        env: { BLOOD_CC: clang-18 }
+        run: blood test --release --show-output
+      - name: Page
+        if: matrix.part == 'Page'
+        run: ./build.sh
+      - uses: actions/upload-artifact@v4
+        if: matrix.part == 'Page'
+        with: { name: page, path: dist, if-no-files-found: ignore }

@@ -1,0 +1,82 @@
+/// Vectors and orthonormal frames. `y` is up and `z` is the way the sled points.
+namespace santa
+
+@derive(Copy)
+pub struct V3 {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn V3.scale(a: V3, k: f32) -> V3 { v3(a.x * k, a.y * k, a.z * k) }
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn V3.cross(a: V3, b: V3) -> V3 { v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+pub fn V3.len(a: V3) -> f32 { std.f32.sqrt(a.dot(a)) }
+pub fn V3.mix(a: V3, b: V3, t: f32) -> V3 { a.add(b.sub(a).scale(t)) }
+/// Unit vector, or `or` when there is no direction to speak of.
+pub fn V3.unit(a: V3, or: V3) -> V3 {
+    let l = a.len()
+    if l < 0.00001 { or } else { a.scale(1.0 / l) }
+}
+
+pub const UP: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+pub const ZERO: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+
+@derive(Copy)
+pub struct Frame {
+    pub p: V3
+    pub x: V3
+    pub y: V3
+    pub z: V3
+}
+
+/// Level frame turned `yaw` about the vertical; positive turns left.
+pub fn Frame.at(p: V3, yaw: f32) -> Frame {
+    let s = std.f32.sin(yaw)
+    let c = std.f32.cos(yaw)
+    Frame { p, x: v3(c, 0.0, -s), y: UP, z: v3(s, 0.0, c) }
+}
+
+/// Nose up by `a`.
+pub fn Frame.pitch(f: Frame, a: f32) -> Frame {
+    let s = std.f32.sin(a)
+    let c = std.f32.cos(a)
+    Frame { p: f.p, x: f.x, y: f.y.scale(c).sub(f.z.scale(s)), z: f.z.scale(c).add(f.y.scale(s)) }
+}
+
+/// Turn about the frame's own `z`.
+pub fn Frame.roll(f: Frame, a: f32) -> Frame {
+    let s = std.f32.sin(a)
+    let c = std.f32.cos(a)
+    Frame { p: f.p, x: f.x.scale(c).add(f.y.scale(s)), y: f.y.scale(c).sub(f.x.scale(s)), z: f.z }
+}
+
+/// Turn about the frame's own `y`.
+pub fn Frame.spin(f: Frame, a: f32) -> Frame {
+    let s = std.f32.sin(a)
+    let c = std.f32.cos(a)
+    Frame { p: f.p, x: f.x.scale(c).sub(f.z.scale(s)), y: f.y, z: f.z.scale(c).add(f.x.scale(s)) }
+}
+
+pub fn Frame.world(f: Frame, l: V3) -> V3 { f.p.add(f.x.scale(l.x)).add(f.y.scale(l.y)).add(f.z.scale(l.z)) }
+pub fn Frame.local(f: Frame, w: V3) -> V3 {
+    let d = w.sub(f.p)
+    v3(d.dot(f.x), d.dot(f.y), d.dot(f.z))
+}
+pub fn Frame.moved(f: Frame, l: V3) -> Frame { Frame { p: f.world(l), x: f.x, y: f.y, z: f.z } }
+
+/// Frame at `p` whose `y` runs along `up` and whose `z` leans toward `hint`.
+pub fn Frame.along(p: V3, up: V3, hint: V3) -> Frame {
+    let y = up.unit(UP)
+    let h = if y.cross(hint).len() < 0.01 { v3(y.y, y.z, y.x) } else { hint }
+    let x = y.cross(h).unit(v3(1.0, 0.0, 0.0))
+    Frame { p, x, y, z: x.cross(y) }
+}
+
+pub fn clamp01(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }
+pub fn mixf(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+/// Share of the way to a goal covered in `dt` at `rate` per second.
+pub fn ease(rate: f32, dt: f32) -> f32 { 1.0 - std.f32.exp(-rate * dt) }

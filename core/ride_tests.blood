@@ -1,0 +1,220 @@
+namespace santa
+
+priv fn run(mut g: Game, seconds: f32) {
+    for k in 0u32..(seconds * 60.0).to_u32() { g.update(1.0 / 60.0) }
+}
+
+test "the course can be finished: a rider who cannot be hurt reaches the last chimney" {
+    let g = Game.new(2)
+    let far: u64 = 0
+    for k in 0u32..240 {
+        if !(g.mode is .Stuck) { run(mut g, 1.0) }
+        far = std.num.max(far, g.stop)
+    }
+    assert far == g.course.stops.len() - 1
+    assert g.mode is .Stuck
+    assert g.given == 8
+}
+
+test "left alone the sled stands still on the first roof" {
+    let g = Game.new(0)
+    run(mut g, 3.0)
+    assert g.ground
+    assert g.v.len() < 0.5
+    assert g.falls == 0
+}
+
+/// In the middle of a wide roof, standing still.
+priv fn centre(mut g: Game) {
+    g.p = g.course.stops[0].f.world(v3(0.0, 0.7, 9.0))
+    g.v = ZERO
+}
+
+test "a hit draws blood and never costs a present or a life" {
+    let g = Game.new(0)
+    run(mut g, 1.5)
+    centre(mut g)
+    g.bag = 12
+    g.hurt(v3(0.0, 0.0, -1.0))
+    assert g.bag == 12
+    assert g.bleed > 0.0
+    run(mut g, 2.0)
+    centre(mut g)
+    g.bag = 0
+    g.hurt(v3(0.0, 0.0, -1.0))
+    assert g.mode is .Riding
+    assert g.falls == 0
+}
+
+test "a second jump in the air goes higher, a third does nothing" {
+    let g = Game.new(0)
+    run(mut g, 1.5)
+    centre(mut g)
+    run(mut g, 0.3)
+    let top: [f32; 2] = [0.0; 2]
+    for tries in 0u64..2 {
+        for k in 0u32..70 {
+            g.hands.leap = k < 18 || (tries == 1 && k > 22 && k < 40) || (k > 44 && k < 50)
+            run(mut g, 1.0 / 60.0)
+            top[tries] = std.f32.max(top[tries], g.p.y)
+        }
+        g.hands.leap = false
+        run(mut g, 1.5)
+    }
+    assert top[1] > top[0] + 0.8
+}
+
+test "every roof stands clear of the cloud" {
+    let c = Course.new()
+    assert c.stops.len() == 8
+    for s in c.stops { assert s.f.p.y > -3.0 }
+}
+
+test "landing on a reindeer bursts it and costs nothing" {
+    let g = Game.new(0)
+    run(mut g, 1.5)
+    g.safe = 0.0
+    g.p = g.foes[0].p.add(v3(0.0, 2.6, 0.0))
+    g.v = v3(0.0, -4.0, 0.0)
+    run(mut g, 0.4)
+    assert !g.foes[0].alive
+    assert g.bag == 6
+    assert g.rags.len() == 1
+}
+
+test "blood lands, and stays after a restart" {
+    let g = Game.new(0)
+    run(mut g, 1.5)
+    g.hurt(v3(0.0, 0.0, -1.0))
+    run(mut g, 4.0)
+    let n = g.marks.len()
+    assert n > 20
+    g.restart()
+    assert g.marks.len() == n
+}
+
+test "riding off the side is a fall, back to the same roof" {
+    let g = Game.new(0)
+    run(mut g, 1.0)
+    g.p = g.p.add(v3(30.0, 0.0, 0.0))
+    run(mut g, 2.5)
+    assert g.falls == 1
+    assert g.stop == 0
+    assert g.ground
+}
+
+test "a body let go settles and keeps its shape" {
+    let g = Game.new(0)
+    run(mut g, 1.5)
+    g.p = g.foes[0].p.add(v3(0.0, 2.6, 0.0))
+    g.v = v3(0.0, -4.0, 0.0)
+    run(mut g, 6.0)
+    let r = g.rags[0].clone()
+    for l in r.links { assert (r.p[l.a].sub(r.p[l.b]).len() - l.len).abs() < 0.25 }
+}
+
+test "a pad throws you onto the roof it was built for, jump or no jump" {
+    for press in [false, true] {
+        let g = Game.new(2)
+        g.stop = 6
+        g.place()
+        let from = g.p.y
+        let up = false
+        for k in 0u32..600 {
+            if up { continue }
+            g.update(1.0 / 60.0)
+            if press && k % 9 == 0 { g.wish = 0.13 }
+            // Whoever mashes jump is off again at once, so listen for the landing: this roof or, with a second jump, the next.
+            for c in g.cues { if c.id == S_LAND && g.p.y > from + 1.5 { up = true } }
+            g.cues.clear()
+        }
+        assert up
+        assert g.falls == 0
+    }
+}
+
+test "every pad throws a rider who does nothing through its presents" {
+    let pads: u32 = 0
+    let course = Course.new()
+    for i in 0..course.blocks.len() {
+        if !(course.blocks[i].lift > 0.0) { continue }
+        pads += 1
+        let g = Game.new(0)
+        let f = g.now[i]
+        // Past whatever stands on the roof before it: only the throw is being tried.
+        for k in 0..g.foes.len() { g.foes[k].alive = false }
+        g.p = f.world(v3(0.0, 0.52, -2.6))
+        g.v = f.z.scale(10.6)
+        g.yaw = std.f32.atan2(f.z.x, f.z.z)
+        g.line = g.yaw
+        g.going = true
+        g.safe = 9.0
+        run(mut g, 1.7)
+        let got: u32 = 0
+        for k in 0..g.taken.len() {
+            let l = f.local(g.course.loot[k])
+            if g.taken[k] && l.x.abs() < 0.05 && l.y > 1.5 && l.z > -1.5 && l.z < 13.0 { got += 1 }
+        }
+        assert got >= 3
+    }
+    assert pads == 10
+}
+
+test "the cursor points the sled: it answers at once, holds, and runs straight again" {
+    for side in [-0.7f32, 0.0, 0.7] {
+        let g = Game.new(0)
+        g.going = true
+        run(mut g, 0.6)
+        let line = g.yaw
+        g.want.steer = side
+        run(mut g, 0.2)
+        let soon = g.yaw - line
+        run(mut g, 0.15)
+        let held = g.yaw - line
+        g.want.steer = 0.0
+        run(mut g, 0.35)
+        assert g.falls == 0
+        if side == 0.0 { assert held.abs() < 0.03 } else {
+            assert soon * side > 0.15
+            assert held.abs() < 0.86
+        }
+        assert (g.yaw - line).abs() < 0.08
+    }
+}
+
+test "doing nothing gets you nowhere" {
+    let g = Game.new(0)
+    g.going = true
+    run(mut g, 60.0)
+    assert g.stop == 0
+    assert g.falls > 3
+}
+
+test "after a fall he is back within a couple of metres, soon" {
+    let g = Game.new(0)
+    run(mut g, 1.0)
+    g.p = g.course.stops[0].f.world(v3(0.0, 0.7, 5.0))
+    run(mut g, 0.5)
+    let before = g.p
+    g.p = g.p.add(v3(9.0, 0.0, 0.0))
+    for k in 0u32..90 { if g.falls == 0 { run(mut g, 1.0 / 60.0) } }
+    assert g.falls == 1
+    assert g.p.sub(before).len() < 2.5
+}
+
+test "a fall from a moving present ends back on it" {
+    for late in 0u32..6 {
+        let g = Game.new(2)
+        g.stop = 4
+        g.place()
+        for k in 0u32..900 { if g.on == 0 { run(mut g, 1.0 / 60.0) } }
+        assert g.on > 0
+        g.p = g.p.add(v3(0.0, -14.0, 0.0))
+        run(mut g, 1.0 / 60.0)
+        assert g.falls == 1
+        g.auto = 0
+        g.hands = Hands { steer: 0.0, push: 0.0, leap: false }
+        run(mut g, 0.3 + 0.4 * late.to_f32())
+        assert g.falls == 1
+    }
+}

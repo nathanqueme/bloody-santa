@@ -1,0 +1,353 @@
+/// The six solids everything is built from, and the picture of the game as rows of them.
+///
+/// A vertex is a corner and a normal. Boxes and pills keep their rounding at any size: the shader
+/// places `corner * (half - bevel) + normal * bevel`. The others simply stretch.
+namespace santa
+
+pub struct Mesh {
+    pub verts: Vec<f32>
+    pub idx: Vec<u32>
+}
+
+priv fn Mesh.dot(mut m: Mesh, c: V3, n: V3) {
+    for x in [c.x, c.y, c.z, n.x, n.y, n.z] { m.verts.push(x) }
+}
+/// Two triangles for every cell of a `w` by `h` grid whose first vertex is `from`.
+priv fn Mesh.grid(mut m: Mesh, from: u32, w: u32, h: u32) {
+    for j in 0..h - 1 {
+        for i in 0..w - 1 {
+            let a = from + j * w + i
+            for k in [a, a + 1, a + w, a + 1, a + w + 1, a + w] { m.idx.push(k) }
+        }
+    }
+}
+
+priv const TAU: f32 = 6.2831855
+
+/// How many floats a row holds: place, axes, half size, bevel, colour, material.
+pub const ROW: u64 = 20
+
+pub fn mesh(shape: u32) -> Mesh {
+    let m = Mesh { verts: [], idx: [] }
+    match shape {
+        0 => {
+            // Each face is a grid whose outer cells round the edges; the middle cell is the flat.
+            for face in 0u32..6 {
+                let s: f32 = if face % 2 == 0 { 1.0 } else { -1.0 }
+                for j in 0u32..8 {
+                    for i in 0u32..8 {
+                        let u: f32 = if i < 4 { i.to_f32() / 3.0 - 1.0 } else { (i - 4).to_f32() / 3.0 }
+                        let v: f32 = if j < 4 { j.to_f32() / 3.0 - 1.0 } else { (j - 4).to_f32() / 3.0 }
+                        let cu: f32 = if i < 4 { -1.0 } else { 1.0 }
+                        let cv: f32 = if j < 4 { -1.0 } else { 1.0 }
+                        let c = turn_face(face / 2, cu, cv, s)
+                        m.dot(c, turn_face(face / 2, u, v, s).unit(UP))
+                    }
+                }
+                m.grid(face * 64, 8, 8)
+            }
+        }
+        1 => ball(mut m, 24, 16, false)
+        2 => drum(mut m, 28, false)
+        3 => drum(mut m, 22, true)
+        4 => {
+            for j in 0u32..=12 {
+                for i in 0u32..=26 {
+                    let a = TAU * i.to_f32() / 26.0
+                    let b = TAU * j.to_f32() / 12.0
+                    let out = v3(std.f32.cos(a), std.f32.sin(a), 0.0)
+                    let n = out.scale(std.f32.cos(b)).add(v3(0.0, 0.0, std.f32.sin(b)))
+                    m.dot(out.scale(0.76).add(n.scale(0.24)), n)
+                }
+            }
+            m.grid(0, 27, 13)
+        }
+        _ => ball(mut m, 20, 14, true)
+    }
+    move m
+}
+
+priv fn turn_face(axis: u32, u: f32, v: f32, s: f32) -> V3 {
+    if axis == 0 { v3(s, u, v) } else if axis == 1 { v3(u, s, v) } else { v3(u, v, s) }
+}
+
+priv fn ball(mut m: Mesh, around: u32, down: u32, pill: bool) {
+    let rows: u32 = 0
+    for j in 0..=down {
+        let b = 3.1415927 * j.to_f32() / down.to_f32()
+        // The pill repeats its waist, once for each end.
+        for pass in 0u32..2 {
+            if pass == 1 && !(pill && j == down / 2) { continue }
+            let end: f32 = if j < down / 2 || (j == down / 2 && pass == 0) { 1.0 } else { -1.0 }
+            for i in 0..=around {
+                let a = TAU * i.to_f32() / around.to_f32()
+                let n = v3(std.f32.sin(b) * std.f32.cos(a), std.f32.cos(b), std.f32.sin(b) * std.f32.sin(a))
+                m.dot(if pill { v3(0.0, end, 0.0) } else { n }, n)
+            }
+            rows += 1
+        }
+    }
+    m.grid(0, around + 1, rows)
+}
+
+priv fn drum(mut m: Mesh, around: u32, cone: bool) {
+    for j in 0u32..4 {
+        for i in 0..=around {
+            let a = TAU * i.to_f32() / around.to_f32()
+            let c = std.f32.cos(a)
+            let s = std.f32.sin(a)
+            let top: f32 = if cone { 0.02 } else { 1.0 }
+            if j == 0 { m.dot(v3(0.0, 1.0, 0.0), UP) }
+            if j == 1 { m.dot(v3(c * top, 1.0, s * top), if cone { v3(c, 0.5, s) } else { UP }) }
+            if j == 2 { m.dot(v3(c, -1.0, s), v3(0.0, -1.0, 0.0)) }
+            if j == 3 { m.dot(v3(0.0, -1.0, 0.0), v3(0.0, -1.0, 0.0)) }
+        }
+    }
+    m.grid(0, around + 1, 2)
+    m.grid(2 * (around + 1), around + 1, 2)
+    let from = 4 * (around + 1)
+    for j in 0u32..2 {
+        for i in 0..=around {
+            let a = TAU * i.to_f32() / around.to_f32()
+            let c = std.f32.cos(a)
+            let s = std.f32.sin(a)
+            let r: f32 = if cone && j == 0 { 0.02 } else { 1.0 }
+            m.dot(v3(c * r, if j == 0 { 1.0 } else { -1.0 }, s * r), if cone { v3(c, 0.5, s).unit(UP) } else { v3(c, 0.0, s) })
+        }
+    }
+    m.grid(from, around + 1, 2)
+}
+
+/// Rows of solids, one list per shape.
+pub struct Batch { pub rows: Vec<Vec<f32>> }
+pub fn Batch.new() -> Batch {
+    let rows: Vec<Vec<f32>> = []
+    for i in 0..SHAPES { rows.push([]) }
+    Batch { rows }
+}
+pub fn Batch.clear(mut b: Batch) { for i in 0..SHAPES { b.rows[i].clear() } }
+
+pub fn Batch.put(mut b: Batch, shape: u32, f: Frame, half: V3, bevel: f32, mat: f32, hue: V3) {
+    let k = shape.to_u64()
+    for x in [f.p.x, f.p.y, f.p.z, f.x.x, f.x.y, f.x.z, f.y.x, f.y.y, f.y.z, f.z.x, f.z.y, f.z.z, half.x, half.y, half.z, bevel, hue.x, hue.y, hue.z, mat] { b.rows[k].push(x) }
+}
+priv fn Batch.ball(mut b: Batch, f: Frame, l: V3, half: V3, mat: f32, hue: V3) { b.put(BALL, f.moved(l), half, 0.0, mat, hue) }
+/// A rounded limb from `a` to `c`.
+priv fn Batch.limb(mut b: Batch, a: V3, c: V3, r: f32, mat: f32, hue: V3) {
+    let d = c.sub(a)
+    b.put(PILL, Frame.along(a.mix(c, 0.5), d, v3(0.0, 0.0, 1.0)), v3(r, d.len() * 0.5 + r, r), r, mat, hue)
+}
+
+pub fn Game.scenery(g: Game, mut b: Batch, moving: bool) {
+    for i in 0..g.now.len() {
+        let k = g.course.blocks[i]
+        if (k.motion != STILL) == moving { b.put(k.shape, g.now[i], k.half, k.bevel, k.mat, k.hue) }
+    }
+}
+
+priv const SKIN: V3 = V3 { x: 0.86, y: 0.52, z: 0.39 }
+priv const BOOT: V3 = V3 { x: 0.02, y: 0.018, z: 0.018 }
+priv const FUR: V3 = V3 { x: 0.36, y: 0.19, z: 0.095 }
+priv const PALE: V3 = V3 { x: 0.72, y: 0.58, z: 0.43 }
+priv const HORN: V3 = V3 { x: 0.50, y: 0.35, z: 0.21 }
+
+pub fn draw_santa(mut b: Batch, p: Vec<V3>, face: V3) {
+    let spine = p[CHEST].sub(p[HIPS]).unit(UP)
+    let hip = Frame.along(p[HIPS], spine, face)
+    let chest = Frame.along(p[CHEST], spine, face)
+    b.ball(hip, v3(0.0, 0.10, 0.05), v3(0.43, 0.40, 0.42), M_FUR, RED)
+    b.ball(chest, v3(0.0, -0.04, 0.0), v3(0.37, 0.36, 0.33), M_FUR, RED)
+    b.put(DRUM, hip.moved(v3(0.0, 0.13, 0.05)), v3(0.435, 0.055, 0.425), 0.0, M_PLAIN, BOOT)
+    b.put(BOX, hip.moved(v3(0.0, 0.13, 0.47)), v3(0.09, 0.075, 0.03), 0.02, M_GOLD, GOLD)
+    b.put(DRUM, hip.moved(v3(0.0, -0.20, 0.03)), v3(0.39, 0.06, 0.37), 0.0, M_SNOW, WHITE)
+    let head = Frame.along(p[HEAD], p[HEAD].sub(p[CHEST]), face)
+    b.ball(head, ZERO, v3(0.23, 0.25, 0.23), M_PLAIN, SKIN)
+    b.ball(head, v3(0.0, -0.15, 0.13), v3(0.24, 0.25, 0.17), M_FUR, WHITE)
+    b.ball(head, v3(0.0, -0.33, 0.13), v3(0.15, 0.17, 0.12), M_FUR, WHITE)
+    b.ball(head, v3(0.0, -0.06, -0.07), v3(0.255, 0.23, 0.21), M_FUR, WHITE)
+    b.ball(head, v3(0.0, 0.0, 0.25), v3(0.06, 0.055, 0.06), M_PLAIN, v3(0.80, 0.28, 0.22))
+    for s in [-1.0f32, 1.0] {
+        b.ball(head, v3(s * 0.085, 0.07, 0.205), v3(0.026, 0.034, 0.02), M_PLAIN, BOOT)
+        b.ball(head, v3(s * 0.085, 0.13, 0.205), v3(0.06, 0.022, 0.03), M_FUR, WHITE)
+        b.ball(head, v3(s * 0.075, -0.055, 0.25), v3(0.095, 0.045, 0.05), M_FUR, WHITE)
+    }
+    b.put(RING, head.moved(v3(0.0, 0.16, -0.01)).pitch(1.5707964), v3(0.27, 0.27, 0.24), 0.0, M_SNOW, WHITE)
+    b.put(CONE, head.moved(v3(0.0, 0.38, -0.05)).pitch(0.35), v3(0.215, 0.27, 0.215), 0.0, M_FUR, RED)
+    b.ball(head, v3(0.0, 0.61, -0.15), v3(0.085, 0.085, 0.085), M_SNOW, WHITE)
+    for k in [(3u64, 0.30f32), (5, -0.30)] {
+        let root = chest.world(v3(k.1, 0.14, 0.0))
+        b.limb(root, p[k.0], 0.125, M_FUR, RED)
+        b.limb(p[k.0], p[k.0 + 1], 0.115, M_FUR, RED)
+        b.put(BALL, Frame.along(p[k.0 + 1], UP, face), v3(0.13, 0.13, 0.13), 0.0, M_FUR, GREEN)
+    }
+    for k in [(7u64, 0.17f32), (9, -0.17)] {
+        b.limb(hip.world(v3(k.1, -0.08, 0.05)), p[k.0], 0.145, M_FUR, RED)
+        b.limb(p[k.0], p[k.0 + 1], 0.125, M_PLAIN, BOOT)
+        b.put(BALL, Frame.along(p[k.0 + 1], UP, face).moved(v3(0.0, -0.03, 0.07)), v3(0.13, 0.11, 0.21), 0.0, M_PLAIN, BOOT)
+    }
+}
+
+pub fn draw_deer(mut b: Batch, p: Vec<V3>, red: bool) {
+    let back = p[1].sub(p[0]).unit(v3(0.0, 0.0, 1.0))
+    let legs = p[3].mix(p[9], 0.5).sub(p[0].mix(p[1], 0.5))
+    let body = Frame.along(p[0].mix(p[1], 0.5), legs.scale(-1.0), back)
+    b.limb(p[0], p[1], 0.29, M_FUR, FUR)
+    b.ball(body, v3(0.0, -0.10, 0.02), v3(0.24, 0.24, 0.52), M_FUR, PALE)
+    b.limb(p[1].mix(p[0], 0.12), p[2], 0.15, M_FUR, FUR)
+    b.limb(p[1].mix(p[2], 0.32), p[1].mix(p[2], 0.44), 0.185, M_PLAIN, RED)
+    b.ball(body, v3(0.0, 0.14, -0.70), v3(0.10, 0.13, 0.12), M_SNOW, WHITE)
+    let look = p[11].sub(p[2]).unit(back)
+    let up = p[2].sub(p[1]).unit(UP)
+    let h = Frame.along(p[2], up, look)
+    b.limb(p[2], p[11], 0.125, M_FUR, FUR)
+    b.ball(h, v3(0.0, 0.0, 0.0), v3(0.165, 0.17, 0.19), M_FUR, FUR)
+    b.put(BALL, h.moved(h.local(p[11]).add(v3(0.0, 0.02, 0.11))), v3(0.075, 0.07, 0.07), 0.0, if red { M_GLOW } else { M_PLAIN }, if red { v3(1.0, 0.03, 0.02) } else { BOOT })
+    for s in [-1.0f32, 1.0] {
+        b.ball(h, v3(s * 0.125, 0.05, 0.12), v3(0.035, 0.045, 0.035), M_PLAIN, BOOT)
+        b.limb(h.world(v3(s * 0.13, 0.10, -0.06)), h.world(v3(s * 0.31, 0.15, -0.08)), 0.05, M_FUR, FUR)
+        let a = h.world(v3(s * 0.07, 0.14, -0.04))
+        let c = h.world(v3(s * 0.25, 0.42, -0.10))
+        let d = h.world(v3(s * 0.33, 0.74, 0.04))
+        b.limb(a, c, 0.030, M_PLAIN, HORN)
+        b.limb(c, d, 0.026, M_PLAIN, HORN)
+        b.limb(c, h.world(v3(s * 0.14, 0.62, 0.10)), 0.022, M_PLAIN, HORN)
+        b.limb(c.mix(d, 0.45), h.world(v3(s * 0.45, 0.64, 0.08)), 0.020, M_PLAIN, HORN)
+    }
+    for i in 0u64..4 {
+        let root = body.world(v3(if i % 2 == 0 { 0.15 } else { -0.15 }, -0.08, if i < 2 { 0.38 } else { -0.40 }))
+        let knee = p[3 + i * 2]
+        let hoof = p[4 + i * 2]
+        b.limb(root, knee, 0.085, M_FUR, FUR)
+        b.limb(knee, hoof, 0.055, M_FUR, FUR)
+        b.limb(hoof, hoof.add(hoof.sub(knee).unit(UP).scale(0.05)), 0.068, M_PLAIN, BOOT)
+    }
+}
+
+priv fn draw_sled(mut b: Batch, f: Frame) {
+    b.put(BOX, f.moved(v3(0.0, 0.33, -0.12)), v3(0.56, 0.055, 0.98), 0.04, M_WOOD, v3(0.52, 0.27, 0.12))
+    b.put(BOX, f.moved(v3(0.0, 0.62, -1.04)).pitch(-0.18), v3(0.58, 0.36, 0.06), 0.05, M_PLAIN, RED)
+    b.put(BOX, f.moved(v3(0.0, 0.50, 0.84)).pitch(0.35), v3(0.54, 0.21, 0.05), 0.045, M_PLAIN, RED)
+    for s in [-1.0f32, 1.0] {
+        b.put(BOX, f.moved(v3(s * 0.57, 0.50, -0.14)), v3(0.045, 0.17, 0.90), 0.04, M_PLAIN, RED)
+        b.limb(f.world(v3(s * 0.57, 0.68, -1.02)), f.world(v3(s * 0.57, 0.68, 0.76)), 0.035, M_GOLD, GOLD)
+        let r = [v3(s * 0.46, 0.05, -1.25), v3(s * 0.46, 0.05, 0.86), v3(s * 0.46, 0.17, 1.16), v3(s * 0.46, 0.42, 1.27), v3(s * 0.46, 0.58, 1.13)]
+        for i in 0u64..4 { b.limb(f.world(r[i]), f.world(r[i + 1]), 0.042, M_GOLD, GOLD) }
+        for z in [-0.80f32, 0.0, 0.62] { b.limb(f.world(v3(s * 0.46, 0.06, z)), f.world(v3(s * 0.44, 0.32, z)), 0.032, M_GOLD, GOLD) }
+    }
+    b.ball(f, v3(0.0, 0.78, -0.72), v3(0.42, 0.50, 0.33), M_FUR, v3(0.24, 0.11, 0.05))
+    b.put(BOX, f.moved(v3(0.17, 1.26, -0.74)).roll(0.3).spin(0.5), v3(0.15, 0.14, 0.15), 0.02, M_GIFT, GREEN)
+    b.put(BOX, f.moved(v3(-0.17, 1.21, -0.68)).roll(-0.4).spin(0.2), v3(0.14, 0.16, 0.14), 0.02, M_GIFT, v3(0.10, 0.22, 0.62))
+}
+
+/// Santa's own: a plank with a curl and two runners. The company keeps the big ones.
+priv fn draw_board(mut b: Batch, f: Frame) {
+    for s in [-1.0f32, 0.0, 1.0] { b.put(BOX, f.moved(v3(s * 0.25, 0.24, -0.06)), v3(0.115, 0.035, 0.72), 0.03, M_WOOD, v3(0.60, 0.32, 0.14)) }
+    b.put(BOX, f.moved(v3(0.0, 0.36, 0.76)).pitch(-0.9), v3(0.37, 0.035, 0.20), 0.03, M_PLAIN, RED)
+    for s in [-1.0f32, 1.0] {
+        let r = [v3(s * 0.30, 0.05, -0.90), v3(s * 0.30, 0.05, 0.66), v3(s * 0.30, 0.18, 0.92), v3(s * 0.30, 0.44, 0.92)]
+        for i in 0u64..3 { b.limb(f.world(r[i]), f.world(r[i + 1]), 0.036, M_GOLD, GOLD) }
+    }
+}
+
+/// Everything that moves.
+pub fn Game.actors(g: Game, mut b: Batch) {
+    g.scenery(mut b, true)
+    let f = g.frame()
+    if g.mode is .Riding {
+        draw_board(mut b, f)
+        draw_santa(mut b, santa_pose(f.moved(v3(0.0, -0.14, 0.0)), g.lean, g.air, g.t), f.z)
+    }
+    for i in 0..g.foes.len() {
+        let a = g.foes[i]
+        if !a.alive || g.p.sub(a.p).len() > 90.0 { continue }
+        let at = Frame.at(a.p, a.yaw)
+        if g.course.lairs[i].sled { draw_sled(mut b, at) } else { draw_deer(mut b, deer_pose(if a.angry { at.pitch(0.12) } else { at }, a.gallop, 0.0), a.angry) }
+    }
+    for i in 0..g.taken.len() {
+        let q = g.course.loot[i]
+        if g.taken[i] || g.p.sub(q).len() > 60.0 { continue }
+        let at = Frame.at(q.add(UP.scale(0.12 * std.f32.sin(g.t * 3.0 + q.z))), g.t * 2.2 + q.z).pitch(0.25)
+        b.put(BOX, at, v3(0.25, 0.23, 0.25), 0.03, M_GIFT, if i % 3 == 0 { RED } else if i % 3 == 1 { GREEN } else { v3(0.10, 0.25, 0.75) })
+        b.put(RING, at.moved(v3(0.0, 0.32, 0.0)), v3(0.13, 0.11, 0.07), 0.0, M_GOLD, GOLD)
+    }
+    if g.mode is .Stuck {
+        let at = Frame.at(g.course.goal, g.yaw)
+        // He has eaten well: the belly fills the hole.
+        b.put(BALL, at.moved(v3(0.0, -0.10, 0.0)), v3(1.98, 0.66, 1.98), 0.0, M_FUR, RED)
+        b.put(RING, at.moved(v3(0.0, 0.26, 0.0)).pitch(1.5707964), v3(1.62, 1.62, 0.55), 0.0, M_PLAIN, BOOT)
+        let p = stuck_pose(at.moved(v3(0.0, 0.35, 0.0)), g.t)
+        for k in [(7u64, 0.42f32), (9, -0.42)] {
+            let knee = at.world(at.local(p[k.0]).scale(1.7))
+            let foot = at.world(at.local(p[k.0 + 1]).scale(1.7))
+            b.limb(at.world(v3(k.1, 0.35, 0.0)), knee, 0.30, M_FUR, RED)
+            b.limb(knee, foot, 0.25, M_PLAIN, BOOT)
+            b.put(BALL, Frame.along(foot, UP, f.z).moved(v3(0.0, 0.10, 0.16)), v3(0.27, 0.25, 0.44), 0.0, M_PLAIN, BOOT)
+        }
+        draw_deer(mut b, deer_pose(at.moved(v3(2.35, 0.32, 0.3)).spin(-1.9), 0.0, 0.0), true)
+        draw_deer(mut b, deer_pose(at.moved(v3(-2.35, 0.32, -0.4)).spin(1.7), 0.0, 0.0), false)
+    }
+    for r in g.rags {
+        if r.who == 0 { draw_santa(mut b, r.p, r.p[8].sub(r.p[HIPS]).unit(f.z)) } else { draw_deer(mut b, r.p, r.who == 2) }
+    }
+    for q in g.parcels {
+        let p = q.from.mix(q.to, q.t).add(UP.scale(3.4 * 4.0 * q.t * (1.0 - q.t)))
+        b.put(BOX, Frame.at(p, q.t * 7.0).pitch(q.t * 5.0), v3(0.26, 0.24, 0.26), 0.03, M_GIFT, q.hue)
+    }
+    for d in g.drops { b.put(BALL, Frame.along(d.p, d.v, UP), v3(d.r, d.r * (1.0 + 0.06 * d.v.len()), d.r), 0.0, M_BLOOD, v3(0.42, 0.0, 0.005)) }
+}
+
+/// Blood on the snow. Flat drums; the shader frays their edges.
+pub fn Game.stains(g: Game, mut b: Batch) {
+    for m in g.marks { b.put(DRUM, m.f, v3(m.wide, 0.006, m.long), 0.0, M_BLOOD, v3(0.42, 0.0, 0.005)) }
+}
+
+priv fn mul(a: Vec<f32>, b: Vec<f32>) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for c in 0u64..4 {
+        for r in 0u64..4 {
+            let s: f32 = 0.0
+            for k in 0u64..4 { s += a[k * 4 + r] * b[c * 4 + k] }
+            out.push(s)
+        }
+    }
+    move out
+}
+priv fn view(eye: V3, right: V3, up: V3, back: V3) -> Vec<f32> {
+    [right.x, up.x, back.x, 0.0, right.y, up.y, back.y, 0.0, right.z, up.z, back.z, 0.0, -right.dot(eye), -up.dot(eye), -back.dot(eye), 1.0]
+}
+
+pub const SUN: V3 = V3 { x: 0.56, y: 0.52, z: -0.64 }
+
+/// What the shaders need to know, in the order `web/host.js` reads it.
+pub fn Game.lens(g: Game, aspect: f32) -> Vec<f32> {
+    let fwd = g.look.sub(g.eye).unit(v3(0.0, 0.0, 1.0))
+    let right = fwd.cross(UP).unit(v3(1.0, 0.0, 0.0))
+    let up = right.cross(fwd)
+    let fast = clamp01(v3(g.v.x, 0.0, g.v.z).len() / TOP)
+    // Tall screens see less to the sides, so open up.
+    let half = (0.50 + 0.07 * fast) * if aspect < 1.0 { 1.35f32 } else { 1.0 }
+    let near_ = 0.1f32
+    let far_ = 420.0f32
+    let shake = g.shock * g.shock * 0.018
+    let sx = shake * std.f32.sin(g.t * 71.0)
+    let sy = shake * std.f32.sin(g.t * 93.0)
+    let proj: Vec<f32> = [1.0 / (half * aspect), 0.0, 0.0, 0.0, 0.0, 1.0 / half, 0.0, 0.0, sx, sy, (far_ + near_) / (near_ - far_), -1.0, 0.0, 0.0, 2.0 * far_ * near_ / (near_ - far_), 0.0]
+    let vp = mul(proj, view(g.eye, right, up, fwd.scale(-1.0)))
+    let sun = SUN.unit(UP)
+    let mid = g.p.add(Frame.at(ZERO, g.yaw).z.scale(12.0))
+    let sr = UP.cross(sun).unit(v3(1.0, 0.0, 0.0))
+    let su = sun.cross(sr)
+    // Steps of a whole texel, so shadows do not crawl.
+    let texel = 52.0f32 / 2048.0
+    let a = std.f32.floor(mid.dot(sr) / texel) * texel
+    let b = std.f32.floor(mid.dot(su) / texel) * texel
+    let c = mid.dot(sun)
+    let from = sr.scale(a).add(su.scale(b)).add(sun.scale(c + 50.0))
+    let box_: Vec<f32> = [1.0 / 26.0, 0.0, 0.0, 0.0, 0.0, 1.0 / 26.0, 0.0, 0.0, 0.0, 0.0, -2.0 / 110.0, 0.0, 0.0, 0.0, -1.0, 1.0]
+    let light = mul(box_, view(from, sr, su, sun))
+    let out: Vec<f32> = []
+    for x in vp { out.push(x) }
+    for x in light { out.push(x) }
+    for x in [g.eye.x, g.eye.y, g.eye.z, g.t, right.x, right.y, right.z, aspect, up.x, up.y, up.z, half, fwd.x, fwd.y, fwd.z, g.shock, sun.x, sun.y, sun.z, g.mood] { out.push(x) }
+    move out
+}

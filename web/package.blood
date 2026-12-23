@@ -1,0 +1,9 @@
+/// `santa.web`: the WebAssembly surface. Owns the page imports and the exports.
+Package {
+    name: "santa.web"
+    deps: [Dep { name: "santa" }]
+    ffi: Ffi {
+        symbols: ["sr_*", "page_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

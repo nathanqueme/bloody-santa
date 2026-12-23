@@ -1,0 +1,122 @@
+/// Bodies: a handful of points held together by sticks. While alive the points are posed; when it
+/// goes wrong the same points are let go.
+namespace santa
+
+@derive(Copy)
+pub struct Link {
+    pub a: u64
+    pub b: u64
+    pub len: f32
+}
+
+pub struct Rag {
+    /// 0 Santa, 1 the reindeer on the left, 2 the one with the nose.
+    pub who: u32
+    pub p: Vec<V3>
+    pub q: Vec<V3>
+    pub links: Vec<Link>
+    pub age: f32
+    /// Still leaking.
+    pub wet: f32
+}
+
+pub const HIPS: u64 = 0
+pub const CHEST: u64 = 1
+pub const HEAD: u64 = 2
+pub const SANTA_POINTS: u64 = 11
+pub const DEER_POINTS: u64 = 12
+
+priv const SANTA_STICKS: [(u64, u64); 17] = [(0, 1), (1, 2), (0, 2), (1, 3), (3, 4), (1, 5), (5, 6), (0, 7), (7, 8), (0, 9), (9, 10), (3, 5), (7, 9), (0, 3), (0, 5), (1, 7), (1, 9)]
+/// Rump, withers, head, then knee and hoof for each leg, then the muzzle.
+priv const DEER_STICKS: [(u64, u64); 20] = [(0, 1), (1, 2), (0, 2), (2, 11), (1, 11), (1, 3), (3, 4), (1, 5), (5, 6), (0, 7), (7, 8), (0, 9), (9, 10), (3, 5), (7, 9), (0, 3), (0, 5), (1, 7), (1, 9), (0, 11)]
+
+/// Lets a posed body go with velocity `v`, tumbling.
+pub fn Rag.loose(who: u32, pose: Vec<V3>, v: V3, spin: V3) -> Rag {
+    let r = Rag { who, p: pose.clone(), q: pose.clone(), links: [], age: 0.0, wet: 1.0 }
+    let mid = pose[0].mix(pose[1], 0.5)
+    for i in 0..r.p.len() {
+        let u = v.add(spin.cross(r.p[i].sub(mid)))
+        r.q[i] = r.p[i].sub(u.scale(STEP))
+    }
+    if who == 0 {
+        for k in SANTA_STICKS { r.tie(k.0, k.1) }
+    } else {
+        for k in DEER_STICKS { r.tie(k.0, k.1) }
+    }
+    move r
+}
+
+priv fn Rag.tie(mut r: Rag, a: u64, b: u64) {
+    let len = r.p[a].sub(r.p[b]).len()
+    r.links.push(Link { a, b, len })
+}
+
+pub fn Rag.solve(mut r: Rag) {
+    for k in 0u32..4 {
+        for l in r.links {
+            let d = r.p[l.b].sub(r.p[l.a])
+            let n = std.f32.max(d.len(), 0.0001)
+            let m = d.scale(0.5 * (n - l.len) / n)
+            r.p[l.a] = r.p[l.a].add(m)
+            r.p[l.b] = r.p[l.b].sub(m)
+        }
+    }
+}
+
+/// Santa on the sled. `lean` is into the turn, `air` 0 to 1, `flap` a running phase.
+pub fn santa_pose(f: Frame, lean: f32, air: f32, flap: f32) -> Vec<V3> {
+    let b = f.roll(-lean * 0.30)
+    let w = std.f32.sin(flap * 11.0) * air
+    let s = std.f32.cos(flap * 13.0) * air
+    [
+        b.world(v3(0.0, 0.52, -0.18))
+        b.world(v3(0.0, 1.05, -0.16 + 0.05 * air))
+        b.world(v3(0.0, 1.58, -0.08))
+        b.world(v3(0.46, 0.98 + 0.42 * air, 0.12 - 0.1 * air))
+        b.world(v3(0.34 + 0.40 * air, 0.86 + 0.95 * air + 0.16 * w, 0.52 - 0.45 * air))
+        b.world(v3(-0.46, 0.98 + 0.42 * air, 0.12 - 0.1 * air))
+        b.world(v3(-0.34 - 0.40 * air, 0.86 + 0.95 * air + 0.16 * s, 0.52 - 0.45 * air))
+        b.world(v3(0.22, 0.58 + 0.10 * air, 0.32))
+        b.world(v3(0.24 + 0.10 * air, 0.22 + 0.25 * air + 0.12 * s, 0.62))
+        b.world(v3(-0.22, 0.58 + 0.10 * air, 0.32))
+        b.world(v3(-0.24 - 0.10 * air, 0.22 + 0.25 * air + 0.12 * w, 0.62))
+    ]
+}
+
+/// Head down a chimney, belly wedged in the rim, legs asking for help.
+pub fn stuck_pose(f: Frame, t: f32) -> Vec<V3> {
+    let a = std.f32.sin(t * 9.0)
+    let b = std.f32.sin(t * 9.0 + 2.6)
+    let r = f.roll(0.10 * std.f32.sin(t * 3.1)).pitch(0.10 * std.f32.sin(t * 4.3))
+    [
+        r.world(v3(0.0, 0.30, 0.0))
+        r.world(v3(0.0, -0.30, 0.0))
+        r.world(v3(0.0, -0.90, 0.0))
+        r.world(v3(0.46, -0.5, 0.1))
+        r.world(v3(0.55, -0.9, 0.2))
+        r.world(v3(-0.46, -0.5, 0.1))
+        r.world(v3(-0.55, -0.9, 0.2))
+        r.world(v3(0.24, 0.82, 0.24 * a))
+        r.world(v3(0.28 + 0.12 * b, 1.24, -0.30 * a))
+        r.world(v3(-0.24, 0.82, 0.24 * b))
+        r.world(v3(-0.28 - 0.12 * a, 1.24, -0.30 * b))
+    ]
+}
+
+/// A reindeer at full gallop, or treading air.
+pub fn deer_pose(f: Frame, phase: f32, air: f32) -> Vec<V3> {
+    let bob = 0.07 * std.f32.sin(phase * 2.0)
+    let b = f.moved(v3(0.0, bob, 0.0)).pitch(0.07 * std.f32.sin(phase * 2.0 + 0.8) + 0.10 * air)
+    let out: Vec<V3> = [b.world(v3(0.0, 0.86, -0.46)), b.world(v3(0.0, 0.94, 0.36)), b.world(v3(0.0, 1.50, 0.76))]
+    for leg in 0u32..4 {
+        let front = leg < 2
+        let side: f32 = if leg % 2 == 0 { 0.17 } else { -0.17 }
+        let w = phase * 2.0 + if front { 0.0f32 } else { 2.5 } + if leg % 2 == 0 { 0.0f32 } else { 0.5 }
+        let s = std.f32.sin(w)
+        let z: f32 = if front { 0.34 } else { -0.44 }
+        out.push(b.world(v3(side, 0.50, z + 0.24 * s)))
+        out.push(b.world(v3(side, 0.05 + 0.24 * std.f32.max(0.0, std.f32.cos(w)), z + 0.44 * s - 0.10)))
+    }
+    out.push(b.world(v3(0.0, 1.38, 1.10)))
+    move out
+}

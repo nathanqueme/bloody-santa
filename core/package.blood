@@ -1,0 +1,2 @@
+/// `santa`: the whole game except the browser. Course, sled physics, ragdolls, blood, models and sound.
+Package { name: "santa" }

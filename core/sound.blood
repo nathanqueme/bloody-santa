@@ -1,0 +1,159 @@
+/// Every sound, made from sines and noise at start-up. The tune is Pierpont's, 1857.
+namespace santa
+
+pub const RATE: f32 = 32000.0
+
+priv struct Tape {
+    s: Vec<f32>
+    seed: u64
+}
+priv fn Tape.of(seconds: f32) -> Tape { Tape { s: Vec.filled((seconds * RATE).to_u64(), 0.0f32), seed: 77 } }
+priv fn Tape.hiss(mut t: Tape) -> f32 {
+    t.seed = t.seed * 48271 % 2147483647
+    (t.seed % 20001).to_f32() / 10000.0 - 1.0
+}
+
+/// A decaying partial, gliding from `hz` to `to`.
+priv fn Tape.tone(mut t: Tape, at: f32, hold: f32, hz: f32, to: f32, gain: f32) {
+    let first = (at * RATE).to_u64()
+    let n = (hold * RATE).to_u64()
+    let w: f32 = 0.0
+    for i in 0..n {
+        if first + i >= t.s.len() { return }
+        let k = i.to_f32() / n.to_f32()
+        w = std.f32.fract(w + mixf(hz, to, k) / RATE)
+        let env = std.f32.min(1.0, i.to_f32() / 90.0) * (1.0 - k) * (1.0 - k)
+        t.s[first + i] = t.s[first + i] + std.f32.sin(w * 6.2831855) * env * gain
+    }
+}
+/// Noise through a one-pole low-pass that closes from `open` to `shut`, both 0 to 1.
+priv fn Tape.wash(mut t: Tape, at: f32, hold: f32, open: f32, shut: f32, gain: f32) {
+    let first = (at * RATE).to_u64()
+    let n = (hold * RATE).to_u64()
+    let y: f32 = 0.0
+    for i in 0..n {
+        if first + i >= t.s.len() { return }
+        let k = i.to_f32() / n.to_f32()
+        y += (t.hiss() - y) * mixf(open, shut, k)
+        let env = std.f32.min(1.0, i.to_f32() / 60.0) * (1.0 - k) * (1.0 - k)
+        t.s[first + i] = t.s[first + i] + y * env * gain
+    }
+}
+/// A struck bell: partials that are nearly, not quite, in tune.
+priv fn Tape.bell(mut t: Tape, at: f32, hz: f32, hold: f32, gain: f32) {
+    t.tone(at, hold, hz, hz, gain)
+    t.tone(at, hold * 0.6, hz * 2.01, hz * 2.01, gain * 0.45)
+    t.tone(at, hold * 0.35, hz * 3.02, hz * 3.02, gain * 0.28)
+    t.tone(at, hold * 0.16, hz * 5.4, hz * 5.4, gain * 0.16)
+}
+priv fn Tape.jingle(mut t: Tape, at: f32, gain: f32) {
+    t.tone(at, 0.09, 6100.0, 6050.0, gain)
+    t.tone(at + 0.006, 0.08, 7450.0, 7400.0, gain * 0.8)
+    t.tone(at + 0.013, 0.07, 8900.0, 8820.0, gain * 0.6)
+}
+
+/// Santa's opinion: a rough voice through two moving vowels.
+priv fn Tape.voice(mut t: Tape, at: f32, hold: f32, hz: f32, to: f32, gain: f32) {
+    let first = (at * RATE).to_u64()
+    let n = (hold * RATE).to_u64()
+    let w: f32 = 0.0
+    let a1: f32 = 0.0
+    let a2: f32 = 0.0
+    let b1: f32 = 0.0
+    let b2: f32 = 0.0
+    for i in 0..n {
+        if first + i >= t.s.len() { return }
+        let k = i.to_f32() / n.to_f32()
+        w = std.f32.fract(w + mixf(hz, to, k) * (1.0 + 0.03 * std.f32.sin(i.to_f32() * 0.0055)) / RATE)
+        let src = (1.0 - 2.0 * w) + t.hiss() * 0.25
+        let fa = 2.0 * std.f32.sin(3.1415927 * mixf(620.0, 380.0, k) / RATE)
+        let fb = 2.0 * std.f32.sin(3.1415927 * mixf(1050.0, 800.0, k) / RATE)
+        a2 += fa * a1
+        a1 += fa * (src - a2 - 0.16 * a1)
+        b2 += fb * b1
+        b1 += fb * (src - b2 - 0.14 * b1)
+        let env = std.f32.min(1.0, i.to_f32() / 500.0) * std.f32.min(1.0, (1.0 - k) * 3.0)
+        t.s[first + i] = t.s[first + i] + (a1 * 0.6 + b1 * 0.35) * env * gain
+    }
+}
+
+/// Semitones above C5 and beats. 99 is a rest.
+priv const TUNE: [(f32, f32); 52] = [
+    (4.0, 1.0), (4.0, 1.0), (4.0, 2.0), (4.0, 1.0), (4.0, 1.0), (4.0, 2.0)
+    (4.0, 1.0), (7.0, 1.0), (0.0, 1.5), (2.0, 0.5), (4.0, 4.0)
+    (5.0, 1.0), (5.0, 1.0), (5.0, 1.5), (5.0, 0.5), (5.0, 1.0), (4.0, 1.0), (4.0, 1.0), (4.0, 0.5), (4.0, 0.5)
+    (4.0, 1.0), (2.0, 1.0), (2.0, 1.0), (4.0, 1.0), (2.0, 2.0), (7.0, 2.0)
+    (4.0, 1.0), (4.0, 1.0), (4.0, 2.0), (4.0, 1.0), (4.0, 1.0), (4.0, 2.0)
+    (4.0, 1.0), (7.0, 1.0), (0.0, 1.5), (2.0, 0.5), (4.0, 4.0)
+    (5.0, 1.0), (5.0, 1.0), (5.0, 1.5), (5.0, 0.5), (5.0, 1.0), (4.0, 1.0), (4.0, 1.0), (4.0, 0.5), (4.0, 0.5)
+    (7.0, 1.0), (7.0, 1.0), (5.0, 1.0), (2.0, 1.0), (0.0, 3.0), (99.0, 1.0)
+]
+/// Bass root for each bar.
+priv const ROOTS: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 5.0, 0.0, 2.0, 7.0, 0.0, 0.0, 0.0, 0.0, 5.0, 0.0, 7.0, 0.0]
+pub const BEAT: f32 = 0.34
+
+priv fn pitch(semis: f32) -> f32 { 523.251 * std.f32.pow(2.0, semis / 12.0) }
+
+/// Renders sound `id`, mono at `RATE`.
+pub fn sound(id: u32) -> Vec<f32> {
+    let t = Tape.of(match id {
+        5 => 3.4
+        8 => BEAT * 64.0
+        4 => 1.6
+        _ => 1.1
+    })
+    match id {
+        0 => {
+            t.tone(0.0, 0.20, 230.0, 520.0, 0.22)
+            for i in 0u32..4 { t.jingle(0.035 * i.to_f32(), 0.10) }
+        }
+        1 => {
+            t.wash(0.0, 0.26, 0.30, 0.03, 1.1)
+            t.tone(0.0, 0.16, 105.0, 48.0, 0.65)
+        }
+        2 => {
+            t.tone(0.0, 0.24, 170.0, 42.0, 0.95)
+            t.wash(0.0, 0.10, 0.95, 0.35, 0.75)
+            t.tone(0.004, 0.09, 940.0, 610.0, 0.28)
+            for i in 0u32..5 { t.wash(0.03 + 0.021 * i.to_f32(), 0.03, 0.9, 0.6, 0.35) }
+        }
+        3 => {
+            t.wash(0.0, 0.9, 0.02, 0.20, 1.2)
+            t.tone(0.0, 0.9, 780.0, 130.0, 0.20)
+        }
+        4 => for i in 0u32..4 { t.bell(0.075 * i.to_f32(), pitch([0.0f32, 4.0, 7.0, 12.0][i.to_u64()]), 1.1, 0.20) }
+        5 => {
+            for i in 0u32..6 { t.bell(0.11 * i.to_f32(), pitch([0.0f32, 4.0, 7.0, 12.0, 16.0, 19.0][i.to_u64()]), 2.2, 0.17) }
+            t.tone(0.0, 0.5, 130.8, 65.4, 0.6)
+        }
+        6 => t.voice(0.0, 0.55, 205.0, 92.0, 0.75)
+        7 => {
+            t.wash(0.0, 0.16, 0.42, 0.05, 1.5)
+            t.tone(0.0, 0.10, 260.0, 90.0, 0.30)
+            for i in 0u32..4 { t.tone(0.05 + 0.045 * i.to_f32(), 0.035, 420.0 + 130.0 * i.to_f32(), 780.0, 0.10) }
+        }
+        _ => {
+            let at: f32 = 0.0
+            for n in TUNE {
+                if n.0 < 50.0 {
+                    t.bell(at, pitch(n.0), std.f32.min(n.1 * BEAT * 1.7, 1.2), 0.15)
+                    t.tone(at, n.1 * BEAT, pitch(n.0 - 12.0), pitch(n.0 - 12.0), 0.05)
+                }
+                at += n.1 * BEAT
+            }
+            for bar in 0u64..16 {
+                let b = bar.to_f32() * 4.0 * BEAT
+                let r = ROOTS[bar] - 36.0
+                t.tone(b, BEAT * 1.3, pitch(r), pitch(r), 0.36)
+                t.tone(b + 2.0 * BEAT, BEAT * 1.3, pitch(r + 7.0), pitch(r + 7.0), 0.30)
+                for k in [1.0f32, 3.0] { for c in [0.0f32, 4.0, 7.0] { t.tone(b + k * BEAT, 0.16, pitch(ROOTS[bar] - 12.0 + c), pitch(ROOTS[bar] - 12.0 + c), 0.055) } }
+                for k in 0u32..8 { t.jingle(b + k.to_f32() * 0.5 * BEAT, if k % 2 == 0 { 0.035 } else { 0.02 }) }
+            }
+        }
+    }
+    for i in 0..t.s.len() {
+        let x = t.s[i]
+        t.s[i] = x / (1.0 + x.abs() * 0.35)
+    }
+    std.mem.take(mut t.s)
+}
