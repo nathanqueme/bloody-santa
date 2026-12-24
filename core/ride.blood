@@ -65,7 +65,31 @@ pub struct Foe {
     pub gallop: f32
     pub angry: bool
     pub alive: bool
+    /// Seconds into its charge from the side; below zero it is still waiting.
+    pub run: f32
 }
+
+/// An elf on a sled of its own, after the same chimney. It lives on the road: how far down it, and how far to the left.
+@derive(Copy)
+pub struct Rival {
+    pub s: f32
+    pub side: f32
+    pub drift: f32
+    pub h: f32
+    pub rise: f32
+    pub pace: f32
+    /// Seconds until it is back on the road.
+    pub out: f32
+    /// Went over the edge, and is on its way down.
+    pub lost: bool
+    pub bump: f32
+    pub done: bool
+    pub f: Frame
+}
+pub const RIVALS: u64 = 3
+/// How fast a reindeer from the side runs, and how far out it starts.
+priv const RUSH: f32 = 13.0
+priv const AFAR: f32 = 24.0
 
 /// How far off the road's own direction the cursor can point him, in radians.
 priv const VEER: f32 = 0.86
@@ -115,6 +139,13 @@ pub struct Game {
     /// Which world the light belongs to, eased.
     pub mood: f32
     pub foes: Vec<Foe>
+    pub rivals: Vec<Rival>
+    /// 1 when he is ahead of every elf.
+    pub rank: u32
+    /// Which side something is coming from: 1 left, -1 right, 0 nothing.
+    pub warn: f32
+    /// A present picked up is a push.
+    pub boost: f32
     /// The player's cursor and jump, and whether the player is riding.
     pub want: Hands
     pub going: bool
@@ -171,7 +202,7 @@ priv struct Touch {
 pub fn Game.new(auto: u32) -> Game {
     let g = Game {
         course: Course.new(), now: [], mode: .Riding, p: ZERO, v: ZERO, yaw: 0.0, lean: 0.0, up: UP, ground: false, air: 0.0
-        since: 0.0, wish: 0.0, bag: 0, taken: [], spare: true, flung: false, pad: 0, mood: 0.0, foes: [], want: Hands { steer: 0.0, push: 0.0, leap: false }, going: false, line: 0.0, turn: 0.0, tip: ZERO, last: ZERO, on: 0, hold: 0.0, road: v3(0.0, 0.0, 1.0), close: [], movers: [], safe: 0.0, bleed: 0.0, gallop: 0.0, t: 0.0, clock: 0.0, stop: 0, given: 0, falls: 0
+        since: 0.0, wish: 0.0, bag: 0, taken: [], spare: true, flung: false, pad: 0, mood: 0.0, foes: [], rivals: [], rank: 1, warn: 0.0, boost: 0.0, want: Hands { steer: 0.0, push: 0.0, leap: false }, going: false, line: 0.0, turn: 0.0, tip: ZERO, last: ZERO, on: 0, hold: 0.0, road: v3(0.0, 0.0, 1.0), close: [], movers: [], safe: 0.0, bleed: 0.0, gallop: 0.0, t: 0.0, clock: 0.0, stop: 0, given: 0, falls: 0
         wait: 0.0, shock: 0.0, hands: Hands { steer: 0.0, push: 0.0, leap: false }, rags: [], drops: [], marks: [], oldest: 0
         parcels: [], cues: [], eye: ZERO, look: ZERO, auto, way: 0, left: 0.0, was_leap: false, seed: 20261223
     }
@@ -181,6 +212,7 @@ pub fn Game.new(auto: u32) -> Game {
     }
     g.herd()
     g.place()
+    g.line_up()
     move g
 }
 
@@ -202,7 +234,169 @@ priv fn Game.herd(mut g: Game) {
     g.taken.clear()
     g.bag = 3
     for q in g.course.loot { g.taken.push(false) }
-    for l in g.course.lairs { g.foes.push(Foe { p: l.f.p, yaw: 0.0, gallop: l.f.p.z, angry: false, alive: true }) }
+    for l in g.course.lairs { g.foes.push(Foe { p: l.f.p, yaw: 0.0, gallop: l.f.p.z, angry: false, alive: true, run: -1.0 }) }
+}
+
+/// The elves on the start line, or wherever he is: just in front of him.
+pub fn Game.line_up(mut g: Game) {
+    let k = g.course.spot(g.p)
+    let s = g.course.far[k.leg] + k.s
+    g.rivals.clear()
+    g.rank = 1 + RIVALS.to_u32()
+    g.boost = 0.0
+    for i in 0u64..RIVALS {
+        let n = i.to_f32()
+        let at = s + 2.6 + 0.5 * n
+        let side = 1.9 * (n - 1.0)
+        let q = g.course.point(at)
+        let f = Frame.along(q.at.add(UP.cross(q.dir).scale(side)), UP, q.dir)
+        g.rivals.push(Rival { s: at, side, drift: 0.0, h: 0.0, rise: 0.0, pace: 0.0, out: 0.0, lost: false, bump: 0.0, done: false, f })
+    }
+}
+
+/// An elf in pieces, or on its way down.
+priv fn Game.burst(mut g: Game, i: u64, v: V3) {
+    let r = g.rivals[i]
+    let far = r.f.p.sub(g.p).len()
+    let loud = clamp01(1.2 - far * 0.03)
+    if far < 45.0 {
+        g.spray(r.f.p.add(UP.scale(0.8)), v.scale(0.5), 110, 5.4)
+        g.cue(S_SPLAT, loud, 1.05 + 0.3 * g.rnd())
+        g.drop_body(Rag.loose(3 + i.to_u32(), elf_pose(r.f, 0.0, 1.0, g.t), v.scale(0.7).add(UP.scale(6.0)), g.jitter(18.0)))
+    }
+    g.rivals[i] = Rival { out: 2.2, pace: 0.0, drift: 0.0, h: 0.0, rise: 0.0, ..r }
+}
+
+/// The race. The elves keep to the road, hop what is low, go round what is tall, and lean on Santa when he is beside them.
+priv fn Game.race(mut g: Game, dt: f32) {
+    if !(g.mode is .Riding) || !(g.going || g.auto > 0) { return }
+    let k = g.course.spot(g.p)
+    let mine = g.course.far[k.leg] + k.s
+    let left = UP.cross(k.dir)
+    let at = g.p.sub(k.at).dot(left)
+    let end = g.course.far[g.course.far.len() - 1]
+    for i in 0u64..RIVALS {
+        let r = g.rivals[i]
+        let n = i.to_f32()
+        if r.done { continue }
+        if r.out > 0.0 {
+            r.out -= dt
+            r.lost = false
+            g.rivals[i] = r
+            if r.out > 0.0 { continue }
+            // Back in the middle of whatever is solid next.
+            r.side = 0.0
+            r.h = 0.0
+            let q = g.course.point(r.s)
+            if g.course.hops[q.leg] > 0.0 { r.s = g.course.far[q.leg + 1] + 0.5 }
+        }
+        let q = g.course.point(r.s)
+        let l = UP.cross(q.dir)
+        let flies = g.course.hops[q.leg] > 0.0
+        let half = g.course.wides[q.leg] * 0.5
+        r.bump = std.f32.max(0.0, r.bump - dt)
+        if r.lost {
+            r.rise -= GRAVITY * dt
+            r.h += r.rise * dt
+            r.f.p = r.f.p.add(UP.scale(r.rise * dt)).add(l.scale(r.drift * dt)).add(q.dir.scale(5.0 * dt))
+            if r.h < -13.0 { r.out = 0.9 }
+            g.rivals[i] = r
+            continue
+        }
+        // Nobody runs away with it, and nobody is ever quite out of it.
+        let gap = mine - r.s
+        let top = (11.0 + 0.25 * n) * (1.0 + std.f32.clamp(gap * 0.006, -0.13, 0.12))
+        r.pace += (top - r.pace) * ease(1.9, dt)
+        r.s += r.pace * dt
+        // Where to be on the road.
+        let lane = 0.5 * std.f32.min(half, 4.5) * std.f32.sin(r.s * 0.045 + n * 2.1)
+        let mean = g.clock > 6.0 && gap.abs() < 5.0 && std.f32.sin(g.t * 0.8 + n * 2.1) > 0.1
+        if mean { lane = std.f32.clamp(at, -half + 0.9, half - 0.9) }
+        let hop = false
+        let hit = false
+        let body = r.f.p.add(UP.scale(0.8))
+        for j in 0..g.now.len() {
+            let b = g.course.blocks[j]
+            if !b.solid || !(b.danger || b.mat == M_BRICK && b.half.x < 1.2 || b.shape == DRUM) { continue }
+            let w = g.now[j]
+            let d = w.p.sub(r.f.p)
+            if d.dot(d) > 64.0 { continue }
+            if b.danger && touch(b, w, body, 0.42).hit { hit = true }
+            let ahead = d.dot(q.dir)
+            let wide = w.x.dot(l).abs() * b.half.x + w.y.dot(l).abs() * b.half.y + w.z.dot(l).abs() * b.half.z
+            let high = d.y + w.x.y.abs() * b.half.x + w.y.y.abs() * b.half.y + w.z.y.abs() * b.half.z
+            let low = d.y * 2.0 - high
+            if ahead < 0.0 || ahead > 4.2 || low > 1.9 || d.dot(l).abs() > wide + 0.8 { continue }
+            if high < 1.2 { if ahead < 3.0 { hop = true } } else { lane = r.side + (if d.dot(l) > 0.0 { -2.4f32 } else { 2.4 }) }
+        }
+        for j in 0..g.foes.len() {
+            let a = g.foes[j]
+            if !a.alive || g.course.lairs[j].rush != 0.0 && a.run < 0.0 { continue }
+            let d = a.p.sub(r.f.p)
+            if d.dot(d) > 25.0 { continue }
+            if v3(d.x, 0.0, d.z).len() < 1.0 && d.y.abs() < 1.2 { hit = true }
+            let ahead = d.dot(q.dir)
+            // The slowest of them never sees a reindeer coming.
+            if ahead > 0.0 && ahead < 3.4 && d.dot(l).abs() < 1.3 && i > 0 { hop = true }
+        }
+        if hit {
+            r.f.p = body.sub(UP.scale(0.8))
+            g.rivals[i] = r
+            g.burst(i, q.dir.scale(r.pace))
+            continue
+        }
+        r.drift += (std.f32.clamp((lane - r.side) * 3.0, -4.0, 4.0) - r.drift) * ease(4.0, dt)
+        r.side += r.drift * dt
+        if !flies { if half > 6.0 { r.side = std.f32.clamp(r.side, -half + 2.2, half - 2.2) } }
+        if hop && r.h <= 0.0 && !flies { r.rise = 9.6 }
+        r.rise -= GRAVITY * dt
+        r.h = std.f32.max(0.0, r.h + r.rise * dt)
+        if r.h <= 0.0 { r.rise = 0.0 }
+        let next = g.course.point(r.s + 0.7)
+        let here = g.course.point(r.s)
+        let way = next.at.sub(here.at).unit(q.dir)
+        let p = here.at.add(UP.cross(here.dir).scale(r.side)).add(UP.scale(r.h))
+        // Turns with the road, a little at a time.
+        let to = r.f.z.mix(way.add(l.scale(r.drift * 0.07)), ease(9.0, dt)).unit(way)
+        r.f = Frame.along(p, to.cross(UP.cross(to)), to)
+        if !flies && r.h <= 0.0 && r.side.abs() > half + 0.25 {
+            r.lost = true
+            r.rise = 1.5
+            r.drift = std.f32.clamp(r.drift, -5.0, 5.0)
+        }
+        if r.s >= end - 1.0 { r.done = true }
+        // Santa beside it: a shove for both. Santa on top of it: no elf.
+        let d = g.p.sub(UP.scale(R)).sub(r.f.p)
+        let flat = v3(d.x, 0.0, d.z).len()
+        if g.auto == 2 || r.lost || flat > 1.25 || d.y.abs() > 1.7 { g.rivals[i] = r; continue }
+        if !g.ground && d.y > 0.45 && g.v.y < 1.0 {
+            g.rivals[i] = r
+            g.burst(i, g.v)
+            g.v.y = if g.hands.leap { 14.0 } else { 11.0 }
+            g.since = 1.0
+            g.flung = true
+            g.spare = true
+            g.bag += 3
+            g.boost = 1.0
+            g.shock = std.f32.max(g.shock, 0.4)
+            g.cue(S_GIFT, 0.5, 1.3)
+            continue
+        }
+        if r.bump <= 0.0 && d.y.abs() < 1.1 {
+            let k_: f32 = if at > r.side { 1.0 } else { -1.0 }
+            // Whoever is steering into it wins the shove.
+            let push = clamp01(0.5 - k_ * g.hands.steer * 0.9)
+            g.v = g.v.add(left.scale(k_ * (7.0 + 8.0 * (1.0 - push))))
+            r.drift = -k_ * (6.0 + 9.0 * push)
+            r.bump = 0.45
+            g.shock = std.f32.max(g.shock, 0.3)
+            g.cue(S_HIT, 0.45, 1.25 + 0.2 * g.rnd())
+        }
+        g.rivals[i] = r
+    }
+    let ahead: u32 = 0
+    for r in g.rivals { if r.done || r.s > mine { ahead += 1 } }
+    g.rank = 1 + ahead
 }
 
 /// Up again a step or two before it went wrong, with a moment to look ahead.
@@ -279,6 +473,7 @@ pub fn Game.restart(mut g: Game) {
     g.parcels.clear()
     g.herd()
     g.place()
+    g.line_up()
 }
 
 pub fn Game.frame(g: Game) -> Frame {
@@ -371,10 +566,38 @@ priv fn Game.drop_body(mut g: Game, move r: Rag) {
 
 /// Reindeer pace their roof, then charge whoever comes near. Land on one and it bursts.
 priv fn Game.chase(mut g: Game) {
+    g.warn = 0.0
     for i in 0..g.foes.len() {
         let a = g.foes[i]
         if !a.alive { continue }
         let l = g.course.lairs[i]
+        if l.rush != 0.0 {
+            let z = l.f.local(g.p)
+            if a.run < 0.0 {
+                // Sets off so that both of them get there at the same time.
+                let away = AFAR / RUSH * TOP
+                if z.z > -away && z.z < 4.0 - away && z.y.abs() < 9.0 && z.x.abs() < 12.0 && g.hold <= 0.0 && g.v.len() > 6.0 { g.foes[i].run = 0.0 }
+                continue
+            }
+            a.run += STEP
+            let x = l.rush * (AFAR - RUSH * a.run)
+            a.p = l.f.world(v3(x, 0.34 * std.f32.max(0.0, x.abs() - l.wide), 0.0))
+            let to = l.f.x.scale(-l.rush)
+            a.yaw = std.f32.atan2(to.x, to.z)
+            a.gallop += RUSH * STEP * 1.5
+            a.angry = true
+            if a.run * RUSH > AFAR + 34.0 {
+                a.run = -1.0
+                a.p = l.f.p
+            }
+            g.foes[i] = a
+            if x * l.rush > 1.0 { g.warn = l.rush }
+            let d = g.p.sub(a.p)
+            let flat = v3(d.x, 0.0, d.z)
+            if a.run < 0.0 || !(g.mode is .Riding) || flat.len() > 1.3 || d.y > 2.4 || d.y < -0.6 { continue }
+            g.gore(i, flat.unit(to), !g.ground && d.y > 0.70)
+            continue
+        }
         let d = g.p.sub(a.p)
         let flat = v3(d.x, 0.0, d.z).len()
         if flat > 45.0 { continue }
@@ -404,23 +627,30 @@ priv fn Game.chase(mut g: Game) {
             } else { g.hurt(out) }
             continue
         }
-        g.foes[i].alive = false
-        let at = a.p.add(UP.scale(0.9))
-        g.spray(at, g.v.scale(0.5), 150, 6.2)
-        g.shock = std.f32.max(g.shock, 0.45)
-        g.cue(S_SPLAT, 1.0, 0.75 + 0.3 * g.rnd())
-        g.cue(S_HIT, 0.6, 0.8)
-        g.drop_body(Rag.loose(1, deer_pose(Frame.at(a.p, a.yaw), a.gallop, 0.0), g.v.scale(0.8).add(UP.scale(5.0)), g.jitter(16.0)))
-        if above {
-            // Held jump, higher bounce.
-            g.v.y = if g.hands.leap { 14.0 } else { 11.0 }
-            g.since = 1.0
-            g.flung = true
-            g.spare = true
-            g.bag += 3
-            g.cue(S_GIFT, 0.5, 1.3)
-        } else { g.hurt(out) }
+        g.gore(i, out, above)
     }
+}
+
+/// The end of reindeer `i`: Santa bounces off the top of it, or is thrown aside.
+priv fn Game.gore(mut g: Game, i: u64, out: V3, above: bool) {
+    let a = g.foes[i]
+    g.foes[i].alive = false
+    let at = a.p.add(UP.scale(0.9))
+    g.spray(at, g.v.scale(0.5), 150, 6.2)
+    g.shock = std.f32.max(g.shock, 0.45)
+    g.cue(S_SPLAT, 1.0, 0.75 + 0.3 * g.rnd())
+    g.cue(S_HIT, 0.6, 0.8)
+    g.drop_body(Rag.loose(1, deer_pose(Frame.at(a.p, a.yaw), a.gallop, 0.0), g.v.scale(0.8).add(UP.scale(5.0)), g.jitter(16.0)))
+    if above {
+        // Held jump, higher bounce.
+        g.v.y = if g.hands.leap { 14.0 } else { 11.0 }
+        g.since = 1.0
+        g.flung = true
+        g.spare = true
+        g.bag += 3
+        g.boost = 1.0
+        g.cue(S_GIFT, 0.5, 1.3)
+    } else { g.hurt(out) }
 }
 
 pub fn Game.update(mut g: Game, dt: f32) {
@@ -444,6 +674,7 @@ pub fn Game.update(mut g: Game, dt: f32) {
         g.left -= STEP
         g.step()
     }
+    g.race(std.f32.min(dt, 0.06))
     g.mood += ((g.stop / 2).to_f32() - g.mood) * ease(0.9, dt)
     g.camera(std.f32.min(dt, 0.06))
 }
@@ -470,6 +701,7 @@ priv fn Game.ride(mut g: Game) {
     g.hold = std.f32.max(0.0, g.hold - STEP)
     g.safe = std.f32.max(0.0, g.safe - STEP)
     g.bleed = std.f32.max(0.0, g.bleed - STEP)
+    g.boost = std.f32.max(0.0, g.boost - STEP * 0.8)
     g.lean += (h.steer - g.lean) * ease(9.0, STEP)
     // Downhill is faster; uphill, gravity already sees to it.
     let tilt = if g.ground { std.f32.max(g.up.dot(Frame.at(ZERO, g.yaw).z), 0.0) } else { 0.0 }
@@ -481,7 +713,7 @@ priv fn Game.ride(mut g: Game) {
     let fwd = g.v.dot(head.z)
     let side = g.v.dot(head.x)
     let keep = side * std.f32.exp(-STEP * if aimed { if g.ground { 13.0f32 } else { 9.0 } } else if g.ground { 6.4f32 } else { 3.6 })
-    let goal: f32 = if h.push > 0.0 { TOP * (1.0 + 0.25 * tilt) * h.push } else if h.push < 0.0 { -3.0 } else { 0.0 }
+    let goal: f32 = if h.push > 0.0 { TOP * (1.0 + 0.25 * tilt + if g.ground { 0.20 * g.boost } else { 0.0f32 }) * h.push } else if h.push < 0.0 { -3.0 } else { 0.0 }
     let rate: f32 = if g.ground { if h.push == 0.0 { 0.45 } else if h.push < 0.0 { 2.6 } else { 2.2 } } else if h.push == 0.0 { 0.05 } else { 0.55 }
     let run = fwd + (goal - fwd) * ease(rate, STEP)
     let y = g.v.y
@@ -599,6 +831,7 @@ priv fn Game.reach(mut g: Game) {
         if d.dot(d) < 2.6 {
             g.taken[i] = true
             g.bag += 1
+            g.boost = 1.0
             g.cue(S_GIFT, 0.32, 1.5 + 0.06 * (g.bag % 8).to_f32())
         }
     }

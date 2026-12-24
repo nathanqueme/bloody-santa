@@ -218,3 +218,75 @@ test "a fall from a moving present ends back on it" {
         assert g.falls == 1
     }
 }
+
+test "the elves race down the whole road, and one of them gets there" {
+    let g = Game.new(2)
+    let won = false
+    let least: f32 = 1.0e9
+    for k in 0u32..240 {
+        if won || g.mode is .Stuck { continue }
+        run(mut g, 1.0)
+        for r in g.rivals {
+            if r.done { won = true }
+            least = std.f32.min(least, r.s)
+        }
+    }
+    assert g.rivals.len() == 3
+    assert least >= 0.0
+    assert won || g.mode is .Stuck
+}
+
+test "sat still at the start he is last, and rivals wait for him to go" {
+    let g = Game.new(0)
+    let before = g.rivals[0].s
+    run(mut g, 2.0)
+    assert g.rivals[0].s == before
+    g.going = true
+    run(mut g, 0.5)
+    assert g.rank == 4
+    assert g.rivals[0].s > before
+}
+
+test "landing on an elf is the end of the elf" {
+    let g = Game.new(0)
+    g.going = true
+    run(mut g, 0.4)
+    g.p = g.rivals[1].f.p.add(v3(0.0, 1.9, 0.0))
+    g.v = g.rivals[1].f.z.scale(g.rivals[1].pace).add(v3(0.0, -5.0, 0.0))
+    let bag = g.bag
+    run(mut g, 0.2)
+    assert g.rivals[1].out > 0.0
+    assert g.bag >= bag + 3
+    assert g.rags.len() == 1
+}
+
+test "a reindeer from the side meets whoever rides straight on" {
+    let g = Game.new(0)
+    let i: u64 = 0
+    while g.course.lairs[i].rush == 0.0 { i += 1 }
+    let f = g.course.lairs[i].f
+    g.foes[i].run = 0.0
+    // Standing in its way, he is hit just as it gets to the middle.
+    for k in 0u32..140 {
+        if !g.foes[i].alive { continue }
+        g.p = f.world(v3(0.0, 0.63, 0.0))
+        g.v = ZERO
+        g.safe = 0.0
+        run(mut g, 1.0 / 60.0)
+    }
+    assert !g.foes[i].alive
+    assert g.bleed > 0.0
+}
+
+test "the road has no holes in it: every place on it has a direction" {
+    let c = Course.new()
+    assert c.far.len() == c.road.len() && c.hops.len() + 1 == c.road.len() && c.wides.len() == c.hops.len()
+    let end = c.far[c.far.len() - 1]
+    let was = c.point(0.0).at
+    for k in 1u32..(end * 2.0).to_u32() {
+        let q = c.point(k.to_f32() * 0.5)
+        assert (q.dir.len() - 1.0).abs() < 0.01
+        assert q.at.sub(was).len() < 3.0
+        was = q.at
+    }
+}

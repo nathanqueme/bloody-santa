@@ -187,6 +187,37 @@ pub fn draw_santa(mut b: Batch, p: Vec<V3>, face: V3) {
     }
 }
 
+/// Green, yellow and blue, to tell them apart.
+priv const COATS: [V3; 3] = [V3 { x: 0.05, y: 0.42, z: 0.12 }, V3 { x: 0.85, y: 0.48, z: 0.03 }, V3 { x: 0.10, y: 0.24, z: 0.78 }]
+pub fn draw_elf(mut b: Batch, p: Vec<V3>, face: V3, coat: V3) {
+    let spine = p[CHEST].sub(p[HIPS]).unit(UP)
+    let hip = Frame.along(p[HIPS], spine, face)
+    let chest = Frame.along(p[CHEST], spine, face)
+    b.ball(hip, v3(0.0, 0.08, 0.02), v3(0.23, 0.26, 0.21), M_FUR, coat)
+    b.ball(chest, v3(0.0, -0.04, 0.0), v3(0.21, 0.25, 0.18), M_FUR, coat)
+    b.put(DRUM, hip.moved(v3(0.0, 0.10, 0.02)), v3(0.235, 0.04, 0.215), 0.0, M_PLAIN, BOOT)
+    let head = Frame.along(p[HEAD], p[HEAD].sub(p[CHEST]), face)
+    b.ball(head, ZERO, v3(0.20, 0.21, 0.19), M_PLAIN, SKIN)
+    b.ball(head, v3(0.0, -0.02, 0.20), v3(0.045, 0.045, 0.05), M_PLAIN, v3(0.80, 0.28, 0.22))
+    for s in [-1.0f32, 1.0] {
+        b.ball(head, v3(s * 0.075, 0.05, 0.17), v3(0.026, 0.036, 0.02), M_PLAIN, BOOT)
+        b.put(CONE, head.moved(v3(s * 0.26, 0.03, -0.01)).roll(-s * 1.25), v3(0.055, 0.13, 0.035), 0.0, M_PLAIN, SKIN)
+    }
+    b.put(RING, head.moved(v3(0.0, 0.12, -0.01)).pitch(1.5707964), v3(0.215, 0.215, 0.18), 0.0, M_SNOW, WHITE)
+    b.put(CONE, head.moved(v3(0.0, 0.36, -0.05)).pitch(0.30), v3(0.175, 0.30, 0.175), 0.0, M_FUR, coat)
+    b.ball(head, v3(0.0, 0.64, -0.15), v3(0.06, 0.06, 0.06), M_GOLD, GOLD)
+    for k in [(3u64, 0.19f32), (5, -0.19)] {
+        b.limb(chest.world(v3(k.1, 0.10, 0.0)), p[k.0], 0.075, M_FUR, coat)
+        b.limb(p[k.0], p[k.0 + 1], 0.07, M_FUR, coat)
+        b.put(BALL, Frame.along(p[k.0 + 1], UP, face), v3(0.085, 0.085, 0.085), 0.0, M_FUR, RED)
+    }
+    for k in [(7u64, 0.11f32), (9, -0.11)] {
+        b.limb(hip.world(v3(k.1, -0.06, 0.03)), p[k.0], 0.085, M_FUR, WHITE)
+        b.limb(p[k.0], p[k.0 + 1], 0.075, M_CANDY, WHITE)
+        b.put(BALL, Frame.along(p[k.0 + 1], UP, face).moved(v3(0.0, -0.02, 0.06)), v3(0.085, 0.075, 0.16), 0.0, M_PLAIN, RED)
+    }
+}
+
 pub fn draw_deer(mut b: Batch, p: Vec<V3>, red: bool) {
     let back = p[1].sub(p[0]).unit(v3(0.0, 0.0, 1.0))
     let legs = p[3].mix(p[9], 0.5).sub(p[0].mix(p[1], 0.5))
@@ -259,9 +290,16 @@ pub fn Game.actors(g: Game, mut b: Batch) {
     }
     for i in 0..g.foes.len() {
         let a = g.foes[i]
-        if !a.alive || g.p.sub(a.p).len() > 90.0 { continue }
+        if !a.alive || g.p.sub(a.p).len() > 90.0 || g.course.lairs[i].rush != 0.0 && a.run < 0.0 { continue }
         let at = Frame.at(a.p, a.yaw)
         if g.course.lairs[i].sled { draw_sled(mut b, at) } else { draw_deer(mut b, deer_pose(if a.angry { at.pitch(0.12) } else { at }, a.gallop, 0.0), a.angry) }
+    }
+    for i in 0..g.rivals.len() {
+        let r = g.rivals[i]
+        if r.out > 0.0 || r.done || g.p.sub(r.f.p).len() > 90.0 { continue }
+        draw_board(mut b, r.f)
+        let air = if r.lost { 1.0f32 } else { clamp01(r.h * 0.8 + g.course.hops[g.course.point(r.s).leg]) }
+        draw_elf(mut b, elf_pose(r.f.moved(v3(0.0, 0.06, 0.0)), r.drift * 0.16, air, g.t + i.to_f32()), r.f.z, COATS[i])
     }
     for i in 0..g.taken.len() {
         let q = g.course.loot[i]
@@ -287,7 +325,7 @@ pub fn Game.actors(g: Game, mut b: Batch) {
         draw_deer(mut b, deer_pose(at.moved(v3(-2.35, 0.32, -0.4)).spin(1.7), 0.0, 0.0), false)
     }
     for r in g.rags {
-        if r.who == 0 { draw_santa(mut b, r.p, r.p[8].sub(r.p[HIPS]).unit(f.z)) } else { draw_deer(mut b, r.p, r.who == 2) }
+        if r.who == 0 { draw_santa(mut b, r.p, r.p[8].sub(r.p[HIPS]).unit(f.z)) } else if r.who > 2 { draw_elf(mut b, r.p, r.p[8].sub(r.p[HIPS]).unit(f.z), COATS[(r.who - 3).to_u64()]) } else { draw_deer(mut b, r.p, r.who == 2) }
     }
     for q in g.parcels {
         let p = q.from.mix(q.to, q.t).add(UP.scale(3.4 * 4.0 * q.t * (1.0 - q.t)))

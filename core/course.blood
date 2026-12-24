@@ -74,6 +74,8 @@ pub struct Lair {
     pub wide: f32
     /// A runaway sled instead of a reindeer.
     pub sled: bool
+    /// Swoops across the road in front of him: 1 from the left, -1 from the right, 0 stays on its beat.
+    pub rush: f32
 }
 
 pub struct Course {
@@ -82,6 +84,10 @@ pub struct Course {
     pub loot: Vec<V3>
     /// The middle of the road, corner to corner. Steering and falling are measured from it.
     pub road: Vec<V3>
+    /// For each stretch of road: how high it is hopped (0 is ridden), how wide it is, and how far down the road it starts.
+    pub hops: Vec<f32>
+    pub wides: Vec<f32>
+    pub far: Vec<f32>
     pub blocks: Vec<Block>
     pub stops: Vec<Stop>
     pub ways: Vec<Way>
@@ -89,6 +95,7 @@ pub struct Course {
     pub goal: V3
     at: V3
     yaw: f32
+    wide: f32
 }
 
 pub const WHITE: V3 = V3 { x: 0.93, y: 0.95, z: 1.0 }
@@ -123,7 +130,15 @@ priv fn Course.put(mut c: Course, b: Block) { c.blocks.push(b) }
 priv fn Course.go(mut c: Course, d: f32) { c.at = c.frame().world(v3(0.0, 0.0, d)) }
 priv fn Course.way(mut c: Course, leap: bool) {
     c.ways.push(Way { p: c.at, leap })
+    c.leg(0.0)
+}
+/// The road up to here: ridden, or hopped `hop` high.
+priv fn Course.leg(mut c: Course, hop: f32) {
+    let d = c.at.sub(c.road[c.road.len() - 1])
+    c.far.push(c.far[c.far.len() - 1] + v3(d.x, 0.0, d.z).len())
     c.road.push(c.at)
+    c.hops.push(hop)
+    c.wides.push(c.wide)
 }
 
 /// A place on the road: which stretch, how far along it, and which way it runs there.
@@ -157,6 +172,16 @@ pub fn Course.spot(c: Course, p: V3) -> Spot {
     out
 }
 
+/// The place `s` metres down the whole road.
+pub fn Course.point(c: Course, s: f32) -> Spot {
+    let i: u64 = 0
+    while i + 2 < c.road.len() && c.far[i + 1] <= s { i += 1 }
+    let ab = c.road[i + 1].sub(c.road[i])
+    let len = std.f32.max(c.far[i + 1] - c.far[i], 0.01)
+    let k = clamp01((s - c.far[i]) / len)
+    Spot { leg: i, s: k * len, at: c.road[i].add(ab.scale(k)).add(UP.scale(c.hops[i] * 4.0 * k * (1.0 - k))), dir: v3(ab.x, 0.0, ab.z).unit(v3(0.0, 0.0, 1.0)) }
+}
+
 /// `d` further down the road.
 pub fn Course.ahead(c: Course, from: Spot, d: f32) -> Spot {
     let left = from.s + d
@@ -175,6 +200,7 @@ pub fn Course.ahead(c: Course, from: Spot, d: f32) -> Spot {
 
 /// A snowed-over roof with a lit house under it.
 priv fn Course.roof(mut c: Course, len: f32, wide: f32) {
+    c.wide = wide
     let f = c.frame()
     let mid = len * 0.5
     c.put(still(f.moved(v3(0.0, -0.28, mid)), BOX, v3(wide * 0.5, 0.28, mid), 0.17, M_SNOW, WHITE))
@@ -195,6 +221,7 @@ priv fn Course.roof(mut c: Course, len: f32, wide: f32) {
 
 /// Bare boards, no house.
 priv fn Course.boards(mut c: Course, len: f32, wide: f32) {
+    c.wide = wide
     let f = c.frame()
     c.put(still(f.moved(v3(0.0, -0.16, len * 0.5)), BOX, v3(wide * 0.5, 0.16, len * 0.5), 0.05, M_WOOD, v3(0.55, 0.31, 0.16)))
     c.go(len)
@@ -206,16 +233,21 @@ priv fn Course.gap(mut c: Course, d: f32, rise: f32) {
     c.ways.push(Way { p: edge, leap: true })
     c.go(d)
     c.at.y += rise
+    c.leg(1.3)
 }
 
 /// Where he lands, a little to one side and turned: the road is not one straight line.
 priv fn Course.bend(mut c: Course, turn: f32, side: f32) {
-    c.at = c.frame().world(v3(side, 0.0, 0.0))
-    c.road.push(c.at)
+    let to = c.frame().world(v3(side, 0.0, 0.0))
+    c.at = to
+    c.road[c.road.len() - 1] = to
+    let d = to.sub(c.road[c.road.len() - 2])
+    c.far[c.far.len() - 1] = c.far[c.far.len() - 2] + v3(d.x, 0.0, d.z).len()
     c.yaw += turn
 }
 
 priv fn Course.ramp(mut c: Course, len: f32, wide: f32, angle: f32) {
+    c.wide = wide
     let f = c.frame().pitch(angle)
     c.put(still(f.moved(v3(0.0, -0.28, len * 0.5)), BOX, v3(wide * 0.5, 0.28, len * 0.5 + 0.12), 0.14, M_SNOW, WHITE))
     c.at = f.world(v3(0.0, 0.0, len))
@@ -296,8 +328,10 @@ priv fn Course.icicle(mut c: Course, at: V3, phase: f32) {
     c.put(trim(f.moved(v3(0.0, 1.0, 0.0)), BOX, v3(0.62, 0.16, 0.62), 0.12, M_SNOW, WHITE))
 }
 
-priv fn Course.deer(mut c: Course, x: f32, z: f32, wide: f32) { c.lairs.push(Lair { f: c.frame().moved(v3(x, 0.0, z)), wide, sled: false }) }
-priv fn Course.runaway(mut c: Course, z: f32, wide: f32) { c.lairs.push(Lair { f: c.frame().moved(v3(0.0, 0.0, z)), wide, sled: true }) }
+priv fn Course.deer(mut c: Course, x: f32, z: f32, wide: f32) { c.lairs.push(Lair { f: c.frame().moved(v3(x, 0.0, z)), wide, sled: false, rush: 0.0 }) }
+/// One that comes out of the sky from the side, `side` 1 for the left, and across the roof just as he gets there.
+priv fn Course.rush(mut c: Course, z: f32, side: f32, wide: f32) { c.lairs.push(Lair { f: c.frame().moved(v3(0.0, 0.0, z)), wide, sled: false, rush: side }) }
+priv fn Course.runaway(mut c: Course, z: f32, wide: f32) { c.lairs.push(Lair { f: c.frame().moved(v3(0.0, 0.0, z)), wide, sled: true, rush: 0.0 }) }
 
 /// Presents in a line along the path, `up` above it, hopping `hop` high in the middle.
 priv fn Course.trail(mut c: Course, x: f32, z: f32, n: u32, climb: f32, hop: f32) {
@@ -322,6 +356,8 @@ priv fn Course.gable(mut c: Course, len: f32, wide: f32, angle: f32) {
 
 /// Open snow with banked sides that keep you on it.
 priv fn Course.hill(mut c: Course, len: f32, wide: f32, angle: f32) {
+    // The banks hold whoever is shoved into them.
+    c.wide = wide + 6.0
     let f = c.frame().pitch(angle)
     let mid = len * 0.5
     c.put(still(f.moved(v3(0.0, -0.9, mid)), BOX, v3(wide * 0.5, 0.9, mid + 0.35), 0.25, M_SNOW, WHITE))
@@ -348,6 +384,7 @@ priv fn Course.pad(mut c: Course, rise: f32) {
     }
     c.go(d)
     c.at.y += rise
+    c.leg(1.2 + 0.3 * rise)
 }
 
 /// A candy log across the road: jump it.
@@ -417,6 +454,7 @@ priv fn Course.around(mut c: Course, world: u32, z: f32) {
 
 /// A reindeer on a post over nothing: a stepping stone with opinions.
 priv fn Course.post(mut c: Course) {
+    c.wide = 5.0
     let deep = (c.at.y + 12.0) * 0.5
     c.put(still(c.frame().moved(v3(0.0, -deep, 0.0)), BOX, v3(2.2, deep, 2.2), 0.08, M_BRICK, v3(0.42, 0.13, 0.09)))
     c.put(still(c.frame().moved(v3(0.0, 0.05, 0.0)), BOX, v3(2.5, 0.16, 2.5), 0.12, M_SNOW, WHITE))
@@ -435,7 +473,7 @@ priv fn Course.house(mut c: Course) {
 }
 
 pub fn Course.new() -> Course {
-    let c = Course { lairs: [], loot: [], road: [ZERO], blocks: [], stops: [], ways: [], goal: ZERO, at: ZERO, yaw: 0.0 }
+    let c = Course { lairs: [], loot: [], road: [ZERO], hops: [], wides: [], far: [0.0], blocks: [], stops: [], ways: [], goal: ZERO, at: ZERO, yaw: 0.0, wide: 9.0 }
     c.maple_street()
     c.pine_hill()
     c.toytown()
@@ -459,7 +497,7 @@ priv fn Course.maple_street(mut c: Course) {
     c.gable(8.0, 8.0, 0.32)
     c.trail(2.2, 2.0, 4, 0.0, 0.0)
     c.block(-0.5, 5.0)
-    c.deer(-0.8, 10.0, 2.4)
+    c.rush(9.5, -1.0, 4.0)
     c.roof(15.0, 8.0)
     c.pad(5.0)
     c.bend(-0.32, 0.0)
@@ -471,6 +509,7 @@ priv fn Course.maple_street(mut c: Course) {
     c.trail(1.5, 2.5, 2, 0.0, 0.0)
     c.trail(-1.5, 7.5, 2, 0.0, 0.0)
     c.trail(1.5, 12.5, 2, 0.0, 0.0)
+    c.rush(12.0, 1.0, 4.2)
     c.deer(0.0, 18.0, 2.6)
     c.roof(22.0, 8.4)
     c.around(0, 5.0)
@@ -508,8 +547,8 @@ priv fn Course.pine_hill(mut c: Course) {
     c.hill(27.0, 10.0, -0.314)
     c.yaw -= 0.35
     c.around(1, 5.0)
-    c.deer(0.0, 9.0, 2.6)
-    c.deer(1.0, 13.0, 2.6)
+    c.rush(6.0, 1.0, 6.5)
+    c.rush(12.0, -1.0, 6.5)
     c.hill(18.0, 10.0, 0.0)
     c.house()
     // Round and down.
@@ -525,6 +564,7 @@ priv fn Course.pine_hill(mut c: Course) {
     c.gap(5.0, 0.0)
     c.bend(-0.12, -0.8)
     c.log(5.5, 4.2)
+    c.rush(5.5, 1.0, 6.0)
     c.hill(14.0, 9.0, 0.0)
     c.pad(5.0)
 }
@@ -547,12 +587,15 @@ priv fn Course.toytown(mut c: Course) {
         c.ways.push(Way { p: f.world(v3(0.0, 0.0, -0.9)), leap: true })
         c.go(3.3)
         c.at.y += 0.45
+        c.wide = 6.8
+        c.leg(0.8)
         c.bend(if i == 0 { 0.18f32 } else if i == 1 { -0.25 } else if i == 2 { 0.22 } else { -0.15 }, 0.0)
         let g = c.frame().moved(v3(0.0, -1.5, 4.6))
         let hue = if i % 2 == 0 { RED } else { GREEN }
         c.trail(0.0, 3.4, 2, 0.0, 0.0)
         c.put(Block { motion: SLIDE, amp: 0.9, rate: 0.70 + 0.10 * k, phase: k * 1.5, ..still(g, BOX, v3(3.4, 1.5, 4.6), 0.10, M_GIFT, hue) })
         c.go(9.2)
+        c.leg(0.0)
     }
     c.gap(4.4, -0.5)
     c.bend(0.0, 0.9)
@@ -573,6 +616,7 @@ priv fn Course.toytown(mut c: Course) {
         let half: f32 = if i == 2 { 9.0 } else { 5.0 }
         let f = c.frame().moved(v3(0.0, -1.6, half))
         c.put(still(f, BOX, v3(3.8, 1.6, half), 0.10, M_GIFT, if i % 2 == 0 { v3(0.10, 0.22, 0.62) } else { RED }))
+        c.wide = 7.6
         c.go(half * 2.0)
         c.way(false)
         c.yaw -= 0.15
@@ -580,7 +624,7 @@ priv fn Course.toytown(mut c: Course) {
     c.around(2, 4.0)
     c.gap(5.0, -1.0)
     c.bend(0.20, 0.0)
-    c.runaway(7.0, 3.0)
+    c.rush(7.0, -1.0, 3.5)
     c.boards(14.0, 7.0)
     c.pad(5.0)
     c.bend(-0.20, 0.0)
@@ -599,7 +643,8 @@ priv fn Course.midnight(mut c: Course) {
     c.roof(24.0, 8.5)
     c.pad(7.0)
     c.bend(0.28, 0.0)
-    c.deer(0.0, 9.0, 2.4)
+    c.rush(6.0, 1.0, 4.5)
+    c.rush(9.5, -1.0, 4.5)
     c.roof(14.0, 9.0)
     c.around(3, 4.0)
     // Down to a lower tower, up to a higher one.
@@ -610,7 +655,8 @@ priv fn Course.midnight(mut c: Course) {
     c.runaway(12.0, 3.2)
     c.roof(19.0, 9.0)
     c.pad(6.0)
-    c.block(0.6, 9.0)
+    c.rush(6.0, -1.0, 4.5)
+    c.block(0.6, 11.0)
     c.roof(17.0, 9.0)
     c.around(3, 6.0)
     // Reindeer for stepping stones.
@@ -622,11 +668,13 @@ priv fn Course.midnight(mut c: Course) {
     }
     c.go(4.8)
     c.at.y -= 0.6
+    c.leg(1.2)
     c.house()
     c.around(3, 8.0)
     // The whole herd.
     for i in 0u32..5 { c.deer(if i % 2 == 0 { 1.4 } else { -1.4 }, 6.0 + 3.6 * i.to_f32(), 2.6) }
     c.trail(0.0, 5.0, 9, 0.0, 0.0)
+    c.rush(12.0, 1.0, 5.0)
     c.roof(26.0, 10.0)
     c.ramp(9.0, 7.0, 0.24)
     c.roof(12.0, 8.0)
@@ -643,5 +691,6 @@ priv fn Course.midnight(mut c: Course) {
         c.put(still(g.moved(v3(0.0, 0.10, 2.35)), BOX, v3(2.95, 0.20, 0.56), 0.13, M_SNOW, WHITE))
     }
     c.ways.push(Way { p: c.goal, leap: false })
-    c.road.push(c.goal)
+    c.at = c.goal
+    c.leg(2.4)
 }

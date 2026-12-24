@@ -160,16 +160,18 @@ function cue(id, gain, rate) {
 // ---- the page --------------------------------------------------------------
 const AREAS = ["Maple Street", "Pine Hill", "Toytown", "Midnight"];
 let shown = "", ended = false, last = [], area = -1, gone = 0;
+const NTH = ["1st", "2nd", "3rd", "4th"];
 const time = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
 function hud(x) {
-  const [mode, given, bag, falls, clock, , stop] = last = [...x];
+  const [mode, given, bag, falls, clock, , stop, , rank, warn] = last = [...x];
+  $("left").classList.toggle("on", playing && warn > 0); $("right").classList.toggle("on", playing && warn < 0);
   $("time").textContent = time(clock);
   if (playing && stop >> 1 !== area) { area = stop >> 1; $("area").innerHTML = `<small>Level ${area + 1}</small>${AREAS[area]}`; $("area").classList.add("on"); clearTimeout(gone); gone = setTimeout(() => $("area").classList.remove("on"), 2400); }
-  const key = [given, bag, falls, mode].join();
+  const key = [given, bag, falls, mode, rank].join();
   if (key === shown) return;
   shown = key;
-  $("given").textContent = `${given}/8`; $("falls").textContent = falls; $("fallen").textContent = falls === 1 ? "death" : "deaths"; $("bag").textContent = bag;
-  if (mode === 2 && !ended) { ended = true; $("total").textContent = time(clock); $("got").textContent = bag; $("cost").textContent = falls === 1 ? "1 death" : `${falls} deaths`; setTimeout(() => $("end").classList.add("on"), 1800); }
+  $("rank").textContent = NTH[rank - 1]; $("given").textContent = `${given}/8`; $("falls").textContent = falls; $("fallen").textContent = falls === 1 ? "death" : "deaths"; $("bag").textContent = bag;
+  if (mode === 2 && !ended) { ended = true; $("verdict").textContent = rank === 1 ? "You won!" : `${NTH[rank - 1]} place`; $("told").textContent = rank === 1 ? "The elves never saw you go by." : rank === 4 ? "Every elf got there first." : "The elves will never let you forget it."; $("total").textContent = time(clock); $("got").textContent = bag; $("cost").textContent = falls === 1 ? "1 death" : `${falls} deaths`; setTimeout(() => $("end").classList.add("on"), 1800); }
 }
 const env = {
   page_mesh(shape, vp, vn, ip, inn) {

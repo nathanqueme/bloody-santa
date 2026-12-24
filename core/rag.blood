@@ -38,7 +38,7 @@ pub fn Rag.loose(who: u32, pose: Vec<V3>, v: V3, spin: V3) -> Rag {
         let u = v.add(spin.cross(r.p[i].sub(mid)))
         r.q[i] = r.p[i].sub(u.scale(STEP))
     }
-    if who == 0 {
+    if who == 0 || who > 2 {
         for k in SANTA_STICKS { r.tie(k.0, k.1) }
     } else {
         for k in DEER_STICKS { r.tie(k.0, k.1) }
@@ -81,6 +81,13 @@ pub fn santa_pose(f: Frame, lean: f32, air: f32, flap: f32) -> Vec<V3> {
         b.world(v3(-0.22, 0.58 + 0.10 * air, 0.32))
         b.world(v3(-0.24 - 0.10 * air, 0.22 + 0.25 * air + 0.12 * w, 0.62))
     ]
+}
+
+/// The same seat for somebody two thirds the size.
+pub fn elf_pose(f: Frame, lean: f32, air: f32, flap: f32) -> Vec<V3> {
+    let out: Vec<V3> = []
+    for p in santa_pose(f, lean, air, flap) { out.push(f.p.add(p.sub(f.p).scale(0.80))) }
+    move out
 }
 
 /// Head down a chimney, belly wedged in the rim, legs asking for help.
