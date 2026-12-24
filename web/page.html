@@ -36,7 +36,7 @@
   @media (max-width: 560px) { .hud { left: 14px; right: 14px; gap: 12px; font-size: 13px; } .hud b { font-size: 18px; } #rank { font-size: 28px !important; min-width: 1.9em; } .hud > div:nth-of-type(2) { display: none; } .hud span { margin-left: 3px; } h1 { font-size: 21vw; } }
   #touch { display: none; } #stick { position: fixed; left: 26px; bottom: max(30px, env(safe-area-inset-bottom)); width: 132px; height: 132px; border-radius: 50%; background: #14214a55; border: 2px solid #ffffff55; box-sizing: border-box; touch-action: none; display: grid; place-items: center; } #stick i { width: 62px; height: 62px; border-radius: 50%; background: #ffffffcc; }
   #jump { color: #fff; border: 0; position: fixed; right: 26px; bottom: max(38px, env(safe-area-inset-bottom)); width: 112px; height: 112px; border-radius: 50%; background: #c51414dd; font-size: 20px; font-weight: 800; touch-action: none; } #jump:active { transform: scale(.92); }
-  @media (pointer: coarse) { .play #touch { display: block; } .keysonly { display: none; } .play #music, .play #sound { bottom: auto; top: 48px; } }
+  @media (pointer: coarse) { .play #touch { display: block; } #end.on ~ #touch { display: none; } .keysonly { display: none; } .play #music, .play #sound { bottom: auto; top: 48px; } }
 </style>
 </head>
 <body>
