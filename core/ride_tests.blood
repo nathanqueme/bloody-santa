@@ -187,7 +187,7 @@ test "doing nothing gets you nowhere" {
     g.going = true
     run(mut g, 60.0)
     assert g.stop == 0
-    assert g.falls > 3
+    assert g.rank == 4
 }
 
 test "after a fall he is back within a couple of metres, soon" {
@@ -289,4 +289,14 @@ test "the road has no holes in it: every place on it has a direction" {
         assert q.at.sub(was).len() < 3.0
         was = q.at
     }
+}
+
+test "jumping without steering stops at the first wall" {
+    let g = Game.new(0)
+    g.going = true
+    for k in 0u32..7200 {
+        g.want.leap = k % 40 < 8
+        g.update(1.0 / 60.0)
+    }
+    assert g.stop < 2
 }
