@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <title>Bloody Santa</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Eight chimneys, and the reindeer have had enough. A 3D game written in Blood.">
+<meta name="description" content="Race three elves to the last chimney. The reindeer have had enough. A 3D game written in Blood.">
 <meta property="og:title" content="Bloody Santa">
-<meta property="og:description" content="Eight chimneys, and the reindeer have had enough. A 3D game written in Blood.">
+<meta property="og:description" content="Race three elves to the last chimney. The reindeer have had enough. A 3D game written in Blood.">
 <meta property="og:url" content="https://bloody-santa.vercel.app">
 <meta property="og:image" content="https://bloody-santa.vercel.app/card.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -28,6 +28,9 @@
   .card button { pointer-events: auto; font: inherit; font-size: 20px; font-weight: 700; color: #fff; background: #c51414; border: 0; border-radius: 99px; padding: 14px 34px; cursor: pointer; box-shadow: 0 8px 26px #7a0a0a66; } .card button:hover { background: #dd1d1d; } button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
   .play #title { opacity: 0; } .play #title button { pointer-events: none; }
   #end { opacity: 0; } #end button { pointer-events: none; } #end.on { opacity: 1; } #end.on button { pointer-events: auto; } #end h1 { font-size: clamp(44px, 8vw, 104px); }
+  .by { display: inline-flex; align-items: center; gap: 11px; margin-top: clamp(14px, 2.6vh, 26px); padding: 6px 20px 6px 6px; border-radius: 99px; color: #fff; background: #14214ab8; box-shadow: 0 6px 20px #14214a55; font-size: clamp(16px, 1.7vw, 21px); font-weight: 700; text-decoration: none; text-shadow: none; white-space: nowrap; } .by:hover { background: #14214af0; } .by img { width: 38px; height: 38px; border-radius: 50%; display: block; } .by:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  body:not(.play) #title .by, #end.on .by { pointer-events: auto; }
+  @media (max-height: 500px) { h1 { font-size: 58px; } #end h1 { font-size: 40px; } .card { padding-bottom: 14px; } .card p { margin: 8px 0 10px; font-size: 14px; } .card small { margin-top: 8px; font-size: 12px; } .card button { padding: 9px 26px; font-size: 17px; } .by { margin-top: 8px; font-size: 14px; padding: 4px 14px 4px 4px; } .by img { width: 28px; height: 28px; } }
   small { display: block; margin-top: 16px; font-size: 14px; opacity: .85; }
   #note { position: fixed; inset: auto 20px 20px; text-align: center; pointer-events: none; }
   @media (max-width: 560px) { .hud { left: 14px; right: 14px; gap: 12px; font-size: 13px; } .hud b { font-size: 18px; } #rank { font-size: 28px !important; min-width: 1.9em; } .hud > div:nth-of-type(2) { display: none; } .hud span { margin-left: 3px; } h1 { font-size: 21vw; } }
@@ -39,8 +42,8 @@
 <body>
 <canvas id="view"></canvas>
 <div class="hud"><b id="rank">4th</b><div><b id="given">0/8</b><span>houses</span></div><div><b id="bag">0</b><span>presents</span></div><div style="margin-left:auto"><b id="falls">0</b><span id="fallen">deaths</span></div><b id="time">0:00.0</b></div>
-<div class="card" id="title"><h1>Bloody Santa</h1><p>Race three elves to the last chimney.</p><button id="start">Play</button><small><span class="keysonly">← → to steer, ↑ or space to jump, again in the air to jump higher.<br></span>Land on reindeer and elves. Shove the elves off the roof.</small></div>
-<div class="card" id="end"><h1 id="verdict"></h1><p><span id="told"></span><br><span id="total"></span> on the clock, <span id="got"></span> presents collected, <span id="cost"></span>.</p><button id="again">Play again</button></div>
+<div class="card" id="title"><h1>Bloody Santa</h1><a class="by" href="https://x.com/nathanqueme" target="_blank" rel="noopener"><img src="me.jpg" alt=""><span>by @nathanqueme on 𝕏</span></a><p>Race three elves to the last chimney.</p><button id="start">Play</button><small><span class="keysonly">← → to steer, ↑ or space to jump, again in the air to jump higher.<br></span>Land on reindeer and elves. Shove the elves off the roof.</small></div>
+<div class="card" id="end"><h1 id="verdict"></h1><a class="by" href="https://x.com/nathanqueme" target="_blank" rel="noopener"><img src="me.jpg" alt=""><span>by @nathanqueme on 𝕏</span></a><p><span id="told"></span><br><span id="total"></span> on the clock, <span id="got"></span> presents collected, <span id="cost"></span>.</p><button id="again">Play again</button></div>
 <button id="music">music off</button><button id="sound">sound on</button>
 <div id="area"></div>
 <div id="left" class="warn">!</div><div id="right" class="warn">!</div>
@@ -49,5 +52,6 @@
 <script>
 /*SCRIPT*/
 </script>
+<script defer src="/_vercel/insights/script.js"></script>
 </body>
 </html>
