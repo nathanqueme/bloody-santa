@@ -305,15 +305,24 @@ priv fn Game.race(mut g: Game, dt: f32) {
         }
         // Nobody runs away with it, and nobody is ever quite out of it.
         let gap = mine - r.s
-        let top = (11.0 + 0.25 * n) * (1.0 + std.f32.clamp(gap * 0.006, -0.13, 0.12))
+        let top = (11.35 + 0.25 * n) * (1.0 + std.f32.clamp(gap * 0.006, -0.10, 0.14))
         r.pace += (top - r.pace) * ease(1.9, dt)
         r.s += r.pace * dt
         // Where to be on the road.
         let lane = 0.5 * std.f32.min(half, 4.5) * std.f32.sin(r.s * 0.045 + n * 2.1)
         let mean = g.clock > 6.0 && gap.abs() < 5.0 && std.f32.sin(g.t * 0.8 + n * 2.1) > 0.1
         if mean { lane = std.f32.clamp(at, -half + 0.9, half - 0.9) }
+        let narrow = false
+        for w in g.course.gates {
+            if w.s > r.s - 0.6 && w.s < r.s + 8.0 {
+                lane = w.x
+                narrow = w.s < r.s + 1.5
+                break
+            }
+        }
+        // Whoever has been shoved off the line finds the wall.
         let hop = false
-        let hit = false
+        let hit = narrow && (r.side - lane).abs() > 1.7
         let body = r.f.p.add(UP.scale(0.8))
         for j in 0..g.now.len() {
             let b = g.course.blocks[j]
@@ -327,7 +336,7 @@ priv fn Game.race(mut g: Game, dt: f32) {
             let high = d.y + w.x.y.abs() * b.half.x + w.y.y.abs() * b.half.y + w.z.y.abs() * b.half.z
             let low = d.y * 2.0 - high
             if ahead < 0.0 || ahead > 4.2 || low > 1.9 || d.dot(l).abs() > wide + 0.8 { continue }
-            if high < 1.2 { if ahead < 3.0 { hop = true } } else { lane = r.side + (if d.dot(l) > 0.0 { -2.4f32 } else { 2.4 }) }
+            if high < 1.2 { if ahead < 3.0 { hop = true } } else if !narrow { lane = r.side + (if d.dot(l) > 0.0 { -2.4f32 } else { 2.4 }) }
         }
         for j in 0..g.foes.len() {
             let a = g.foes[j]
@@ -553,7 +562,7 @@ pub fn Game.hurt(mut g: Game, n: V3) {
     g.cue(S_HIT, 1.0, 0.92 + 0.16 * g.rnd())
     g.cue(S_SPLAT, 0.9, 0.9 + 0.2 * g.rnd())
     g.cue(S_OOF, 0.6, 1.0 + 0.2 * g.rnd())
-    g.v = v.scale(0.6).add(n.scale(2.4)).add(UP.scale(2.4))
+    g.v = v.scale(0.2).add(n.scale(2.8)).add(UP.scale(2.4))
 }
 
 /// Bodies are kept, oldest out first.

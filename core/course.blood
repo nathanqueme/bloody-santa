@@ -78,7 +78,15 @@ pub struct Lair {
     pub rush: f32
 }
 
+/// A wall across the road with one way through, `x` to the left of the middle.
+@derive(Copy)
+pub struct Gate {
+    pub s: f32
+    pub x: f32
+}
+
 pub struct Course {
+    pub gates: Vec<Gate>
     pub lairs: Vec<Lair>
     /// Presents lying about, to be picked up.
     pub loot: Vec<V3>
@@ -394,10 +402,24 @@ priv fn Course.log(mut c: Course, z: f32, wide: f32) {
     c.put(Block { danger: true, ..still(f, PILL, v3(0.34, wide, 0.34), 0.34, M_CANDY, WHITE) })
 }
 
-/// A chimney where the road should be: go round it.
-priv fn Course.block(mut c: Course, x: f32, z: f32) {
-    c.ways.push(Way { p: c.frame().world(v3(if x > 0.0 { x - 2.5 } else { x + 2.5 }, 0.0, z)), leap: false })
-    c.stack(v3(x, 0.0, z), 0.95, 1.7)
+/// Steer for the gap: the wall is taller than two jumps.
+priv fn Course.gate(mut c: Course, z: f32, x: f32, wide: f32) {
+    c.ways.push(Way { p: c.frame().world(v3(x, 0.0, z)), leap: false })
+    c.gates.push(Gate { s: c.far[c.far.len() - 1] + z, x })
+    let f = c.frame().moved(v3(0.0, 0.0, z))
+    let hue = if c.gates.len() % 2 == 0 { GREEN } else { RED }
+    for s in [-1.0f32, 1.0] {
+        let from = x * s + 1.45
+        let half = (wide * 0.5 - from) * 0.5
+        if half < 0.2 { continue }
+        c.put(still(f.moved(v3(s * (from + half), 2.3, 0.0)), BOX, v3(half, 2.3, 0.35), 0.10, M_GIFT, hue))
+        c.put(still(f.moved(v3(s * (from + half), 4.72, 0.0)), BOX, v3(half + 0.1, 0.16, 0.5), 0.12, M_SNOW, WHITE))
+    }
+    for s in [-1.0f32, 1.0] {
+        c.put(trim(f.moved(v3(x + s * 1.45, 2.45, 0.0)), PILL, v3(0.17, 2.6, 0.17), 0.17, M_CANDY, WHITE))
+        c.put(trim(f.moved(v3(x + s * 1.45, 5.15, 0.0)), BALL, v3(0.24, 0.24, 0.24), 0.0, M_GLOW, v3(1.0, 0.72, 0.15)))
+    }
+    c.trail(x, z - 1.9, 3, 0.0, 0.0)
 }
 
 /// Somewhere to look at: what stands to either side of the path.
@@ -473,7 +495,7 @@ priv fn Course.house(mut c: Course) {
 }
 
 pub fn Course.new() -> Course {
-    let c = Course { lairs: [], loot: [], road: [ZERO], hops: [], wides: [], far: [0.0], blocks: [], stops: [], ways: [], goal: ZERO, at: ZERO, yaw: 0.0, wide: 9.0 }
+    let c = Course { gates: [], lairs: [], loot: [], road: [ZERO], hops: [], wides: [], far: [0.0], blocks: [], stops: [], ways: [], goal: ZERO, at: ZERO, yaw: 0.0, wide: 9.0 }
     c.maple_street()
     c.pine_hill()
     c.toytown()
@@ -495,22 +517,18 @@ priv fn Course.maple_street(mut c: Course) {
     c.bend(-0.25, 0.0)
     c.around(0, 8.0)
     c.gable(8.0, 8.0, 0.32)
-    c.trail(2.2, 2.0, 4, 0.0, 0.0)
-    c.block(-0.5, 5.0)
-    c.rush(9.5, -1.0, 4.0)
+    c.gate(5.5, 1.8, 8.0)
+    c.rush(11.0, -1.0, 4.0)
     c.roof(15.0, 8.0)
     c.pad(5.0)
     c.bend(-0.32, 0.0)
     c.around(0, 6.0)
     c.house()
     c.gnome(v3(-0.9, 0.0, 4.0))
-    c.gnome(v3(0.9, 0.0, 9.0))
-    c.gnome(v3(-0.8, 0.0, 14.0))
     c.trail(1.5, 2.5, 2, 0.0, 0.0)
-    c.trail(-1.5, 7.5, 2, 0.0, 0.0)
-    c.trail(1.5, 12.5, 2, 0.0, 0.0)
-    c.rush(12.0, 1.0, 4.2)
-    c.deer(0.0, 18.0, 2.6)
+    c.gate(8.5, -1.9, 8.4)
+    c.gate(15.5, 1.9, 8.4)
+    c.rush(20.0, 1.0, 4.2)
     c.roof(22.0, 8.4)
     c.around(0, 5.0)
     c.yaw += 0.35
@@ -548,7 +566,7 @@ priv fn Course.pine_hill(mut c: Course) {
     c.yaw -= 0.35
     c.around(1, 5.0)
     c.rush(6.0, 1.0, 6.5)
-    c.rush(12.0, -1.0, 6.5)
+    c.gate(12.5, 2.2, 10.0)
     c.hill(18.0, 10.0, 0.0)
     c.house()
     // Round and down.
@@ -564,7 +582,7 @@ priv fn Course.pine_hill(mut c: Course) {
     c.gap(5.0, 0.0)
     c.bend(-0.12, -0.8)
     c.log(5.5, 4.2)
-    c.rush(5.5, 1.0, 6.0)
+    c.rush(9.0, 1.0, 6.0)
     c.hill(14.0, 9.0, 0.0)
     c.pad(5.0)
 }
@@ -617,6 +635,7 @@ priv fn Course.toytown(mut c: Course) {
         let f = c.frame().moved(v3(0.0, -1.6, half))
         c.put(still(f, BOX, v3(3.8, 1.6, half), 0.10, M_GIFT, if i % 2 == 0 { v3(0.10, 0.22, 0.62) } else { RED }))
         c.wide = 7.6
+        if i == 2 { c.gate(12.0, -1.7, 7.6) }
         c.go(half * 2.0)
         c.way(false)
         c.yaw -= 0.15
@@ -655,8 +674,8 @@ priv fn Course.midnight(mut c: Course) {
     c.runaway(12.0, 3.2)
     c.roof(19.0, 9.0)
     c.pad(6.0)
-    c.rush(6.0, -1.0, 4.5)
-    c.block(0.6, 11.0)
+    c.gate(7.0, -2.0, 9.0)
+    c.gate(13.0, 2.0, 9.0)
     c.roof(17.0, 9.0)
     c.around(3, 6.0)
     // Reindeer for stepping stones.
@@ -677,6 +696,7 @@ priv fn Course.midnight(mut c: Course) {
     c.rush(12.0, 1.0, 5.0)
     c.roof(26.0, 10.0)
     c.ramp(9.0, 7.0, 0.24)
+    c.gate(5.0, -1.8, 8.0)
     c.roof(12.0, 8.0)
     c.around(3, 4.0)
     // The last chimney, the size of a mistake.
