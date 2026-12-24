@@ -674,8 +674,8 @@ priv fn Course.midnight(mut c: Course) {
     c.runaway(12.0, 3.2)
     c.roof(19.0, 9.0)
     c.pad(6.0)
-    c.gate(7.0, -2.0, 9.0)
-    c.gate(13.0, 2.0, 9.0)
+    // One wall only: the edge comes soon after, and that jump needs a run-up.
+    c.gate(7.0, -1.6, 9.0)
     c.roof(17.0, 9.0)
     c.around(3, 6.0)
     // Reindeer for stepping stones.
