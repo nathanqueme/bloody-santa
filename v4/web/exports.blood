@@ -1,0 +1,149 @@
+/// What the fourth page may call, and the few things it does for us.
+namespace rails.web
+
+pub extern service Page {
+    fn mesh(shape: u32, verts: [f32], idx: [u32]) = "page_mesh";
+    /// Layers are listed in `view.blood`.
+    fn rows(layer: u32, shape: u32, xs: [f32]) = "page_rows";
+    /// Square `tile` of the map as it is near (0), in the middle distance (1) or far (2): sent once.
+    fn tile(tile: u32, which: u32, shape: u32, xs: [f32]) = "page_tile";
+    fn seen(tiles: [u32]) = "page_seen";
+    fn draw(lens: [f32]) = "page_draw";
+    fn hud(xs: [f32]) = "page_hud";
+    fn cue(id: u32, gain: f32, rate: f32) = "page_cue";
+    fn hear(gains: [f32]) = "page_hear";
+    fn pcm(id: u32, xs: [f32]) = "page_pcm";
+}
+
+struct World {
+    game: rails.Game
+    batch: santa.Batch
+}
+
+@export("tr_open")
+pub fn open() -> u64 needs { Page } {
+    let w = World { game: rails.Game.new(), batch: santa.Batch.of(rails.SHAPES) }
+    for s in 0u32..rails.SHAPES.to_u32() {
+        let m = rails.mesh(s, w.game.land)
+        Page.mesh(s, m.verts, m.idx)
+    }
+    for c in 0u32..rails.CARS {
+        w.batch.clear()
+        rails.still(c, mut w.batch)
+        send(c, w.batch)
+        w.batch.clear()
+        rails.panes(c, mut w.batch)
+        send(rails.GLASS + c, w.batch)
+        w.batch.clear()
+        rails.inner(c, mut w.batch)
+        send(rails.INNER_ + c, w.batch)
+    }
+    for water in [false, true] {
+        w.batch.clear()
+        rails.country(mut w.batch, water)
+        send(if water { rails.WATERS } else { rails.COUNTRY }, w.batch)
+    }
+    for i in 0..w.game.tiles.squares.len() { for k in 0u64..3 { for s in 0u64..rails.SHAPES {
+        if w.game.tiles.squares[i].sets[k].rows[s].len() > 0 { Page.tile(i.to_u32(), k.to_u32(), s.to_u32(), w.game.tiles.squares[i].sets[k].rows[s]) }
+    } } }
+    // The page has them now.
+    for i in 0..w.game.tiles.squares.len() { for k in 0u64..3 { w.game.tiles.squares[i].sets[k] = santa.Batch.of(0) } }
+    std.hot.box_new<World>(move w)
+}
+priv fn send(layer: u32, b: santa.Batch) needs { Page } {
+    for s in 0u32..rails.SHAPES.to_u32() { Page.rows(layer, s, b.rows[s.to_u64()]) }
+}
+
+@export("tr_look")
+pub fn look(h: u64, turn: f32, nod: f32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.game.turn_head(turn, nod)
+    std.hot.box_put<World>(h, move w)
+}
+/// 0: from the platform. 1: next view. 2, 3: pull the whistle, let go. 10 and on: how fast, 0 to 2. 20 and on: a view.
+/// 30: time passes; 31 and on: morning, noon, golden hour, dusk, night. 40 and on: weather by itself, clear, snow.
+@export("tr_tell")
+pub fn tell(h: u64, what: u32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    match what {
+        0 => w.game.start()
+        1 => w.game.swap()
+        2 => w.game.blowing = true
+        3 => w.game.blowing = false
+        _ => {
+            if what >= 40 { w.game.sky = least(what - 40, 2) }
+            else if what >= 30 { w.game.set_hour([-1.0f32, 7.0, 12.5, 17.3, 19.0, 23.0][least(what - 30, 5).to_u64()]) }
+            else if what >= 20 { w.game.sit(what - 20) }
+            else if what >= 10 { w.game.pace = least(what - 10, 2) }
+        }
+    }
+    std.hot.box_put<World>(h, move w)
+}
+
+@export("tr_frame")
+pub fn frame(h: u64, dt: f32, aspect: f32) needs { Page } {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.game.update(dt)
+    for c in w.game.cues { Page.cue(c.id, c.gain, c.rate) }
+    w.game.cues.clear()
+    Page.hear(rails.hear(w.game.land, w.game.ride))
+    Page.seen(w.game.tiles.seen(w.game.ride, aspect))
+    for c in 0u32..rails.CARS {
+        w.batch.clear()
+        w.game.moving(c, mut w.batch)
+        send(rails.MOVING + c, w.batch)
+    }
+    w.batch.clear()
+    w.game.world(mut w.batch)
+    send(rails.WORLD, w.batch)
+    w.batch.clear()
+    w.game.airs(mut w.batch)
+    send(rails.AIRS, w.batch)
+    Page.draw(w.game.lens(aspect))
+    let r = w.game.ride
+    Page.hud([r.s, w.game.land.line.long, r.v, r.hour, r.view.to_f32(), if w.game.film { 1.0f32 } else { 0.0 }, w.game.wait, r.snow, w.game.pace.to_f32(), if w.game.passing { 1.0 } else { 0.0 }, w.game.sky.to_f32(), r.under, r.since])
+    std.hot.box_put<World>(h, move w)
+}
+
+/// For looking at one thing: `half` is half the height of the picture a metre away; 0 lets go again.
+/// `car` 0 to 5: eye and look are in that car's frame and ride along with it; anything more: in the world.
+@export("tr_peek")
+pub fn peek(h: u64, ex: f32, ey: f32, ez: f32, lx: f32, ly: f32, lz: f32, half: f32, car: u32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.game.fixed = half > 0.0
+    if w.game.fixed {
+        let eye = santa.v3(ex, ey, ez)
+        let look = santa.v3(lx, ly, lz)
+        if car < rails.CARS {
+            let f = w.game.land.line.car(car, w.game.ride.s)
+            eye = f.world(eye)
+            look = f.world(look)
+        }
+        w.game.ride.eye = eye
+        w.game.ride.look = look
+        w.game.ride.half = half
+        w.game.ride.within = if car < rails.CARS { car } else { rails.CARS }
+    }
+    std.hot.box_put<World>(h, move w)
+}
+@export("tr_seek")
+pub fn seek(h: u64, s: f32, hour: f32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.game.seek(s)
+    if hour >= 0.0 {
+        w.game.ride.hour = hour
+        w.game.set_hour(hour)
+    }
+    std.hot.box_put<World>(h, move w)
+}
+@export("tr_sound")
+pub fn sound(id: u32) needs { Page } { Page.pcm(id, rails.sound(id)) }
+/// How high the ground is, for pictures.
+@export("tr_ground")
+pub fn ground(h: u64, x: f32, z: f32) -> f32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0.0 }
+    let y = w.game.land.height(x, z)
+    std.hot.box_put<World>(h, move w)
+    y
+}
+priv fn least(a: u32, b: u32) -> u32 { if a < b { a } else { b } }

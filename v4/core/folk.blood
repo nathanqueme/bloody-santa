@@ -1,0 +1,582 @@
+/// Everybody, on the train and out of doors: the same Santa, elves, reindeer, children, skiers and yetis as ever.
+namespace rails
+
+// ---- one body for all of them ----------------------------------------------
+/// Somebody about to be drawn. `f` is the cushion under him or the ground, `z` where he faces; hands and feet are in it, left first.
+@derive(Copy)
+priv struct Soul {
+    kind: u32
+    dress: u32
+    level: u32
+    red: bool
+    f: santa.Frame
+    hip: santa.V3
+    /// Which way his back goes, out of `f`; and how far his chest is turned.
+    spine: santa.V3
+    turn: f32
+    /// What he looks at, out of `f`, and how much of his head goes there.
+    gaze: santa.V3
+    heed: f32
+    nod: f32
+    tilt: f32
+    hands: [santa.V3; 2]
+    feet: [santa.V3; 2]
+    /// How far the knees stick out, and up.
+    knee: santa.V3
+}
+/// From the ground up to the hips, standing.
+priv const FOLK_TALL: [f32; 6] = [0.56, 0.47, 0.50, 0.70, 0.54, 0.60]
+priv const FOLK_LEFT: santa.V3 = santa.V3 { x: 1.0, y: 0.0, z: 0.0 }
+
+priv fn folk_small(kind: u32) -> bool { kind == opera.ELF || kind == opera.KID }
+/// Sits with his hands in his lap and looks straight ahead.
+priv fn folk_sits(kind: u32, dress: u32, level: u32, f: santa.Frame) -> Soul {
+    let q = opera.build(kind)
+    let deep: f32 = if kind == opera.SANTA { 0.33 } else { 0.27 }
+    let y = q.lift + 0.03
+    let down: f32 = if folk_small(kind) { -0.20 } else { -0.40 }
+    Soul { kind, dress, level, red: false, f, hip: santa.v3(0.0, q.lift, -0.04), spine: f.y.sub(f.z.scale(0.07)), turn: 0.0, gaze: f.world(santa.v3(0.0, 0.7, 6.0)), heed: 1.0, nod: 0.0, tilt: 0.0, hands: [santa.v3(0.12, y, deep), santa.v3(-0.12, y, deep)], feet: [santa.v3(0.10, down, 0.40), santa.v3(-0.10, down, 0.40)], knee: santa.v3(0.0, 0.13, 0.14) }
+}
+/// Stands with his arms hanging.
+priv fn folk_stands(kind: u32, dress: u32, level: u32, f: santa.Frame) -> Soul {
+    let q = opera.build(kind)
+    let h = FOLK_TALL[kind.to_u64()]
+    let w = (q.shoulder.x + 0.12) * q.k
+    let foot = q.hip * q.k + 0.015
+    Soul { kind, dress, level, red: false, f, hip: santa.v3(0.0, h, 0.0), spine: f.y.add(f.z.scale(0.03)), turn: 0.0, gaze: f.world(santa.v3(0.0, h + 0.5, 6.0)), heed: 1.0, nod: 0.0, tilt: 0.0, hands: [santa.v3(w, h + 0.02, 0.09), santa.v3(-w, h + 0.02, 0.09)], feet: [santa.v3(foot, 0.055, 0.0), santa.v3(-foot, 0.055, 0.0)], knee: santa.v3(0.0, 0.0, 0.035) }
+}
+/// Swings arms and legs; a step is about half a metre, one `phase` of pi.
+priv fn Soul.walks(o: Soul, phase: f32, k: f32) -> Soul {
+    let o = o
+    for i in 0u64..2 {
+        let s: f32 = if i == 0 { 1.0 } else { -1.0 }
+        let a = s * std.f32.sin(phase)
+        let c = s * std.f32.cos(phase)
+        o.feet[i] = o.feet[i].add(santa.v3(0.0, 0.11 * std.f32.max(0.0, c) * k, 0.23 * a * k))
+        o.hands[i] = o.hands[i].add(santa.v3(0.0, 0.05 * a.abs() * k, -0.20 * a * k))
+    }
+    o.hip.y += 0.018 * k * std.f32.cos(phase * 2.0)
+    o.tilt += 0.05 * k * std.f32.sin(phase)
+    o
+}
+/// An arm up, waving.
+priv fn Soul.waves(o: Soul, i: u64, t: f32, k: f32) -> Soul {
+    let o = o
+    let q = opera.build(o.kind)
+    let s: f32 = if i == 0 { 1.0 } else { -1.0 }
+    let high = o.hip.add(santa.v3(s * (0.30 + 0.13 * std.f32.sin(t * 7.0)), (q.torso + q.neck) * q.k + 0.17, 0.08))
+    o.hands[i] = o.hands[i].mix(high, k)
+    o
+}
+priv fn Soul.looks(o: Soul, p: santa.V3) -> Soul { Soul { gaze: p, ..o } }
+/// Hands him over to the tailor of the opera.
+priv fn Soul.draw(o: Soul, mut b: santa.Batch, mut d: santa.Batch) {
+    if o.level > 2 { return }
+    let q = opera.build(o.kind)
+    let hips = santa.Frame.along(o.f.world(o.hip), o.spine, o.f.spin(o.turn).z)
+    let chest = hips.moved(santa.v3(0.0, q.torso * q.k, 0.0))
+    let neck = chest.p.add(chest.y.mix(o.f.y, 0.5).scale(q.neck * q.k)).add(hips.z.scale(if o.kind == opera.DEER { 0.10 } else { 0.02 }))
+    let at = o.gaze.sub(neck)
+    let a = hips.x.dot(at)
+    let z = hips.z.dot(at)
+    let yaw = std.f32.clamp(std.f32.atan2(a, z), -1.2, 1.2) * o.heed
+    let nod = std.f32.clamp(std.f32.atan2(o.f.y.dot(at), std.f32.sqrt(a * a + z * z)), -0.45, 0.5) * o.heed + o.nod
+    let head = santa.Frame { p: neck, ..santa.Frame.along(neck, o.spine.mix(o.f.y, 0.5).add(hips.x.scale(o.tilt)), hips.z).spin(yaw).pitch(nod) }
+    let x = opera.Doll { kind: o.kind, dress: o.dress, red_nose: o.red, level: o.level, hips, chest, head, elbows: [santa.ZERO; 2], hands: [santa.ZERO; 2], knees: [santa.ZERO; 2], feet: [santa.ZERO; 2], plays: false }
+    for i in 0u64..2 {
+        let s: f32 = if i == 0 { 1.0 } else { -1.0 }
+        let root = chest.world(santa.v3(q.shoulder.x * s, q.shoulder.y, q.shoulder.z).scale(q.k))
+        // Nobody's arm is longer than it is.
+        let way = o.f.world(o.hands[i]).sub(root)
+        let reach = (0.62 + 0.14 * q.k) * std.f32.sqrt(q.k)
+        let hand = root.add(way.scale(std.f32.min(1.0, reach / std.f32.max(0.01, way.len()))))
+        let slack = std.f32.max(0.02, 0.10 - 0.12 * way.len())
+        x.hands[i] = hand
+        x.elbows[i] = root.mix(hand, 0.5).add(hips.x.scale(s * (0.02 + slack))).sub(o.f.y.scale(slack)).sub(hips.z.scale(slack * 0.5))
+        let hip = hips.world(santa.v3(q.hip * q.k * s, 0.0, 0.0))
+        x.feet[i] = o.f.world(o.feet[i])
+        x.knees[i] = hip.mix(x.feet[i], 0.5).add(o.f.z.scale(o.knee.z)).add(o.f.y.scale(o.knee.y))
+        // From far away the tailor forgets the legs.
+        if o.level == 2 {
+            let hue = if o.kind == opera.DEER { santa.FUR } else if o.kind == opera.ELF { santa.WHITE } else if o.kind == opera.SANTA { if o.dress == 0 { santa.RED } else { santa.BOOT } } else if o.kind == opera.YETI { valley.YETI.legs } else { santa.v3(0.04, 0.06, 0.13) }
+            folk_rod(mut b, hip, x.knees[i], q.leg * q.k, hue)
+            folk_rod(mut b, x.knees[i], x.feet[i], q.leg * q.k * 0.9, hue)
+        }
+    }
+    opera.draw_doll(mut b, mut d, x)
+}
+priv fn folk_rod(mut b: santa.Batch, a: santa.V3, c: santa.V3, r: f32, hue: santa.V3) {
+    let d = c.sub(a)
+    b.put(valley.FAR_PILL, santa.Frame.along(a.mix(c, 0.5), d, santa.v3(0.0, 0.0, 1.0)), santa.v3(r, d.len() * 0.5 + r, r), r, santa.M_FUR, hue)
+}
+/// 1 for the first `part` of every `long` seconds, with soft ends.
+priv fn folk_spell(t: f32, long: f32, part: f32) -> f32 {
+    let u = std.f32.rem_euclid(t / long, 1.0)
+    smooth(0.0, 0.7 / long, u) * (1.0 - smooth(part - 0.7 / long, part, u))
+}
+/// How much of somebody around `p` is worth drawing: 0 all of him to 2, and 9 for nothing.
+@derive(Copy)
+priv struct Seer { eye: santa.V3, ahead: santa.V3, half: f32 }
+priv fn Seer.level(q: Seer, p: santa.V3) -> u32 {
+    let d = p.sub(q.eye)
+    let l = d.len()
+    if l > 2.2 && d.dot(q.ahead) < l * 0.15 - 0.5 { return 9 }
+    let far = l * std.f32.min(1.2, q.half * 1.9)
+    if far < 3.3 { 0 } else if far < 12.0 { 1 } else { 2 }
+}
+
+// ---- what they carry --------------------------------------------------------
+priv const CUPS: [santa.V3; 4] = [santa.V3 { x: 0.80, y: 0.10, z: 0.06 }, santa.V3 { x: 0.10, y: 0.34, z: 0.52 }, santa.V3 { x: 0.86, y: 0.80, z: 0.68 }, santa.V3 { x: 0.90, y: 0.55, z: 0.10 }]
+/// `p` is the middle of the mug.
+priv fn folk_mug(mut b: santa.Batch, f: santa.Frame, i: u32, k: f32) {
+    b.put(santa.DRUM, f, santa.v3(0.043, 0.050, 0.043).scale(k), 0.0, santa.M_PLAIN, CUPS[(i % 4).to_u64()])
+    b.put(santa.DRUM, f.moved(santa.v3(0.0, 0.0505 * k, 0.0)), santa.v3(0.036, 0.001, 0.036).scale(k), 0.0, santa.M_PLAIN, santa.v3(0.20, 0.09, 0.04))
+    b.put(valley.FAR_BALL, f.moved(santa.v3(0.052 * k, 0.0, 0.0)), santa.v3(0.020, 0.030, 0.009).scale(k), 0.0, santa.M_PLAIN, CUPS[(i % 4).to_u64()])
+}
+priv fn folk_book(mut b: santa.Batch, f: santa.Frame, hue: santa.V3) {
+    for s in [1.0f32, -1.0] {
+        let g = f.roll(s * 0.28)
+        b.put(valley.FAR_BOX, g.moved(santa.v3(s * 0.075, 0.0, 0.0)), santa.v3(0.078, 0.007, 0.105), 0.003, santa.M_PLAIN, hue)
+        b.put(valley.FAR_BOX, g.moved(santa.v3(s * 0.072, 0.012, 0.0)), santa.v3(0.069, 0.008, 0.096), 0.003, santa.M_PLAIN, santa.v3(0.92, 0.86, 0.74))
+    }
+}
+
+// ---- our carriage -----------------------------------------------------------
+priv const LOOKS: u32 = 0
+/// With his neighbour on his left, or his right.
+priv const CHATS_L: u32 = 1
+priv const CHATS_R: u32 = 2
+priv const READS: u32 = 3
+priv const DOZES: u32 = 4
+priv const SIPS: u32 = 5
+priv const KNEELS: u32 = 6
+
+/// How the car treats everybody in it, in its own frame.
+@derive(Copy)
+priv struct Jog {
+    /// Out of the bend, to the car's left, and a hop at every joint.
+    side: f32
+    hop: f32
+    /// Late at night the half of them sleep.
+    late: f32
+    seer: Seer
+}
+priv fn folk_jog(c: u32, l: Line, r: Ride) -> Jog {
+    let f = l.car(c, r.s)
+    let v = r.v
+    let out = std.f32.clamp(-l.bend(r.s + OFFSET[c.to_u64()]) * v * v * 0.05, -0.11, 0.11)
+    let u = std.f32.rem_euclid((r.gone + OFFSET[c.to_u64()]) / 13.0, 1.0) * 13.0
+    let fast = std.f32.min(1.0, v / 14.0)
+    let hop = 0.010 * fast * std.f32.exp(-u * 0.55) * std.f32.sin(u * 3.0)
+    let hour = std.f32.rem_euclid(r.hour + 12.0, 24.0)
+    let ahead = r.look.sub(r.eye).unit(santa.UP)
+    Jog { side: out + 0.012 * fast * std.f32.sin(r.gone * 0.31), hop, late: smooth(9.3, 10.3, hour) * (1.0 - smooth(17.4, 18.3, hour)), seer: Seer { eye: f.local(r.eye), ahead: santa.v3(ahead.dot(f.x), ahead.dot(f.y), ahead.dot(f.z)), half: r.half } }
+}
+/// Something worth pointing at out of the right windows: the gorge, the hamlet, the castle, the fjord.
+priv fn folk_wonder(l: Line, r: Ride) -> f32 {
+    let k: f32 = 0.0
+    for t in [VIADUCT, Span { from: 3350.0, to: 3600.0 }, Span { from: 4650.0, to: 4950.0 }, FJORD_BRIDGE] { k = std.f32.max(k, l.within(t, r.s, 25.0)) }
+    k * (1.0 - r.under)
+}
+priv fn folk_rider(mut b: santa.Batch, mut d: santa.Batch, r: Ride, j: Jog, id: u32, kind: u32, dress: u32, f: santa.Frame, does: u32, wonder: f32) {
+    let level = j.seer.level(f.p.add(santa.v3(0.0, 0.5, 0.0)))
+    if level > 2 { return }
+    let r1 = rnd(id, 11)
+    let r2 = rnd(id, 12)
+    let t = r.clock + 40.0 * r1
+    let q = opera.build(kind)
+    let o = folk_sits(kind, dress, level, f)
+    o.red = kind == opera.DEER && id % 5 == 0
+    let side: f32 = if f.p.x > 0.0 { 1.0 } else { -1.0 }
+    let night = if r2 < 0.55 && does != READS { j.late } else { 0.0 }
+    let sleep = if does == DOZES { std.f32.max(night, 1.0 - folk_spell(t, 31.0, 0.25)) } else { night } * (1.0 - r.whistle)
+    let laugh = r.whistle * (0.5 + 0.5 * r1)
+    // Out of the window, a little ahead or behind as the country goes by; now and then across the car.
+    let far = santa.v3(side * 6.0, FLOOR + 1.0 + 0.5 * std.f32.sin(t * 0.19), f.p.z + f.z.z * 3.4 + 3.0 * std.f32.sin(t * 0.13 + r2))
+    let across = santa.v3(-side * 6.0, FLOOR + 1.5, f.p.z + f.z.z * 4.0)
+    o.gaze = far.mix(across, folk_spell(t, 23.0 + 8.0 * r2, 0.22))
+    let chat: f32 = 0.0
+    let pal: f32 = if does == CHATS_L { 1.0 } else { -1.0 }
+    if does == CHATS_L || does == CHATS_R {
+        chat = folk_spell(t * 1.0, 13.0 + 5.0 * r2, 0.68) * (1.0 - sleep) * (1.0 - r.under * 0.6)
+        o.gaze = o.gaze.mix(f.world(santa.v3(pal * 0.9, 0.62, 0.45)), chat)
+        o.turn = pal * 0.24 * chat
+        o.nod += 0.06 * chat * std.f32.sin(t * 3.7)
+        // Talks with one hand.
+        let i: u64 = if does == CHATS_L { 0 } else { 1 }
+        o.hands[i] = o.hands[i].add(santa.v3(0.03 * pal, 0.14 + 0.05 * std.f32.sin(t * 4.3), 0.06).scale(chat * folk_spell(t, 5.0, 0.6)))
+    }
+    if does == READS {
+        o.hands = [santa.v3(0.13, q.lift + 0.13, 0.30), santa.v3(-0.13, q.lift + 0.13, 0.30)]
+        o.gaze = o.gaze.mix(f.world(santa.v3(0.05 * std.f32.sin(t * 0.8), q.lift + 0.20, 0.42)), 1.0 - folk_spell(t, 19.0, 0.25))
+    }
+    let sip = if does == SIPS { folk_spell(t, 9.0 + 4.0 * r2, 0.30) * (1.0 - sleep) } else { 0.0 }
+    if does == SIPS {
+        let head = santa.v3(0.0, q.lift + (q.torso + q.neck) * q.k - 0.05, q.k * 0.36)
+        o.hands = [santa.v3(0.055, q.lift + 0.12, 0.30).mix(head.add(santa.v3(0.05, 0.0, 0.03)), sip), santa.v3(-0.055, q.lift + 0.12, 0.30).mix(head.add(santa.v3(-0.05, 0.0, 0.03)), sip)]
+        o.nod += 0.18 * sip
+        o.heed = 1.0 - 0.8 * sip
+    }
+    // Short legs swing.
+    if folk_small(kind) { for i in 0u64..2 { o.feet[i].z += 0.07 * std.f32.sin(t * 2.3 + 1.9 * i.to_f32()) * (1.0 - sleep) } }
+    if does == KNEELS {
+        // Up on the cushion, nose to the glass.
+        let g = santa.Frame.at(santa.v3(side * 1.07, f.p.y, f.p.z), side * 1.5707964)
+        o = folk_stands(kind, dress, level, g)
+        let bounce = 0.02 * std.f32.sin(t * 5.0).abs() * wonder
+        o.hip = santa.v3(0.0, 0.27 + bounce, 0.0)
+        o.spine = santa.UP.add(g.z.scale(0.10))
+        o.feet = [santa.v3(0.09, 0.05, -0.30), santa.v3(-0.09, 0.05, -0.30)]
+        o.knee = santa.v3(0.0, -0.09, 0.20)
+        let fro = std.f32.sin(t * 0.31) * 3.0
+        o.gaze = santa.v3(side * 8.0, FLOOR + 1.1, f.p.z + 1.0 + fro)
+        // And round to Santa, to see whether he saw.
+        let round = folk_spell(t, 11.0, 0.24)
+        o.gaze = o.gaze.mix(my_eyes(), round)
+        if round > 0.5 { o.turn = -0.35 * (round - 0.5) * 2.0 }
+        let show = std.f32.max(wonder, folk_spell(t, 17.0, 0.22))
+        o.hands = [santa.v3(0.14, 0.32, 0.30), santa.v3(-0.14, 0.32, 0.30)]
+        o.hands[0] = o.hands[0].mix(santa.v3(0.12 + 0.02 * std.f32.sin(t * 6.0), 0.68, 0.31), show)
+    }
+    // Everybody together: the bend, the joints, the whistle, the tunnel.
+    let flop = if does == DOZES || sleep > 0.5 { sleep * (if does == DOZES { 0.22f32 } else { 0.05 }) } else { 0.0 }
+    let toward: f32 = if does == DOZES { 1.0 } else { side * f.z.z }
+    o.spine = o.spine.add(FOLK_LEFT.scale(j.side * (0.8 + 0.4 * r2) + 0.02 * std.f32.sin(t * 0.9))).add(f.x.scale(flop * toward))
+    o.tilt += toward * flop * 1.2 - j.side * f.z.z * 0.4
+    o.hip.y += j.hop * (0.7 + 0.6 * r1) + laugh * 0.022 * std.f32.sin(t * 11.0).abs()
+    o.gaze = o.gaze.mix(santa.v3(f.p.x * 0.5, CEILING + 1.6, f.p.z + f.z.z * 2.0), r.under * (1.0 - sleep) * folk_spell(t, 8.0, 0.7))
+    o.heed = o.heed * (1.0 - 0.75 * sleep)
+    o.nod += -0.42 * sleep + 0.03 * sleep * std.f32.sin(t * 1.1) + 0.20 * laugh + 0.05 * laugh * std.f32.sin(t * 13.0)
+    for i in 0u64..2 { o.hands[i].y += 0.10 * laugh }
+    o.draw(mut b, mut d)
+    // ---- in their hands
+    if does == SIPS && level < 2 {
+        let p = f.world(o.hands[0].mix(o.hands[1], 0.5).add(santa.v3(0.0, 0.03, 0.03)))
+        folk_mug(mut b, santa.Frame { p, ..f.pitch(0.7 * sip) }, id, if kind == opera.YETI { 1.7 } else { 1.0 })
+    }
+    if does == READS && level < 2 {
+        let p = f.world(o.hands[0].mix(o.hands[1], 0.5).add(santa.v3(0.0, 0.03, 0.02)))
+        folk_book(mut b, santa.Frame { p, ..f.pitch(0.75) }, santa.v3(0.10, 0.26, 0.42))
+    }
+}
+/// The player. In his own eyes only what a fat man sees of himself.
+priv fn folk_me(mut b: santa.Batch, mut d: santa.Batch, r: Ride, j: Jog) {
+    let f = seat(MY_BAY, false, MY_PLACE)
+    let t = r.clock
+    let sip = folk_spell(t + 9.0, 24.0, 0.24)
+    let own = r.within == OURS && r.view == SEAT && j.seer.eye.sub(my_eyes()).len() < 0.45
+    let mug = santa.v3(0.13, 0.31, 0.62)
+    let mouth = if own { santa.v3(0.10, 0.50, 0.38) } else { santa.v3(0.06, 0.66, 0.31) }
+    let cup = mug.mix(mouth, sip).add(santa.v3(0.0, 0.05 * std.f32.sin(sip * 3.1415927), 0.0))
+    if own {
+        let g = f.moved(santa.v3(0.0, j.hop, 0.0)).roll(-j.side * 0.5)
+        let red = santa.RED
+        b.put(santa.BALL, g.moved(santa.v3(0.0, 0.24, 0.10)), santa.v3(0.27, 0.23, 0.27), 0.0, santa.M_FUR, red)
+        b.put(santa.DRUM, g.moved(santa.v3(0.0, 0.24, 0.10)), santa.v3(0.275, 0.034, 0.275), 0.0, santa.M_PLAIN, santa.BOOT)
+        b.put(santa.BOX, g.moved(santa.v3(0.0, 0.24, 0.375)), santa.v3(0.055, 0.046, 0.016), 0.012, santa.M_GOLD, santa.GOLD)
+        for i in 0u64..2 {
+            let s: f32 = if i == 0 { 1.0 } else { -1.0 }
+            let knee = santa.v3(s * 0.15, 0.13 + 0.008 * std.f32.sin(t * 2.0 + s), 0.44)
+            b.limb(g.world(santa.v3(s * 0.12, 0.10, 0.10)), g.world(knee), 0.095, santa.M_FUR, red)
+            b.limb(g.world(knee), f.world(santa.v3(s * 0.13, -0.36, 0.44)), 0.080, santa.M_PLAIN, santa.BOOT)
+            let hand = if i == 0 { cup.add(santa.v3(0.055, 0.0, -0.01)) } else { santa.v3(-0.17, 0.225, 0.42) }
+            let elbow = santa.v3(s * 0.32, 0.26, 0.16).mix(hand, 0.12)
+            b.limb(g.world(santa.v3(s * 0.22, 0.48, -0.04)), g.world(elbow), 0.072, santa.M_FUR, red)
+            b.limb(g.world(elbow), g.world(hand.mix(elbow, 0.22)), 0.068, santa.M_FUR, red)
+            b.put(santa.DRUM, santa.Frame.along(g.world(hand.mix(elbow, 0.26)), hand.sub(elbow), santa.UP), santa.v3(0.078, 0.026, 0.078), 0.0, santa.M_SNOW, santa.WHITE)
+            b.put(santa.BALL, santa.Frame.along(g.world(hand), hand.sub(elbow), santa.UP), santa.v3(0.068, 0.082, 0.062), 0.0, santa.M_FUR, santa.GREEN)
+            b.put(santa.BALL, santa.Frame.along(g.world(hand.add(santa.v3(-s * 0.055, 0.035, 0.0))), santa.v3(-s, 0.6, 0.4), santa.UP), santa.v3(0.028, 0.046, 0.028), 0.0, santa.M_FUR, santa.GREEN)
+        }
+        folk_mug(mut b, santa.Frame { p: g.world(cup.add(santa.v3(-0.03, 0.0, 0.0))), ..f.spin(0.6).pitch(0.5 * sip) }, 2, 1.1)
+        return
+    }
+    let level = j.seer.level(f.p.add(santa.v3(0.0, 0.5, 0.0)))
+    if level > 2 { return }
+    let o = folk_sits(opera.SANTA, 0, level, f)
+    o.hands[0] = cup.add(santa.v3(0.05, 0.0, -0.01))
+    o.hands[1] = santa.v3(-0.15, 0.22, 0.34)
+    o.gaze = santa.v3(-6.0, FLOOR + 1.1, f.p.z + 4.0 + 2.5 * std.f32.sin(t * 0.17))
+    o.gaze = o.gaze.mix(santa.v3(-0.9, FLOOR + 1.2, 0.4), folk_spell(t, 17.0, 0.2))
+    o.heed = 1.0 - 0.7 * sip
+    o.nod = 0.12 * sip + 0.15 * r.whistle
+    o.spine = o.spine.add(FOLK_LEFT.scale(j.side))
+    o.hip.y += j.hop + 0.02 * r.whistle * std.f32.sin(t * 9.0).abs()
+    o.draw(mut b, mut d)
+    folk_mug(mut b, santa.Frame { p: f.world(cup), ..f.pitch(0.6 * sip) }, 2, 1.0)
+}
+
+/// A walk up and down an aisle: where to, in how many seconds, and which way he faces when he stands.
+@derive(Copy)
+priv struct Leg { to: f32, secs: f32, face: f32 }
+/// Where he is, which way he is turned, how much he is walking, how far he has walked, and which leg it is and how long it has lasted.
+priv fn folk_beat(t: f32, legs: Vec<Leg>) -> (f32, f32, f32, u64, f32) {
+    let all: f32 = 0.0
+    for x in legs { all += x.secs }
+    let u = std.f32.rem_euclid(t, all)
+    let n = legs.len()
+    let i: u64 = 0
+    while i + 1 < n && u >= legs[i].secs {
+        u -= legs[i].secs
+        i += 1
+    }
+    let from = legs[(i + n - 1) % n]
+    let x = legs[i]
+    let k = santa.clamp01(u / x.secs)
+    let turn = std.f32.rem_euclid(x.face - from.face + 3.1415927, santa.TAU) - 3.1415927
+    let walks = if (x.to - from.to).abs() > 0.1 { smooth(0.0, 0.5, u) * (1.0 - smooth(x.secs - 0.5, x.secs, u)) } else { 0.0 }
+    (santa.mixf(from.to, x.to, k), from.face + turn * smooth(0.0, 0.8, u), walks, i, u)
+}
+priv fn folk_conductor(mut b: santa.Batch, mut d: santa.Batch, r: Ride, j: Jog) {
+    let legs: Vec<Leg> = [
+        Leg { to: 3.1, secs: 7.5, face: 3.1415927 }, Leg { to: 3.1, secs: 5.0, face: -1.5707964 }
+        Leg { to: -0.9, secs: 6.5, face: 3.1415927 }, Leg { to: -0.9, secs: 6.5, face: -2.1 }
+        Leg { to: -4.3, secs: 5.5, face: 3.1415927 }, Leg { to: -4.3, secs: 5.0, face: 1.2 }
+        Leg { to: 7.9, secs: 19.0, face: 0.0 }, Leg { to: 7.9, secs: 7.0, face: 0.5 }
+    ]
+    let w = folk_beat(r.clock, legs)
+    let f = santa.Frame.at(santa.v3(0.0, FLOOR, w.0), w.1)
+    let level = j.seer.level(f.p.add(santa.v3(0.0, 1.0, 0.0)))
+    if level > 2 { return }
+    let o = folk_stands(opera.DEER, 0, level, f).walks(w.0 * 6.6, w.2 * 0.8)
+    o.spine = o.spine.add(FOLK_LEFT.scale(j.side * 0.7))
+    o.hip.y += j.hop
+    let checks = if w.3 % 2 == 1 && w.3 < 7 { smooth(0.8, 1.6, w.4) * (1.0 - smooth(4.0, 4.8, w.4)) } else { 0.0 }
+    let i: u64 = 1
+    o.hands[i] = o.hands[i].mix(santa.v3(-0.08, 0.90, 0.36), checks)
+    o.hands[0] = o.hands[0].mix(santa.v3(0.09, 0.84, 0.32), checks)
+    o.gaze = f.world(santa.v3(0.0, 1.1, 4.0)).mix(f.world(santa.v3(0.0, 0.75, 0.8)), checks)
+    o.nod += 0.15 * r.whistle
+    o.draw(mut b, mut d)
+    folk_cap(mut b, o)
+    if level < 2 {
+        // A satchel, and the ticket.
+        b.put(valley.FAR_BOX, f.moved(santa.v3(0.27, 0.56 + o.hip.y - 0.56, 0.02)), santa.v3(0.05, 0.09, 0.12), 0.02, santa.M_PLAIN, santa.v3(0.26, 0.11, 0.05))
+        if checks > 0.05 { b.put(valley.FAR_BOX, santa.Frame { p: f.world(o.hands[1].add(santa.v3(0.05, 0.04, 0.06))), ..f.pitch(0.9) }, santa.v3(0.055, 0.003, 0.035), 0.001, santa.M_PLAIN, santa.v3(0.95, 0.85, 0.55)) }
+    }
+}
+/// The railway's: dark blue, a red band and a brass badge, between the antlers.
+priv fn folk_cap(mut b: santa.Batch, o: Soul) {
+    let q = opera.build(o.kind)
+    let hips = santa.Frame.along(o.f.world(o.hip), o.spine, o.f.spin(o.turn).z)
+    let chest = hips.moved(santa.v3(0.0, q.torso * q.k, 0.0))
+    let deer = o.kind == opera.DEER
+    let neck = chest.p.add(chest.y.mix(o.f.y, 0.5).scale(q.neck * q.k)).add(hips.z.scale(if deer { 0.10 } else { 0.02 }))
+    let at = o.gaze.sub(neck)
+    let a = hips.x.dot(at)
+    let z = hips.z.dot(at)
+    let yaw = std.f32.clamp(std.f32.atan2(a, z), -1.2, 1.2) * o.heed
+    let nod = std.f32.clamp(std.f32.atan2(o.f.y.dot(at), std.f32.sqrt(a * a + z * z)), -0.45, 0.5) * o.heed + o.nod
+    let h = santa.Frame { p: neck, ..santa.Frame.along(neck, o.spine.mix(o.f.y, 0.5).add(hips.x.scale(o.tilt)), hips.z).spin(yaw).pitch(nod) }
+    let k = q.k * q.crown
+    let blue = santa.v3(0.05, 0.09, 0.26)
+    b.put(santa.DRUM, h.moved(santa.v3(0.0, 0.185, 0.0).scale(k)), santa.v3(0.135, 0.045, 0.145).scale(k), 0.0, santa.M_PLAIN, santa.v3(0.62, 0.05, 0.05))
+    b.put(santa.DRUM, h.moved(santa.v3(0.0, 0.245, 0.0).scale(k)).pitch(0.10), santa.v3(0.175, 0.030, 0.185).scale(k), 0.0, santa.M_FUR, blue)
+    b.put(valley.FAR_BALL, h.moved(santa.v3(0.0, 0.160, 0.140).scale(k)).pitch(-0.35), santa.v3(0.12, 0.014, 0.085).scale(k), 0.0, santa.M_PLAIN, santa.BOOT)
+    b.put(valley.FAR_BALL, h.moved(santa.v3(0.0, 0.20, 0.145).scale(k)), santa.v3(0.026, 0.030, 0.014).scale(k), 0.0, santa.M_GOLD, santa.GOLD)
+}
+priv fn folk_ours(mut b: santa.Batch, mut d: santa.Batch, l: Line, r: Ride) {
+    let j = folk_jog(OURS, l, r)
+    let wonder = folk_wonder(l, r)
+    folk_me(mut b, mut d, r, j)
+    let two = seat(1, true, 3)
+    two.p.x = -0.80
+    folk_rider(mut b, mut d, r, j, 1, opera.KID, 3, seat(2, true, 3), KNEELS, wonder)
+    folk_rider(mut b, mut d, r, j, 2, opera.ELF, 1, seat(2, true, 2), READS, wonder)
+    folk_rider(mut b, mut d, r, j, 5, opera.DEER, 0, seat(2, true, 0), LOOKS, wonder)
+    folk_rider(mut b, mut d, r, j, 4, opera.ELF, 4, seat(2, true, 1), DOZES, wonder)
+    folk_rider(mut b, mut d, r, j, 6, opera.YETI, 0, two, SIPS, wonder)
+    folk_rider(mut b, mut d, r, j, 7, opera.KID, 4, seat(1, false, 0), KNEELS, wonder)
+    folk_rider(mut b, mut d, r, j, 8, opera.ELF, 2, seat(1, true, 0), SIPS, wonder)
+    folk_rider(mut b, mut d, r, j, 9, opera.SKIER, 1, seat(0, true, 0), LOOKS, wonder)
+    folk_rider(mut b, mut d, r, j, 10, opera.DEER, 0, seat(0, true, 3), CHATS_R, wonder)
+    folk_rider(mut b, mut d, r, j, 11, opera.ELF, 0, seat(0, true, 2), CHATS_L, wonder)
+    folk_rider(mut b, mut d, r, j, 12, opera.KID, 2, seat(3, true, 0), CHATS_R, wonder)
+    folk_rider(mut b, mut d, r, j, 13, opera.SKIER, 4, seat(3, true, 1), CHATS_L, wonder)
+    folk_rider(mut b, mut d, r, j, 15, opera.DEER, 0, seat(3, false, 3), LOOKS, wonder)
+    folk_rider(mut b, mut d, r, j, 14, opera.KID, 0, seat(4, true, 3), LOOKS, wonder)
+    // The skier's skis lean in the corner by the window.
+    if j.seer.level(santa.v3(1.2, 2.0, 5.6)) < 3 {
+        for k in [0.0f32, 1.0] {
+            let g = santa.Frame.along(santa.v3(1.30 - 0.04 * k, FLOOR + 0.86, 4.92 + 0.09 * k), santa.v3(0.03, 1.0, 0.03 - 0.06 * k), santa.v3(-1.0, 0.0, 0.0))
+            b.put(valley.FAR_BOX, g, santa.v3(0.036, 0.84, 0.010), 0.006, santa.M_PLAIN, santa.v3(0.86, 0.42, 0.05))
+            b.put(valley.FAR_BOX, g.moved(santa.v3(0.0, 0.90, 0.016)).pitch(-0.35), santa.v3(0.034, 0.09, 0.008), 0.004, santa.M_PLAIN, santa.v3(0.86, 0.42, 0.05))
+        }
+    }
+    folk_conductor(mut b, mut d, r, j)
+}
+
+// ---- the dining car -----------------------------------------------------------
+priv fn folk_diner(mut b: santa.Batch, mut d: santa.Batch, l: Line, r: Ride) {
+    let j = folk_jog(DINER, l, r)
+    // Table, side, back to the engine, who, and in which coat.
+    let guests: [[u32; 5]; 10] = [
+        [4, 0, 1, opera.DEER, 0], [3, 1, 1, opera.ELF, 2], [3, 1, 0, opera.ELF, 0], [3, 0, 1, opera.KID, 3], [2, 0, 1, opera.SKIER, 6]
+        [2, 1, 1, opera.SANTA, 1], [2, 1, 0, opera.KID, 1], [1, 0, 1, opera.ELF, 3], [1, 0, 0, opera.DEER, 0], [0, 1, 1, opera.SKIER, 2]
+    ]
+    for i in 0u32..10 {
+        let g = guests[i.to_u64()]
+        let back = g[2] == 1
+        let f = santa.Frame.at(santa.v3(if g[1] == 0 { 0.98 } else { -0.98 }, FLOOR + 0.46, TABLES[g[0].to_u64()] + if back { 0.62f32 } else { -0.62 }), if back { 3.1415927 } else { 0.0 })
+        let level = j.seer.level(f.p.add(santa.v3(0.0, 0.5, 0.0)))
+        if level > 2 { continue }
+        let id = 40 + i
+        let r1 = rnd(id, 11)
+        let t = r.clock + 40.0 * r1
+        let q = opera.build(g[3])
+        let side: f32 = if f.p.x > 0.0 { 1.0 } else { -1.0 }
+        // The same table drinks at the same time.
+        let toast = folk_spell(r.clock + 7.0 * g[0].to_f32(), 21.0, 0.20)
+        let eats = folk_spell(t, 3.4, 0.45) * (1.0 - toast) * folk_spell(t, 17.0, 0.6)
+        let o = folk_sits(g[3], g[4], level, f)
+        let mouth = santa.v3(0.0, q.lift + (q.torso + q.neck) * q.k - 0.04, 0.30)
+        o.red = i == 0
+        o.hands[1] = santa.v3(-0.14, 0.34, 0.33).mix(mouth.add(santa.v3(-0.05, 0.0, 0.0)), eats)
+        o.hands[0] = santa.v3(0.17, 0.33, 0.30).mix(santa.v3(0.03, 0.62, 0.46), toast)
+        o.gaze = f.world(santa.v3(0.0, 0.62, 1.3)).mix(santa.v3(side * 7.0, FLOOR + 1.1, f.p.z + f.z.z * 4.0), folk_spell(t, 14.0, 0.45) * (1.0 - toast))
+        o.gaze = o.gaze.mix(f.world(santa.v3(0.0, 0.3, 0.45)), 0.7 * eats * (1.0 - toast))
+        o.nod = 0.10 * toast + 0.16 * r.whistle
+        o.spine = o.spine.add(FOLK_LEFT.scale(j.side)).add(f.z.scale(0.06 + 0.05 * eats))
+        o.hip.y += j.hop
+        if folk_small(g[3]) {
+            // On a cushion.
+            o.f = f.moved(santa.v3(0.0, 0.10, 0.0))
+            for k in 0u64..2 { o.hands[k].y -= 0.10 }
+            b.put(valley.FAR_BOX, f.moved(santa.v3(0.0, 0.05, 0.0)), santa.v3(0.19, 0.05, 0.19), 0.04, santa.M_FUR, santa.v3(0.10, 0.30, 0.34))
+        }
+        o.draw(mut b, mut d)
+        if level < 2 {
+            folk_mug(mut b, santa.Frame { p: o.f.world(o.hands[0].add(santa.v3(-0.04, 0.05, 0.03))), ..f }, id, 0.9)
+            let p = o.f.world(o.hands[1].add(santa.v3(0.0, 0.02, 0.05)))
+            b.put(valley.FAR_BOX, santa.Frame.along(p, f.z.scale(0.8).add(f.x.scale(0.6 * eats)), santa.UP), santa.v3(0.007, 0.075, 0.003), 0.002, M_METAL, santa.v3(0.80, 0.80, 0.84))
+        }
+    }
+    // ---- the waiter
+    let legs: Vec<Leg> = [
+        Leg { to: 1.8, secs: 6.0, face: 3.1415927 }, Leg { to: 1.8, secs: 4.0, face: 1.9 }
+        Leg { to: -3.9, secs: 9.0, face: 3.1415927 }, Leg { to: -3.9, secs: 4.5, face: -1.9 }
+        Leg { to: 5.2, secs: 13.0, face: 0.0 }, Leg { to: 5.2, secs: 5.0, face: 0.0 }
+    ]
+    let w = folk_beat(r.clock, legs)
+    let f = santa.Frame.at(santa.v3(0.0, FLOOR, w.0), w.1)
+    let level = j.seer.level(f.p.add(santa.v3(0.0, 1.0, 0.0)))
+    if level < 3 {
+        let o = folk_stands(opera.ELF, 5, level, f).walks(w.0 * 7.6, w.2 * 0.8)
+        let bow = if w.3 == 1 || w.3 == 3 { smooth(0.7, 1.3, w.4) * (1.0 - smooth(3.0, 3.8, w.4)) } else { 0.0 }
+        o.spine = o.spine.add(FOLK_LEFT.scale(j.side)).add(f.z.scale(0.28 * bow))
+        o.hands[1] = santa.v3(-0.27, 1.02 - 0.12 * bow, 0.20 + 0.08 * bow)
+        o.hip.y += j.hop
+        o.draw(mut b, mut d)
+        let g = santa.Frame.at(f.world(o.hands[1].add(santa.v3(0.0, 0.075, 0.04))), w.1)
+        b.put(santa.DRUM, g, santa.v3(0.19, 0.010, 0.19), 0.0, M_METAL, santa.v3(0.86, 0.80, 0.66))
+        // A pudding, and two mugs.
+        b.put(valley.FAR_BALL, g.moved(santa.v3(0.03, 0.055, 0.06)), santa.v3(0.065, 0.058, 0.065), 0.0, santa.M_PLAIN, santa.v3(0.20, 0.08, 0.04))
+        b.put(valley.FAR_BALL, g.moved(santa.v3(0.03, 0.090, 0.06)), santa.v3(0.052, 0.030, 0.052), 0.0, santa.M_PLAIN, santa.v3(0.95, 0.92, 0.86))
+        b.put(valley.FAR_BALL, g.moved(santa.v3(0.03, 0.125, 0.06)), santa.v3(0.013, 0.013, 0.013), 0.0, santa.M_PLAIN, santa.RED)
+        folk_mug(mut b, g.moved(santa.v3(-0.09, 0.060, -0.03)), 0, 0.9)
+        folk_mug(mut b, g.moved(santa.v3(0.05, 0.060, -0.10)), 1, 0.9)
+    }
+    // ---- the yeti behind the bar polishes a glass
+    let f = santa.Frame.at(santa.v3(0.55, FLOOR, 7.7), 3.1415927)
+    let level = j.seer.level(f.p.add(santa.v3(0.0, 1.0, 0.0)))
+    if level < 3 {
+        let t = r.clock
+        let o = folk_stands(opera.YETI, 0, level, f)
+        o.hands = [santa.v3(0.10, 1.08, 0.36), santa.v3(-0.04 + 0.03 * std.f32.sin(t * 5.0), 1.12 + 0.03 * std.f32.cos(t * 5.0), 0.38)]
+        o.gaze = santa.v3(0.5 * std.f32.sin(t * 0.3), FLOOR + 1.2, 1.0)
+        o.spine = o.spine.add(FOLK_LEFT.scale(j.side + 0.03 * std.f32.sin(t * 1.3)))
+        o.hip.y += j.hop
+        o.nod = 0.16 * r.whistle
+        o.draw(mut b, mut d)
+        if level < 2 { b.put(santa.DRUM, f.moved(santa.v3(0.04, 1.13, 0.42)), santa.v3(0.036, 0.055, 0.036), 0.0, santa.M_PLAIN, santa.v3(0.70, 0.84, 0.88)) }
+    }
+}
+
+// ---- the engine ---------------------------------------------------------------
+priv fn folk_crew(mut b: santa.Batch, mut d: santa.Batch, l: Line, r: Ride) {
+    let j = folk_jog(ENGINE, l, r)
+    let t = r.clock
+    let level = j.seer.level(santa.v3(0.7, 2.2, -3.2))
+    if level < 3 {
+        // The driver, on a box so that he sees over the sill.
+        let f = santa.Frame.at(santa.v3(0.88, FLOOR + 0.26, -2.95), -0.10)
+        b.put(valley.FAR_BOX, f.moved(santa.v3(0.0, -0.13, 0.0)), santa.v3(0.21, 0.13, 0.19), 0.015, santa.M_WOOD, valley.LARCH)
+        let o = folk_stands(opera.ELF, 2, level, f)
+        o.hands[1] = santa.v3(-0.20, 0.72 + 0.02 * std.f32.sin(t * 0.7), 0.36)
+        o.hands[0] = santa.v3(0.26, 0.62, 0.22).mix(santa.v3(0.16, 1.32 - 0.10 * r.whistle, 0.10), smooth(0.02, 0.4, r.whistle))
+        o.gaze = santa.v3(0.9 + 1.2 * std.f32.sin(t * 0.21), 2.3, 9.0).mix(santa.v3(-0.6, 2.4, -3.0), folk_spell(t, 19.0, 0.13))
+        o.spine = o.spine.add(FOLK_LEFT.scale(j.side)).add(f.z.scale(0.05))
+        o.hip.y += j.hop + 0.02 * r.whistle * std.f32.sin(t * 10.0).abs()
+        o.draw(mut b, mut d)
+        folk_cap_high(mut b, o)
+    }
+    // The stoker: from the tender to the fire and back, faster the faster we go; a rest now and then.
+    let f0 = santa.v3(0.12, FLOOR, -4.15)
+    let level = j.seer.level(f0.add(santa.v3(0.0, 0.9, 0.0)))
+    if level < 3 {
+        let work = 0.25 + 0.75 * std.f32.min(1.0, r.v / 14.0)
+        let rest = folk_spell(t, 27.0, 0.28)
+        let u = std.f32.rem_euclid(r.gone * 0.012 + t * 0.10 * work + t * 0.10, 1.0)
+        // 0 at the coal, 1 at the fire.
+        let k = (smooth(0.18, 0.42, u) - smooth(0.62, 0.92, u)) * (1.0 - rest)
+        let dig = (1.0 - smooth(0.0, 0.10, u) + smooth(0.92, 1.0, u)) * (1.0 - rest)
+        let throw_ = (smooth(0.40, 0.48, u) - smooth(0.54, 0.64, u)) * (1.0 - rest)
+        let f = santa.Frame.at(f0, santa.mixf(2.7, 0.25, k))
+        let o = folk_stands(opera.DEER, 0, level, f)
+        o.red = true
+        let bow = santa.mixf(0.10, 0.55, std.f32.max(dig, throw_ * 0.7))
+        o.hip.z = -0.10 * bow
+        o.spine = f.y.add(f.z.scale(bow)).add(FOLK_LEFT.scale(j.side * 0.8))
+        o.knee.z = 0.05 + 0.10 * bow
+        o.hands = [santa.v3(0.10, 0.74 - 0.16 * bow, 0.34 + 0.16 * throw_), santa.v3(-0.12, 0.62 - 0.22 * bow, 0.50 + 0.20 * throw_)]
+        o.gaze = f.world(santa.v3(0.0, 0.5, 1.3)).mix(santa.v3(-0.7, 2.6, -3.0), rest)
+        o.hip.y += j.hop - 0.05 * bow
+        if rest > 0.5 { o.hands[0] = santa.v3(0.10, 0.80, 0.24).mix(santa.v3(0.10, 1.22, 0.24), folk_spell(t, 3.0, 0.4)) }
+        o.draw(mut b, mut d)
+        if level < 2 {
+            let a = f.world(santa.v3(0.10, 0.74 - 0.16 * bow, 0.34 + 0.16 * throw_).mix(santa.v3(0.12, 0.80, 0.30), rest))
+            let c = f.world(o.hands[1])
+            let way = c.sub(a).unit(santa.UP)
+            let end = c.add(way.scale(0.42))
+            if end.y < FLOOR + 0.05 { end.y = FLOOR + 0.05 }
+            b.limb(a.sub(way.scale(0.08)), end, 0.016, santa.M_WOOD, valley.LARCH)
+            let g = santa.Frame.along(end.add(way.scale(0.10)), way, santa.UP)
+            b.put(valley.FAR_BOX, g, santa.v3(0.10, 0.13, 0.012), 0.01, M_IRON, santa.v3(0.10, 0.10, 0.11))
+            if k > 0.02 && u < 0.52 && rest < 0.5 { for q in [santa.v3(0.0, 0.0, 0.05), santa.v3(0.05, 0.05, 0.04), santa.v3(-0.05, -0.04, 0.04)] { b.put(valley.FAR_BALL, g.moved(q), santa.v3(0.055, 0.050, 0.045), 0.0, M_IRON, santa.v3(0.03, 0.03, 0.035)) } }
+        }
+    }
+}
+/// The driver keeps his pointed hat; round it go his goggles.
+priv fn folk_cap_high(mut b: santa.Batch, o: Soul) {}
+
+// ---- the last car ---------------------------------------------------------------
+priv fn folk_tail(mut b: santa.Batch, mut d: santa.Batch, l: Line, r: Ride) {
+    let j = folk_jog(LAST, l, r)
+    let hello = l.within(Span { from: -20.0, to: 130.0 }, r.s, 40.0)
+    // By the railing, to the left and to the right of the middle: the way back stays open.
+    let list = [(1.12f32, opera.KID, 2u32, 0u32), (-1.14, opera.ELF, 1, 1)]
+    for x in list {
+        let f = santa.Frame.at(santa.v3(x.0, FLOOR, -7.15), if x.0 > 0.0 { 2.3 } else { -2.3 })
+        let level = j.seer.level(f.p.add(santa.v3(0.0, 0.8, 0.0)))
+        if level > 2 { continue }
+        let t = r.clock + 3.0 * x.0
+        let o = folk_stands(x.1, x.2, level, f)
+        let k = std.f32.max(hello, folk_spell(t, 16.0, 0.25))
+        o.hands = [santa.v3(0.16, 0.80, 0.22), santa.v3(-0.16, 0.80, 0.22)]
+        o = o.waves(x.3.to_u64(), t, k)
+        o.gaze = santa.v3(x.0 * 5.0, FLOOR + 0.6, -14.0 + 2.0 * std.f32.sin(t * 0.3))
+        o.spine = o.spine.add(FOLK_LEFT.scale(j.side))
+        o.hip.y += j.hop + 0.03 * hello * std.f32.sin(t * 6.0).abs()
+        o.draw(mut b, mut d)
+    }
+}
+
+/// In the car's own frame. In the window seat (`r.view` == SEAT) Santa is only knees, belly and mittens.
+pub fn folk_inside(c: u32, mut b: santa.Batch, l: Line, r: Ride) {
+    if c == TENDER || c == VAN { return }
+    // Nobody sees from one car into another.
+    if r.within != c && (r.within < CARS || l.car(c, r.s).p.sub(r.eye).len() > 80.0) { return }
+    let d = santa.Batch.of(valley.SHAPES)
+    if c == OURS { folk_ours(mut b, mut d, l, r) } else if c == DINER { folk_diner(mut b, mut d, l, r) } else if c == ENGINE { folk_crew(mut b, mut d, l, r) } else { folk_tail(mut b, mut d, l, r) }
+}
+/// In the world: skiers, birds, cows, people on the platform, boats' crews.
+pub fn folk_outside(mut b: santa.Batch, l: Land, r: Ride) {}

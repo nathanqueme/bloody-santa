@@ -1,0 +1,67 @@
+/// Everything that stands still out of doors, sorted once into squares of the map. The page keeps them, and is told each frame which to draw.
+namespace rails
+
+pub const TILE: f32 = 180.0
+pub const ACROSS: u32 = 24
+pub const DOWN: u32 = 20
+/// How near a square must be to be drawn in full, and with what can be seen from the middle distance. Beyond, only what is meant for afar.
+pub const NEAR_: f32 = 170.0
+pub const MIDDLE: f32 = 620.0
+/// How far away a thing is still worth drawing.
+pub const DETAIL: u32 = 0
+pub const SIGHT: u32 = 1
+pub const LANDMARK: u32 = 2
+
+pub struct Square {
+    pub mid: santa.V3
+    pub r: f32
+    /// For near, middle and far.
+    pub sets: [santa.Batch; 3]
+}
+pub struct Tiles { pub squares: Vec<Square> }
+pub fn Tiles.new() -> Tiles {
+    let squares: Vec<Square> = []
+    for j in 0..DOWN { for i in 0..ACROSS {
+        squares.push(Square { mid: santa.v3((i.to_f32() - ACROSS.to_f32() * 0.5 + 0.5) * TILE, 40.0, (j.to_f32() - DOWN.to_f32() * 0.5 + 0.5) * TILE), r: TILE * 0.75, sets: [santa.Batch.of(SHAPES), santa.Batch.of(SHAPES), santa.Batch.of(SHAPES)] })
+    } }
+    Tiles { squares }
+}
+/// Which square a place is in.
+pub fn tile_of(p: santa.V3) -> u64 {
+    let i = std.f32.clamp(p.x / TILE + ACROSS.to_f32() * 0.5, 0.0, ACROSS.to_f32() - 1.0).to_u32()
+    let j = std.f32.clamp(p.z / TILE + DOWN.to_f32() * 0.5, 0.0, DOWN.to_f32() - 1.0).to_u32()
+    (j * ACROSS + i).to_u64()
+}
+/// `reach` is DETAIL (seen to 170 m or so), SIGHT (to 620) or LANDMARK (always). Balls, boxes and pills lose corners with distance by themselves.
+pub fn Tiles.put(mut t: Tiles, shape: u32, f: santa.Frame, half: santa.V3, bevel: f32, mat: f32, hue: santa.V3, reach: u32) {
+    t.only(shape, f, half, bevel, mat, hue, 0, 0)
+    if reach >= SIGHT { t.only(plainer(shape), f, half, bevel, mat, hue, 1, 1) }
+    if reach >= LANDMARK { t.only(plainer(shape), f, half, bevel, mat, hue, 2, 2) }
+}
+/// For what looks different near and far: drawn only in the sets `from` to `to` (0 near, 1 middle, 2 far).
+pub fn Tiles.only(mut t: Tiles, shape: u32, f: santa.Frame, half: santa.V3, bevel: f32, mat: f32, hue: santa.V3, from: u32, to: u32) {
+    let i = tile_of(f.p)
+    for k in from..=to { t.squares[i].sets[k.to_u64()].put(shape, f, half, bevel, mat, hue) }
+}
+pub fn plainer(shape: u32) -> u32 {
+    if shape == santa.BOX { valley.FAR_BOX } else if shape == santa.BALL { valley.FAR_BALL } else if shape == santa.PILL { valley.FAR_PILL } else { shape }
+}
+/// The squares in front of the eye, each as three times its number plus which set.
+pub fn Tiles.seen(t: Tiles, r: Ride, aspect: f32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let fwd = r.look.sub(r.eye).unit(santa.UP)
+    // The cone round the corner of the picture.
+    let wide = std.f32.atan(r.half * std.f32.sqrt(1.0 + aspect * aspect))
+    for i in 0..t.squares.len() {
+        let q = t.squares[i]
+        let d = santa.v3(q.mid.x, r.eye.y, q.mid.z).sub(r.eye)
+        let far = d.len()
+        if far > q.r {
+            let off = std.f32.acos(std.f32.clamp(d.dot(fwd) / far, -1.0, 1.0))
+            if off > wide + std.f32.asin(q.r / far) + 0.05 { continue }
+        }
+        let gap = far - q.r
+        out.push(i.to_u32() * 3 + if gap < NEAR_ { 0u32 } else if gap < MIDDLE { 1 } else { 2 })
+    }
+    move out
+}

@@ -1,0 +1,123 @@
+/// The camera when it is left to itself: the title, how the ride begins, and a film of all of it.
+namespace rails
+
+@derive(Copy)
+pub struct Shot {
+    pub eye: santa.V3
+    pub look: santa.V3
+    pub half: f32
+    /// The car it is in, or CARS; one more: out of doors but carried along with the train.
+    pub within: u32
+    /// Another number, another cut.
+    pub id: u32
+}
+/// How long a shot lasts, in metres: a film of a train is cut by the train.
+priv const REEL: f32 = 172.0
+
+/// In a car, or just beside it, and going with it.
+priv fn aboard(l: Land, r: Ride, c: u32, id: u32, half: f32, eye: santa.V3, look: santa.V3) -> Shot {
+    let f = l.line.car(c, r.s)
+    Shot { eye: f.world(eye), look: f.world(look), half, within: c, id }
+}
+/// Beside a car, out of doors, going with it.
+priv fn along_(l: Land, r: Ride, c: u32, id: u32, half: f32, eye: santa.V3, look: santa.V3) -> Shot { Shot { within: CARS + 1, ..aboard(l, r, c, id, half, eye, look) } }
+/// Out of doors, with nothing between it and the train: it climbs until it sees.
+priv fn outdoors(l: Land, id: u32, half: f32, eye: santa.V3, look: santa.V3) -> Shot {
+    let e = eye
+    e.y = std.f32.max(e.y, l.height(e.x, e.z) + 2.2)
+    for k in 0u32..9 {
+        let clear = true
+        for i in 1u32..10 {
+            let p = e.mix(look, i.to_f32() / 10.5)
+            if l.height(p.x, p.z) > p.y - 0.4 { clear = false }
+        }
+        if clear { break }
+        e.y += 5.0
+    }
+    Shot { eye: e, look, half, within: CARS, id }
+}
+pub fn shot(l: Land, r: Ride, going: bool) -> Shot {
+    let line = l.line
+    let mid = line.at(r.s + 12.0)
+    if !going {
+        // The train waits; the camera goes slowly to and fro over the harbour side, the sea behind it, the peak before.
+        let a = 0.9 * std.f32.sin(r.clock * 0.045)
+        let f = line.frame(r.s)
+        return outdoors(l, 0, 0.50, f.world(santa.v3(19.0, 17.0 + 3.0 * a, -24.0 + 26.0 * a)), f.world(santa.v3(-14.0, 6.0, 26.0 + 10.0 * a)))
+    }
+    if r.since < 21.0 && r.gone < 400.0 && r.view != FILM || r.since < 21.0 && r.gone < 200.0 {
+        let t = r.since
+        if t < 4.2 { return aboard(l, r, OURS, 901, 0.42, santa.v3(-0.10 + 0.05 * t, FLOOR + 1.42, 0.55), santa.v3(-1.02, FLOOR + 1.12, -1.75)) }
+        if t < 9.2 {
+            let f = line.frame(HALT + OFFSET[0] + 13.0)
+            return outdoors(l, 902, 0.40, f.world(santa.v3(3.6, 1.25, 0.0)), line.at(r.s + OFFSET[0]).add(santa.v3(0.0, 2.3, 0.0)))
+        }
+        if t < 14.8 { return along_(l, r, LAST, 903, 0.52, santa.v3(6.5, 4.6 + 0.2 * (t - 9.2), 2.0), santa.v3(0.0, 2.6, 40.0)) }
+        return outdoors(l, 904, 0.50, line.frame(r.s).world(santa.v3(30.0 - 0.8 * (t - 14.8), 12.0 + 2.2 * (t - 14.8), -42.0)), line.at(r.s + 40.0).add(santa.v3(0.0, 3.0, 0.0)))
+    }
+    let n = std.f32.floor(r.s / REEL)
+    let u = r.s / REEL - n
+    let i = n.to_u32()
+    let front = r.s + OFFSET[0]
+    // ---- places that have a shot of their own
+    if line.under(front) > 0.5 || line.under(front + 40.0) > 0.5 || r.under > 0.5 {
+        return aboard(l, r, ENGINE, 700, 0.62, santa.v3(-0.72, FLOOR + 1.62, -3.4), santa.v3(-0.45, FLOOR + 1.50, 6.0))
+    }
+    if r.s > VIADUCT.from - 60.0 && r.s < VIADUCT.to - 60.0 {
+        // From the lower side of the gorge, all the arches in the picture.
+        let f = line.frame((VIADUCT.from + VIADUCT.to) * 0.5)
+        return outdoors(l, 701, 0.46, f.world(santa.v3(-118.0, -14.0 + 10.0 * (r.s - VIADUCT.from) / 200.0, -50.0)), f.p.add(santa.v3(0.0, -10.0, 0.0)).mix(mid, 0.55))
+    }
+    if r.s > FJORD_BRIDGE.from - 40.0 && r.s < FJORD_BRIDGE.from + 120.0 {
+        let f = line.frame((FJORD_BRIDGE.from + FJORD_BRIDGE.to) * 0.5)
+        return outdoors(l, 702, 0.44, f.world(santa.v3(74.0, -9.0, 60.0)), f.p.mix(mid, 0.6))
+    }
+    // ---- and all the rest
+    let side: f32 = if (i * 7 + i / 3) % 2 == 0 { 1.0 } else { -1.0 }
+    match i % 9 {
+        // It comes, passes and goes.
+        0 => {
+            let f = line.frame((n + 0.72) * REEL + 20.0)
+            outdoors(l, i + 1, 0.42, f.world(santa.v3(side * 11.0, 1.2, 0.0)), line.at(r.s + 22.0).add(santa.v3(0.0, 2.2, 0.0)))
+        }
+        // Out of the window on the lake side, the engine on the bend ahead.
+        1 => aboard(l, r, OURS, i + 1, 0.50, santa.v3(-1.10, FLOOR + 1.35, 5.2), santa.v3(-3.2, FLOOR + 1.28 + 0.1 * u, 11.0))
+        // Beside it, and a little behind, like a bird.
+        2 => outdoors(l, i + 1, 0.50, line.frame(r.s - 20.0 + 50.0 * u).world(santa.v3(side * (34.0 - 8.0 * u), 17.0, 0.0)), mid.add(santa.v3(0.0, 2.0, 0.0)))
+        // Wheels.
+        3 => along_(l, r, LAST, i + 1, 0.40, santa.v3(2.9, 1.25, 28.0 + 3.0 * u), santa.v3(0.4, 1.35, 36.5))
+        // High, ahead, the whole country round it.
+        4 => outdoors(l, i + 1, 0.55, line.frame((n + 0.9) * REEL + 90.0).world(santa.v3(side * 46.0, 42.0 - 10.0 * u, 0.0)), mid)
+        // Santa by his window.
+        5 => aboard(l, r, OURS, i + 1, 0.42, santa.v3(-0.05, FLOOR + 1.40, 0.72 - 0.3 * u), santa.v3(-1.05, FLOOR + 1.10, -1.7))
+        // From the last platform.
+        6 => aboard(l, r, LAST, i + 1, 0.56, santa.v3(0.55, FLOOR + 1.70, -5.9), santa.v3(0.30 - 0.5 * u, FLOOR + 1.45, -12.0))
+        // Over the roofs, forward.
+        7 => along_(l, r, LAST, i + 1, 0.56, santa.v3(1.9 * side, 6.6 + 1.2 * u, -11.0), santa.v3(0.0, 4.4, 30.0))
+        // Far off across the country.
+        _ => outdoors(l, i + 1, 0.30, line.frame((n + 0.5) * REEL).world(santa.v3(side * 130.0, 20.0, -20.0)), mid)
+    }
+}
+
+/// Where a camera stands still out of doors, and what it looks at: no tree may grow in between.
+pub fn film_spots(l: Land) -> Vec<(santa.V3, santa.V3)> {
+    let line = l.line
+    let out: Vec<(santa.V3, santa.V3)> = []
+    let a = line.frame((VIADUCT.from + VIADUCT.to) * 0.5)
+    let c = line.frame((FJORD_BRIDGE.from + FJORD_BRIDGE.to) * 0.5)
+    let all: Vec<Shot> = [outdoors(l, 0, 0.5, a.world(santa.v3(-118.0, -14.0, -50.0)), a.p.add(santa.v3(0.0, -10.0, 0.0))), outdoors(l, 0, 0.5, c.world(santa.v3(74.0, -9.0, 60.0)), c.p)]
+    for i in 0u32..(line.long / REEL).to_u32() + 1 {
+        let side: f32 = if (i * 7 + i / 3) % 2 == 0 { 1.0 } else { -1.0 }
+        let n = i.to_f32()
+        if i % 9 == 0 {
+            let f = line.frame((n + 0.72) * REEL + 20.0)
+            all.push(outdoors(l, 0, 0.5, f.world(santa.v3(side * 11.0, 1.2, 0.0)), f.p))
+        }
+        if i % 9 == 8 {
+            let f = line.frame((n + 0.5) * REEL)
+            all.push(outdoors(l, 0, 0.5, f.world(santa.v3(side * 130.0, 20.0, -20.0)), f.p))
+        }
+    }
+    for s in all { out.push((s.eye, s.look)) }
+    move out
+}

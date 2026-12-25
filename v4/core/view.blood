@@ -1,0 +1,139 @@
+/// What is sent to be drawn, and what the shaders are told.
+namespace rails
+
+pub fn mesh(shape: u32, l: Land) -> santa.Mesh {
+    if shape < LAND { return valley.mesh(shape) }
+    if shape <= WATER { return l.mesh(shape) }
+    if shape <= WILD_4 { return wild_mesh(shape) }
+    if shape <= RAIL_3 { return rail_mesh(shape) }
+    if shape <= ENGINE_2 { return engine_mesh(shape) }
+    if shape <= CABIN_2 { return cabin_mesh(shape) }
+    town_mesh(shape)
+}
+/// Layers: six cars' still parts, six cars' moving parts, six cars' glass, then these.
+pub const MOVING: u32 = 6
+pub const GLASS: u32 = 12
+pub const WORLD: u32 = 18
+pub const COUNTRY: u32 = 19
+pub const WATERS: u32 = 20
+pub const AIRS: u32 = 21
+/// Six cars' furniture, which only shows from within or from close by.
+pub const INNER_: u32 = 22
+
+pub fn still(c: u32, mut b: santa.Batch) { engine_still(c, mut b) }
+pub fn inner(c: u32, mut b: santa.Batch) { cabin_still(c, mut b) }
+pub fn panes(c: u32, mut b: santa.Batch) {
+    engine_glass(c, mut b)
+    cabin_glass(c, mut b)
+}
+pub fn country(mut b: santa.Batch, water: bool) {
+    let f = santa.Frame.at(santa.ZERO, 0.0)
+    let one = santa.v3(1.0, 1.0, 1.0)
+    if water { b.put(WATER, f, one, 0.0, M_SEA, santa.WHITE) } else { for s in [LAND, STRIP, RANGE, LAND_4] { b.put(s, f, one, 0.0, M_GROUND, santa.WHITE) } }
+}
+pub fn Game.moving(g: Game, c: u32, mut b: santa.Batch) {
+    engine_moving(c, mut b, g.land.line, g.ride)
+    cabin_moving(c, mut b, g.land.line, g.ride)
+    folk_inside(c, mut b, g.land.line, g.ride)
+}
+pub fn Game.world(g: Game, mut b: santa.Batch) {
+    folk_outside(mut b, g.land, g.ride)
+    town_moving(mut b, g.land, g.ride)
+}
+pub fn Game.airs(g: Game, mut b: santa.Batch) {
+    engine_airs(mut b, g.land.line, g.ride)
+    town_airs(mut b, g.land, g.ride)
+    for c in [OURS, DINER] { cabin_airs(mut b, g.land.line.car(c, g.ride.s), c, g.ride) }
+    weather(mut b, g.land, g.ride)
+}
+
+pub const LAMPS: u64 = 12
+priv fn push4(mut out: Vec<f32>, a: santa.V3, w: f32) { for x in [a.x, a.y, a.z, w] { out.push(x) } }
+priv fn glass(eye: santa.V3, look: santa.V3, half: f32, aspect: f32, near_: f32, far_: f32) -> Vec<f32> {
+    let fwd = look.sub(eye).unit(santa.v3(0.0, 0.0, 1.0))
+    let right = fwd.cross(santa.UP).unit(santa.v3(1.0, 0.0, 0.0))
+    let up = right.cross(fwd)
+    let proj: Vec<f32> = [1.0 / (half * aspect), 0.0, 0.0, 0.0, 0.0, 1.0 / half, 0.0, 0.0, 0.0, 0.0, (far_ + near_) / (near_ - far_), -1.0, 0.0, 0.0, 2.0 * far_ * near_ / (near_ - far_), 0.0]
+    santa.mul(proj, santa.view(eye, right, up, fwd.scale(-1.0)))
+}
+/// A box of light from `sun` round `mid`, `r` wide, snapped so shadows do not crawl.
+priv fn beam(sun: santa.V3, mid: santa.V3, r: f32, deep: f32) -> Vec<f32> {
+    let right = sun.cross(santa.UP).unit(santa.v3(1.0, 0.0, 0.0))
+    let up = right.cross(sun.scale(-1.0))
+    let cell = r * 2.0 / 2048.0
+    let a = std.f32.floor(mid.dot(right) / cell) * cell
+    let c = std.f32.floor(mid.dot(up) / cell) * cell
+    let eye = right.scale(a).add(up.scale(c)).add(sun.scale(mid.dot(sun) + deep * 0.5))
+    let proj: Vec<f32> = [1.0 / r, 0.0, 0.0, 0.0, 0.0, 1.0 / r, 0.0, 0.0, 0.0, 0.0, -2.0 / deep, 0.0, 0.0, 0.0, -1.0, 1.0]
+    santa.mul(proj, santa.view(eye, right, up, sun))
+}
+/// What the shaders need to know. Offsets, in floats, as `host.js` reads them:
+///   0 the camera's matrix, 16 the near shadow's, 32 the far shadow's
+///  48 eye, clock   52 right, aspect   56 up, half   60 forward, hour
+///  64 night, under, snow, speed   68 which car the eye is in (6: outside), view, whistle, half-reach of the near shadow
+///  72 `sky.xs`, 44 of them
+/// 116 the six cars' matrices, 96
+/// 212 twelve lamps in the world, place and reach then colour, 96   (in all 308)
+pub fn Game.lens(g: Game, aspect: f32) -> Vec<f32> {
+    let r = g.ride
+    let fwd = r.look.sub(r.eye).unit(santa.v3(0.0, 0.0, 1.0))
+    let right = fwd.cross(santa.UP).unit(santa.v3(1.0, 0.0, 0.0))
+    let up = right.cross(fwd)
+    // On a tall screen the picture is taller, not narrower.
+    let half = r.half * if aspect < 1.0 { 1.35 } else { 1.0 }
+    let q = sky(r.hour, r.snow)
+    let out: Vec<f32> = []
+    for x in glass(r.eye, r.look, half, aspect, 0.06, 9000.0) { out.push(x) }
+    let tight: f32 = if r.within < CARS { 13.0 } else { 45.0 }
+    let level = santa.v3(fwd.x, 0.0, fwd.z).unit(santa.v3(0.0, 0.0, 1.0))
+    for x in beam(q.sun, r.eye.add(level.scale(tight * 0.55)), tight, 260.0) { out.push(x) }
+    for x in beam(q.sun, r.eye.add(level.scale(170.0)), 230.0, 1100.0) { out.push(x) }
+    push4(mut out, r.eye, r.clock)
+    push4(mut out, right, aspect)
+    push4(mut out, up, half)
+    push4(mut out, fwd, r.hour)
+    for x in [r.night, r.under, r.snow, r.v, r.within.to_f32(), r.view.to_f32(), r.whistle, tight] { out.push(x) }
+    for x in q.xs { out.push(x) }
+    for c in 0..CARS {
+        let f = g.land.line.car(c, r.s)
+        push4(mut out, f.x, 0.0)
+        push4(mut out, f.y, 0.0)
+        push4(mut out, f.z, 0.0)
+        push4(mut out, f.p, 1.0)
+    }
+    g.lamps(mut out)
+    move out
+}
+/// The nearest lamps, the train's and the country's.
+priv fn Game.lamps(g: Game, mut out: Vec<f32>) {
+    let r = g.ride
+    let all: Vec<Lamp> = []
+    for c in 0..CARS {
+        let f = g.land.line.car(c, r.s)
+        if f.p.sub(r.eye).len() > 90.0 { continue }
+        for x in engine_lamps(c, r) { all.push(Lamp { p: f.world(x.p), reach: x.reach, hue: x.hue }) }
+        for x in cabin_lamps(c, r) { all.push(Lamp { p: f.world(x.p), reach: x.reach, hue: x.hue }) }
+    }
+    for x in rail_lamps(g.land, r) { all.push(x) }
+    for x in town_lamps(g.land, r) { all.push(x) }
+    let at = r.eye.add(r.look.sub(r.eye).unit(santa.ZERO).scale(3.0))
+    for n in 0..LAMPS {
+        let best: f32 = 1.0e9
+        let pick = all.len()
+        for i in 0..all.len() {
+            let d = all[i].p.sub(at).len() - all[i].reach
+            if all[i].reach > 0.0 && d < best {
+                best = d
+                pick = i
+            }
+        }
+        if pick == all.len() {
+            for k in 0u32..8 { out.push(0.0) }
+            continue
+        }
+        let l = all[pick]
+        push4(mut out, l.p, l.reach)
+        push4(mut out, l.hue, 0.0)
+        all[pick].reach = 0.0
+    }
+}

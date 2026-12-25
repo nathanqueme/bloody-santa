@@ -24,15 +24,27 @@ Arrows or WASD steer, push and brake, space jumps, E does what the prompt says, 
 
 An evening out in a modern hall of golden wood. You are Santa, in the second row behind an elf and a child, in a full house of elves, reindeer, children and other Santas. A reindeer plays the finale of Beethoven's *Appassionata*, without its long repeat. Every note is struck by the finger that would play it, on the key it belongs to. Do not clap before the end.
 
+There is an orchestra too. With a soloist it plays the slow movement and the Rondo of Beethoven's violin concerto, and his second Romance. The menu chooses the piece.
+
 The Menu button (or Esc) has every view, who plays, and starting again. The pianist may be the reindeer, an elf, a child, the yeti, or Santa himself, while a reindeer keeps his seat. The keys 1 to 5 do it at once, even in the middle of a bar.
 
 Drag or use the arrows to look around. C (or the wheel) goes from behind Santa to a film of the concert, to the opera glasses, to right over the keys. Holding space claps and Enter skips to the music. The beginning and the end are filmed too, until you take hold of the picture. On a phone, buttons do the same. R and M are as above.
 
 The notes come from the edition Stelios Samelis typeset for the [Mutopia Project](https://www.mutopiaproject.org) (Mutopia-2007/03/12-937, CC0). `v3/score/make.py` turns it into `v3/core/score.blood`, with the fingering. No recording is used: the piano is synthesised.
 
+## Santa Express, at `/v4`
+
+[![Santa Express](v4/web/card.jpg)](https://bloody-santa.vercel.app/v4)
+
+A window seat on a small steam train, with coffee on the table. The line is a loop of nearly seven kilometres: a harbour village, cliffs, farms and larches in autumn, a stone viaduct, a tunnel, a snowy pass, a ski hamlet, winter woods and a red bridge over a fjord. The hours go by with it, from golden light to night to dawn. Elves, reindeer, children, a yeti and other Santas ride along.
+
+C goes from view to view: the window seat, the carriage, the driver's cab, the dining car, the back platform, the roof, outside, and a film of the ride. The keys 1 to 8 go straight there. Drag or use the arrows to look around, hold space for the whistle. The Menu button (or Esc) has all of it, with the time of day, the weather and the speed. N is music, M is sound, R starts again.
+
+A small band plays two pieces written for the ride, and *Stille Nacht* (Franz Xaver Gruber, 1818).
+
 ## What Blood does
 
-The course, the sled's physics, the ragdolls, the blood, every 3D model, the camera, the sound effects and the music are Blood, compiled to WebAssembly. The game uses no image or model files, and the only sound files are Santa's voice, made with ElevenLabs. `web/host.js` does what only a browser can: WebGL calls, playing sound, reading keys. `web/glsl` holds the shaders. The second game has its own in `v2/web`, the third in `v3/web`, and they borrow the rest.
+The course, the sled's physics, the ragdolls, the blood, every 3D model, the camera, the sound effects and the music are Blood, compiled to WebAssembly. The game uses no image or model files, and the only sound files are Santa's voice, made with ElevenLabs. `web/host.js` does what only a browser can: WebGL calls, playing sound, reading keys. `web/glsl` holds the shaders. The second game has its own in `v2/web`, the third in `v3/web`, the fourth in `v4/web`, and they borrow the rest.
 
 | | |
 |---|---|
@@ -56,6 +68,11 @@ The course, the sled's physics, the ragdolls, the blood, every 3D model, the cam
 | `v3/core/sound.blood` | piano strings, the hall's echo, applause, coughs |
 | `v3/core/film.blood` | the shots of the film |
 | `v3/core/game.blood` | the evening, and where you look from |
+| `v4/core/rail.blood`, `land.blood`, `sky.blood` | the line, the country round it, the hours and the weather |
+| `v4/core/wild.blood`, `town.blood` | woods and meadows; villages, farms, boats |
+| `v4/core/engine.blood`, `cabin.blood`, `folk.blood` | the train, its carriages, and who is in them |
+| `v4/core/sound.blood` | wheels, steam, birds, and the band with its scores |
+| `v4/core/game.blood`, `film.blood` | the ride, and where you look from |
 
 ## Build
 
@@ -63,7 +80,7 @@ Blood 0.0.19, and a recent `clang` and `lld`:
 
 ```bash
 blood test --release
-./build.sh   # dist/index.html, dist/v2/index.html and dist/v3/index.html, one file each
+./build.sh   # dist/index.html, and the same in dist/v2, dist/v3 and dist/v4, one file each
 ```
 
 The finished pages in `dist` are committed, because Vercel cannot compile Blood: build before you commit, and Vercel serves what is there.

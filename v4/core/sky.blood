@@ -1,0 +1,165 @@
+/// The light of every hour, and the snow in the air.
+namespace rails
+
+/// Eleven rows of four that `common.glsl` reads: the great light's way and how strong its shadows are, its colour and how thick the air is,
+/// light from the sky and stars, light from the ground and aurora, the sky overhead and clouds, half way up, at the horizon,
+/// at the horizon under the sun, the sun's way and how much of it is up, the moon's and how much, and the light on clouds.
+pub const SKY: u64 = 44
+pub struct Sky { pub sun: santa.V3, pub night: f32, pub xs: Vec<f32> }
+
+/// One hour painted: eight colours, and the haze.
+@derive(Copy)
+priv struct Hour { at: f32, light: santa.V3, up: santa.V3, down: santa.V3, top: santa.V3, mid: santa.V3, low: santa.V3, glow: santa.V3, cloud: santa.V3, haze: f32 }
+priv const NIGHTFALL: Hour = Hour {
+    at: 21.0, light: santa.V3 { x: 0.50, y: 0.68, z: 1.12 }, up: santa.V3 { x: 0.125, y: 0.185, z: 0.40 }, down: santa.V3 { x: 0.060, y: 0.085, z: 0.165 }
+    top: santa.V3 { x: 0.010, y: 0.024, z: 0.100 }, mid: santa.V3 { x: 0.026, y: 0.062, z: 0.185 }, low: santa.V3 { x: 0.065, y: 0.125, z: 0.27 }
+    glow: santa.V3 { x: 0.10, y: 0.15, z: 0.28 }, cloud: santa.V3 { x: 0.13, y: 0.18, z: 0.32 }, haze: 0.00022
+}
+priv const HOURS: [Hour; 12] = [
+    Hour { at: 0.0, ..NIGHTFALL }
+    Hour { at: 4.6, ..NIGHTFALL }
+    // First light: violet, with a rose rim.
+    Hour {
+        at: 5.7, light: santa.V3 { x: 0.0, y: 0.0, z: 0.0 }, up: santa.V3 { x: 0.27, y: 0.29, z: 0.54 }, down: santa.V3 { x: 0.17, y: 0.15, z: 0.23 }
+        top: santa.V3 { x: 0.045, y: 0.085, z: 0.29 }, mid: santa.V3 { x: 0.21, y: 0.22, z: 0.50 }, low: santa.V3 { x: 0.55, y: 0.40, z: 0.55 }
+        glow: santa.V3 { x: 1.45, y: 0.62, z: 0.42 }, cloud: santa.V3 { x: 0.95, y: 0.48, z: 0.52 }, haze: 0.00030
+    }
+    // The sun is up: peach and pale blue.
+    Hour {
+        at: 7.0, light: santa.V3 { x: 3.0, y: 1.62, z: 0.82 }, up: santa.V3 { x: 0.46, y: 0.46, z: 0.70 }, down: santa.V3 { x: 0.38, y: 0.28, z: 0.24 }
+        top: santa.V3 { x: 0.13, y: 0.25, z: 0.60 }, mid: santa.V3 { x: 0.48, y: 0.52, z: 0.78 }, low: santa.V3 { x: 0.98, y: 0.72, z: 0.62 }
+        glow: santa.V3 { x: 2.1, y: 1.12, z: 0.60 }, cloud: santa.V3 { x: 1.9, y: 1.22, z: 0.92 }, haze: 0.00032
+    }
+    Hour {
+        at: 9.0, light: santa.V3 { x: 3.2, y: 2.62, z: 1.90 }, up: santa.V3 { x: 0.48, y: 0.62, z: 0.92 }, down: santa.V3 { x: 0.36, y: 0.33, z: 0.24 }
+        top: santa.V3 { x: 0.085, y: 0.235, z: 0.68 }, mid: santa.V3 { x: 0.27, y: 0.50, z: 0.94 }, low: santa.V3 { x: 0.74, y: 0.84, z: 0.96 }
+        glow: santa.V3 { x: 1.15, y: 1.02, z: 0.84 }, cloud: santa.V3 { x: 1.65, y: 1.55, z: 1.42 }, haze: 0.00018
+    }
+    Hour {
+        at: 12.0, light: santa.V3 { x: 3.25, y: 2.85, z: 2.22 }, up: santa.V3 { x: 0.48, y: 0.65, z: 0.98 }, down: santa.V3 { x: 0.36, y: 0.34, z: 0.25 }
+        top: santa.V3 { x: 0.070, y: 0.220, z: 0.70 }, mid: santa.V3 { x: 0.22, y: 0.47, z: 0.96 }, low: santa.V3 { x: 0.64, y: 0.82, z: 1.0 }
+        glow: santa.V3 { x: 0.98, y: 0.98, z: 0.92 }, cloud: santa.V3 { x: 1.65, y: 1.60, z: 1.52 }, haze: 0.00015
+    }
+    Hour {
+        at: 14.8, light: santa.V3 { x: 3.35, y: 2.62, z: 1.72 }, up: santa.V3 { x: 0.49, y: 0.60, z: 0.88 }, down: santa.V3 { x: 0.40, y: 0.34, z: 0.23 }
+        top: santa.V3 { x: 0.085, y: 0.225, z: 0.66 }, mid: santa.V3 { x: 0.30, y: 0.50, z: 0.90 }, low: santa.V3 { x: 0.82, y: 0.82, z: 0.86 }
+        glow: santa.V3 { x: 1.40, y: 1.08, z: 0.72 }, cloud: santa.V3 { x: 1.90, y: 1.58, z: 1.22 }, haze: 0.00018
+    }
+    // Gold.
+    Hour {
+        at: 16.6, light: santa.V3 { x: 3.75, y: 2.10, z: 0.90 }, up: santa.V3 { x: 0.50, y: 0.48, z: 0.70 }, down: santa.V3 { x: 0.48, y: 0.32, z: 0.19 }
+        top: santa.V3 { x: 0.120, y: 0.225, z: 0.56 }, mid: santa.V3 { x: 0.52, y: 0.54, z: 0.74 }, low: santa.V3 { x: 1.02, y: 0.76, z: 0.56 }
+        glow: santa.V3 { x: 2.10, y: 1.18, z: 0.48 }, cloud: santa.V3 { x: 2.35, y: 1.48, z: 0.82 }, haze: 0.00026
+    }
+    Hour {
+        at: 18.0, light: santa.V3 { x: 3.70, y: 1.52, z: 0.48 }, up: santa.V3 { x: 0.49, y: 0.40, z: 0.62 }, down: santa.V3 { x: 0.46, y: 0.26, z: 0.18 }
+        top: santa.V3 { x: 0.115, y: 0.160, z: 0.46 }, mid: santa.V3 { x: 0.54, y: 0.40, z: 0.62 }, low: santa.V3 { x: 0.98, y: 0.55, z: 0.50 }
+        glow: santa.V3 { x: 2.55, y: 1.02, z: 0.30 }, cloud: santa.V3 { x: 2.50, y: 1.06, z: 0.50 }, haze: 0.00030
+    }
+    // The sun touches the sea.
+    Hour {
+        at: 18.8, light: santa.V3 { x: 1.90, y: 0.55, z: 0.16 }, up: santa.V3 { x: 0.42, y: 0.32, z: 0.56 }, down: santa.V3 { x: 0.33, y: 0.19, z: 0.20 }
+        top: santa.V3 { x: 0.085, y: 0.110, z: 0.37 }, mid: santa.V3 { x: 0.45, y: 0.28, z: 0.53 }, low: santa.V3 { x: 0.78, y: 0.39, z: 0.47 }
+        glow: santa.V3 { x: 2.45, y: 0.74, z: 0.22 }, cloud: santa.V3 { x: 2.10, y: 0.66, z: 0.42 }, haze: 0.00030
+    }
+    // Dusk: blue, a coal of light over the sea.
+    Hour {
+        at: 19.6, light: santa.V3 { x: 0.0, y: 0.0, z: 0.0 }, up: santa.V3 { x: 0.25, y: 0.26, z: 0.52 }, down: santa.V3 { x: 0.13, y: 0.12, z: 0.21 }
+        top: santa.V3 { x: 0.034, y: 0.060, z: 0.235 }, mid: santa.V3 { x: 0.135, y: 0.155, z: 0.42 }, low: santa.V3 { x: 0.34, y: 0.27, z: 0.46 }
+        glow: santa.V3 { x: 1.00, y: 0.40, z: 0.30 }, cloud: santa.V3 { x: 0.62, y: 0.32, z: 0.42 }, haze: 0.00026
+    }
+    NIGHTFALL
+]
+priv fn sky_mix(a: Hour, b: Hour, t: f32) -> Hour {
+    Hour {
+        at: a.at, light: a.light.mix(b.light, t), up: a.up.mix(b.up, t), down: a.down.mix(b.down, t), top: a.top.mix(b.top, t), mid: a.mid.mix(b.mid, t)
+        low: a.low.mix(b.low, t), glow: a.glow.mix(b.glow, t), cloud: a.cloud.mix(b.cloud, t), haze: santa.mixf(a.haze, b.haze, t)
+    }
+}
+priv const SUNRISE: f32 = 6.1
+priv const SUNSET: f32 = 18.9
+/// Up in the east, round by the south, down into the sea in the south-west. Below the ground it goes on a little, for the glow it leaves.
+priv fn sun_way(hour: f32) -> santa.V3 {
+    let t = std.f32.clamp((hour - SUNRISE) / (SUNSET - SUNRISE), -0.12, 1.12)
+    // From the east (0) to 0.72 of a half turn.
+    let a = 0.16 + 2.10 * t
+    let e = 0.76 * std.f32.sin(t * 3.1415927)
+    santa.v3(std.f32.cos(a) * std.f32.cos(e), std.f32.sin(e), -std.f32.sin(a) * std.f32.cos(e))
+}
+/// From the south-east at dusk to the west before dawn.
+priv fn moon_way(hour: f32) -> santa.V3 {
+    let t = santa.clamp01(std.f32.rem_euclid(hour - 18.0, 24.0) / 12.0)
+    let a = 0.55 + 2.0 * t
+    let e = 0.42 + 0.36 * std.f32.sin(t * 3.1415927)
+    santa.v3(std.f32.cos(a) * std.f32.cos(e), std.f32.sin(e), -std.f32.sin(a) * std.f32.cos(e))
+}
+priv fn grey(c: santa.V3, tint: santa.V3, t: f32) -> santa.V3 { c.mix(tint.scale(c.x * 0.28 + c.y * 0.60 + c.z * 0.12), t) }
+pub fn sky(hour: f32, snow: f32) -> Sky {
+    let hour = std.f32.rem_euclid(hour, 24.0)
+    let h = NIGHTFALL
+    for i in 0u64..HOURS.len() - 1 {
+        if hour >= HOURS[i].at && hour < HOURS[i + 1].at { h = sky_mix(HOURS[i], HOURS[i + 1], (hour - HOURS[i].at) / (HOURS[i + 1].at - HOURS[i].at)) }
+    }
+    let night = smooth(18.4, 20.4, hour) + 1.0 - smooth(4.8, 6.8, hour)
+    let sun = sun_way(hour)
+    let moon = moon_way(hour)
+    let day = hour > 5.7 && hour < 19.6
+    // The great light goes out for a moment when they change places.
+    let up = if day { smooth(5.9, 6.6, hour) * (1.0 - smooth(18.75, 19.2, hour)) } else { std.f32.max(smooth(19.6, 20.6, hour), 1.0 - smooth(4.7, 5.7, hour)) }
+    let great = if day { santa.v3(sun.x, std.f32.max(sun.y, 0.045), sun.z).unit(santa.UP) } else { moon }
+    // A snowfall is soft and grey-white, bright from everywhere, and hides what is far.
+    let pale = santa.v3(0.96, 0.99, 1.08)
+    let s = snow * 0.9
+    let bright = h.low.mix(h.mid, 0.5).add(h.up.scale(0.25))
+    h.light = h.light.scale(up * (1.0 - 0.78 * s))
+    h.up = grey(h.up, pale, 0.65 * s).scale(1.0 + 0.35 * s)
+    h.down = grey(h.down, pale, 0.65 * s).scale(1.0 + 0.45 * s)
+    h.top = h.top.mix(grey(bright, pale, 0.7).scale(0.60), 0.88 * s)
+    h.mid = h.mid.mix(grey(bright, pale, 0.65).scale(0.74), 0.88 * s)
+    h.low = h.low.mix(grey(bright, pale, 0.55).scale(0.86), 0.85 * s)
+    h.glow = h.glow.mix(grey(bright, pale, 0.35).scale(1.05), 0.80 * s)
+    h.haze = h.haze + 0.0017 * s
+    let xs: Vec<f32> = []
+    sky_row(mut xs, great, up)
+    sky_row(mut xs, h.light, h.haze)
+    sky_row(mut xs, h.up, smooth(0.45, 1.0, night) * (1.0 - s))
+    sky_row(mut xs, h.down, smooth(0.80, 1.0, night) * (1.0 - s))
+    sky_row(mut xs, h.top, santa.mixf(0.42, 0.95, s))
+    sky_row(mut xs, h.mid, 0.0)
+    sky_row(mut xs, h.low, 0.0)
+    sky_row(mut xs, h.glow, 0.0)
+    sky_row(mut xs, sun, smooth(5.4, 6.5, hour) * (1.0 - smooth(18.9, 19.7, hour)) * (1.0 - s))
+    sky_row(mut xs, moon, std.f32.max(smooth(19.0, 20.4, hour), 1.0 - smooth(4.8, 5.9, hour)) * (1.0 - s))
+    sky_row(mut xs, h.cloud, 0.0)
+    Sky { sun: great, night, xs }
+}
+priv fn sky_row(mut xs: Vec<f32>, c: santa.V3, w: f32) { for x in [c.x, c.y, c.z, w] { xs.push(x) } }
+
+const FLAKES: u32 = 340
+/// How far from the eye they fall: a box carried along with it, that each flake leaves at one side to come back at the other.
+const FLURRY: f32 = 9.0
+/// Falling snow round the eye. From the train it comes towards you, as it does.
+pub fn weather(mut b: santa.Batch, l: Land, r: Ride) {
+    if r.snow < 0.03 || r.under > 0.6 && r.within < CARS { return }
+    let f = l.line.car(if r.within < CARS { r.within } else { OURS }, r.s)
+    let mid = r.eye.add(r.look.sub(r.eye).unit(santa.UP).scale(FLURRY * 0.62))
+    let light = sky(r.hour, r.snow)
+    let hue = santa.v3(light.xs[8] + light.xs[12], light.xs[9] + light.xs[13], light.xs[10] + light.xs[14]).scale(0.85).add(santa.v3(light.xs[4], light.xs[5], light.xs[6]).scale(0.18))
+    let n = (FLAKES.to_f32() * smooth(0.0, 0.9, r.snow)).to_u32()
+    for i in 0..n {
+        let a = rnd(i, 81)
+        let w = r.clock * (0.5 + a) + a * 40.0
+        // Still in the air of the country but for a wind; the box goes by.
+        let p = santa.v3(rnd(i, 82) * 90.0 + r.clock * 0.9 + 0.35 * std.f32.sin(w), rnd(i, 83) * 90.0 - r.clock * (0.9 + 0.8 * a), rnd(i, 84) * 90.0 + r.clock * 0.5 + 0.35 * std.f32.cos(w * 0.8))
+        let q = santa.v3(flurry(p.x, mid.x), flurry(p.y, mid.y), flurry(p.z, mid.z))
+        if r.within < CARS {
+            // Never in the carriage: not where the walls are, for as far as they go.
+            let v = f.local(q)
+            if v.x.abs() < 1.75 && v.y < 4.3 { continue }
+        }
+        let far = q.sub(mid).len() / FLURRY
+        let size = 0.016 + 0.024 * a
+        b.put(valley.PUFF, santa.Frame.at(q, 0.0), santa.v3(size, size, a), santa.clamp01((1.0 - far) * 3.0) * 0.9, 3.0, hue)
+    }
+}
+priv fn flurry(x: f32, mid: f32) -> f32 { std.f32.rem_euclid(x - mid + FLURRY, FLURRY * 2.0) + mid - FLURRY }

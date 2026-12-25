@@ -1,0 +1,5 @@
+/// `rails`: the fourth game except the browser. A seat in a wooden carriage, and the country going by.
+Package {
+    name: "rails"
+    deps: [Dep { name: "santa" }, Dep { name: "valley" }, Dep { name: "opera" }]
+}
