@@ -108,7 +108,7 @@ void main() {
   float ds = min(a2 / (3.1416 * dg * dg) * 0.25 / mix(nv, 1.0, 0.4), 12.0);
   vec3 F = mix(vec3(spec), c, metal), body = c * (1.0 - 0.75 * metal);
   // The hall's own light, and what comes back from the bright stage to the faces in front of it.
-  vec3 amb = mix(vec3(0.040, 0.026, 0.022), vec3(0.62, 0.44, 0.29) * (0.78 + 0.22 * n.y), uHouse);
+  vec3 amb = mix(vec3(0.040, 0.026, 0.022), vec3(0.47, 0.375, 0.285) * (0.78 + 0.22 * n.y), uHouse);
   vec3 s = vec3(clamp(vP.x, -4.0, 4.0), 1.2, 3.2) - vP; float m = length(s); s /= m;
   amb += vec3(1.0, 0.62, 0.36) * 1.9 * (0.15 + 0.85 * max(dot(n, s) * 0.8 + 0.2, 0.0)) / (4.0 + m * m * 0.30) * (vP.z < 0.0 ? 1.0 : 0.55);
   if (vP.z > 0.0) amb += vec3(0.20, 0.13, 0.10) * (0.7 + 0.3 * n.y);

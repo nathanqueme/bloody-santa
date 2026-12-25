@@ -48,7 +48,7 @@ The course, the sled's physics, the ragdolls, the blood, every 3D model, the cam
 | `v3/core/score.blood` | the finale, note by note, with dynamics, pedal and fingering |
 | `v3/core/hands.blood` | the pianist and his ten fingers |
 | `v3/core/piano.blood` | the concert grand and its 88 keys |
-| `v3/core/hall.blood` | the opera house |
+| `v3/core/hall.blood` | the concert hall, its organ and its windows |
 | `v3/core/crowd.blood` | the audience |
 | `v3/core/sound.blood` | piano strings, the hall's echo, applause, coughs |
 | `v3/core/game.blood` | the evening, and where you look from |
