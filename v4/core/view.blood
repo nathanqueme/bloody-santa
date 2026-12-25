@@ -17,11 +17,11 @@ pub const WORLD: u32 = 18
 pub const COUNTRY: u32 = 19
 pub const WATERS: u32 = 20
 pub const AIRS: u32 = 21
+/// Six cars' furniture, which only shows from within or from close by.
+pub const INNER_: u32 = 22
 
-pub fn still(c: u32, mut b: santa.Batch) {
-    engine_still(c, mut b)
-    cabin_still(c, mut b)
-}
+pub fn still(c: u32, mut b: santa.Batch) { engine_still(c, mut b) }
+pub fn inner(c: u32, mut b: santa.Batch) { cabin_still(c, mut b) }
 pub fn panes(c: u32, mut b: santa.Batch) {
     engine_glass(c, mut b)
     cabin_glass(c, mut b)

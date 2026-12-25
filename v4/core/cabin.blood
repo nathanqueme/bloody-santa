@@ -211,21 +211,20 @@ priv fn cosy_map(mut b: santa.Batch, f: santa.Frame) {
     cosy_bit(mut b, f, santa.v3(0.0, 0.0025, 0.0), santa.v3(0.163, 0.0012, 0.123), 0.0, santa.M_PLAIN, santa.v3(0.88, 0.78, 0.56))
     let l = Line.new()
     let k: f32 = 0.000122
-    let on = |p: santa.V3, y: f32| santa.v3(-p.x * k, y, (p.z - 40.0) * k)
     for w in [(santa.v3(130.0, 0.0, -260.0), santa.v3(210.0, 0.0, 95.0)), (santa.v3(-420.0, 0.0, -430.0), santa.v3(250.0, 0.0, 70.0))] {
-        b.put(santa.DRUM, f.moved(on(w.0, 0.0036)).spin(0.5), santa.v3(w.1.x * k, 0.0004, w.1.z * k), 0.0, santa.M_PLAIN, santa.v3(0.20, 0.46, 0.62))
+        b.put(santa.DRUM, f.moved(cosy_on(k, w.0, 0.0036)).spin(0.5), santa.v3(w.1.x * k, 0.0004, w.1.z * k), 0.0, santa.M_PLAIN, santa.v3(0.20, 0.46, 0.62))
     }
     for i in 0u32..34 {
-        let a = on(l.at(i.to_f32() * l.long / 34.0), 0.0045)
-        let c = on(l.at((i.to_f32() + 0.72) * l.long / 34.0), 0.0045)
+        let a = cosy_on(k, l.at(i.to_f32() * l.long / 34.0), 0.0045)
+        let c = cosy_on(k, l.at((i.to_f32() + 0.72) * l.long / 34.0), 0.0045)
         let d = c.sub(a)
         cosy_bit(mut b, santa.Frame.along(f.world(a.mix(c, 0.5)), f.x.scale(d.x).add(f.z.scale(d.z)), santa.UP), santa.ZERO, santa.v3(0.0016, d.len() * 0.5, 0.0005), 0.0, santa.M_PLAIN, santa.RED)
     }
     for m in [(santa.v3(-80.0, 0.0, 320.0), 0.016f32), (santa.v3(110.0, 0.0, 380.0), 0.011), (santa.v3(-260.0, 0.0, 260.0), 0.010)] {
-        b.put(santa.CONE, f.moved(on(m.0, 0.0035 + m.1 * 0.6)), santa.v3(m.1, m.1 * 0.6, m.1), 0.0, santa.M_PLAIN, santa.v3(0.55, 0.62, 0.72))
-        b.put(santa.CONE, f.moved(on(m.0, 0.0037 + m.1 * 0.95)), santa.v3(m.1 * 0.45, m.1 * 0.28, m.1 * 0.45), 0.0, santa.M_PLAIN, santa.WHITE)
+        b.put(santa.CONE, f.moved(cosy_on(k, m.0, 0.0035 + m.1 * 0.6)), santa.v3(m.1, m.1 * 0.6, m.1), 0.0, santa.M_PLAIN, santa.v3(0.55, 0.62, 0.72))
+        b.put(santa.CONE, f.moved(cosy_on(k, m.0, 0.0037 + m.1 * 0.95)), santa.v3(m.1 * 0.45, m.1 * 0.28, m.1 * 0.45), 0.0, santa.M_PLAIN, santa.WHITE)
     }
-    cosy_dot(mut b, f, on(l.at(HALT), 0.005), santa.v3(0.0045, 0.003, 0.0045), santa.M_CANDY, santa.RED)
+    cosy_dot(mut b, f, cosy_on(k, l.at(HALT), 0.005), santa.v3(0.0045, 0.003, 0.0045), santa.M_CANDY, santa.RED)
 }
 /// The mug only Santa has.
 priv fn cosy_mug(mut b: santa.Batch, f: santa.Frame) {
@@ -453,43 +452,42 @@ priv fn cosy_table(mut b: santa.Batch, s: f32, z: f32) {
 /// What lies on them. The player's is laid by hand, the others by turns.
 priv fn cosy_laid(mut b: santa.Batch, k: u32, s: f32) {
     let z = bay(k)
-    let put = |x: f32, dz: f32, yaw: f32| santa.Frame.at(santa.v3(x * s, COSY_TOP, z + dz), yaw)
     if k == MY_BAY && s < 0.0 {
-        cosy_lamp(mut b, put(1.03, 0.235, 0.0), COSY_SHADE, COSY_BRASS)
+        cosy_lamp(mut b, cosy_put(s, z, 1.03, 0.235, 0.0), COSY_SHADE, COSY_BRASS)
         cosy_mug(mut b, santa.Frame.at(cosy_mug_at(), 0.0))
-        cosy_map(mut b, put(1.13, -0.13, 0.12))
-        cosy_open_book(mut b, put(0.76, -0.06, 0.25))
-        cosy_vase(mut b, put(0.83, 0.225, 0.0), santa.WHITE, santa.RED, false)
-        cosy_ginger(mut b, put(1.245, 0.02, 0.6), 1.1)
-        cosy_rod(mut b, put(0.945, -0.09, 0.0), santa.v3(0.0, 0.008, 0.07), santa.v3(0.03, 0.008, -0.07), 0.0045, santa.M_CANDY, santa.RED)
+        cosy_map(mut b, cosy_put(s, z, 1.13, -0.13, 0.12))
+        cosy_open_book(mut b, cosy_put(s, z, 0.76, -0.06, 0.25))
+        cosy_vase(mut b, cosy_put(s, z, 0.83, 0.225, 0.0), santa.WHITE, santa.RED, false)
+        cosy_ginger(mut b, cosy_put(s, z, 1.245, 0.02, 0.6), 1.1)
+        cosy_rod(mut b, cosy_put(s, z, 0.945, -0.09, 0.0), santa.v3(0.0, 0.008, 0.07), santa.v3(0.03, 0.008, -0.07), 0.0045, santa.M_CANDY, santa.RED)
         return
     }
     let way: f32 = if (k + if s > 0.0 { 1 } else { 0 }) % 2 == 0 { 1.0 } else { -1.0 }
-    cosy_lamp(mut b, put(1.27, 0.20 * way, 0.0), COSY_SHADE, COSY_BRASS)
+    cosy_lamp(mut b, cosy_put(s, z, 1.27, 0.20 * way, 0.0), COSY_SHADE, COSY_BRASS)
     match (k * 2 + if s > 0.0 { 1 } else { 0 }) % 5 {
         0 => {
-            cosy_cookies(mut b, put(0.96, 0.0, 0.0), k)
-            cosy_cup(mut b, put(0.78, 0.16, 0.8), santa.WHITE, true)
-            cosy_cup(mut b, put(0.80, -0.17, 2.6), santa.WHITE, true)
+            cosy_cookies(mut b, cosy_put(s, z, 0.96, 0.0, 0.0), k)
+            cosy_cup(mut b, cosy_put(s, z, 0.78, 0.16, 0.8), santa.WHITE, true)
+            cosy_cup(mut b, cosy_put(s, z, 0.80, -0.17, 2.6), santa.WHITE, true)
         }
         1 => {
-            cosy_chess(mut b, put(0.92, 0.0, 0.0))
-            cosy_cup(mut b, put(1.20, -0.16 * way, 0.8), COSY_LINEN, true)
+            cosy_chess(mut b, cosy_put(s, z, 0.92, 0.0, 0.0))
+            cosy_cup(mut b, cosy_put(s, z, 1.20, -0.16 * way, 0.8), COSY_LINEN, true)
         }
         2 => {
-            cosy_pot(mut b, put(0.98, 0.0, 0.7), santa.WHITE, COSY_BLUE)
-            cosy_cup(mut b, put(0.76, 0.14, 0.8), santa.WHITE, true)
-            cosy_cup(mut b, put(0.82, -0.18, 2.6), santa.WHITE, true)
+            cosy_pot(mut b, cosy_put(s, z, 0.98, 0.0, 0.7), santa.WHITE, COSY_BLUE)
+            cosy_cup(mut b, cosy_put(s, z, 0.76, 0.14, 0.8), santa.WHITE, true)
+            cosy_cup(mut b, cosy_put(s, z, 0.82, -0.18, 2.6), santa.WHITE, true)
         }
         3 => {
-            cosy_book(mut b, put(0.85, 0.05, 0.3), COSY_WINE)
-            cosy_book(mut b, put(0.85, 0.05, 0.6).moved(santa.v3(0.0, 0.03, 0.0)), COSY_BLUE)
-            cosy_oranges(mut b, put(1.05, -0.06, 0.0))
+            cosy_book(mut b, cosy_put(s, z, 0.85, 0.05, 0.3), COSY_WINE)
+            cosy_book(mut b, cosy_put(s, z, 0.85, 0.05, 0.6).moved(santa.v3(0.0, 0.03, 0.0)), COSY_BLUE)
+            cosy_oranges(mut b, cosy_put(s, z, 1.05, -0.06, 0.0))
         }
         _ => {
-            cosy_vase(mut b, put(1.02, 0.02, 0.0), COSY_BLUE, santa.RED, false)
-            cosy_gift(mut b, put(0.80, 0.10, 0.4), santa.v3(0.06, 0.035, 0.05), santa.RED, santa.WHITE)
-            cosy_cup(mut b, put(0.80, -0.17, 1.1), santa.RED, true)
+            cosy_vase(mut b, cosy_put(s, z, 1.02, 0.02, 0.0), COSY_BLUE, santa.RED, false)
+            cosy_gift(mut b, cosy_put(s, z, 0.80, 0.10, 0.4), santa.v3(0.06, 0.035, 0.05), santa.RED, santa.WHITE)
+            cosy_cup(mut b, cosy_put(s, z, 0.80, -0.17, 1.1), santa.RED, true)
         }
     }
 }
@@ -972,3 +970,7 @@ pub fn cabin_lamps(c: u32, r: Ride) -> Vec<Lamp> {
     }
     []
 }
+
+/// A place on the little map, and a place on a table laid for two.
+priv fn cosy_on(k: f32, p: santa.V3, y: f32) -> santa.V3 { santa.v3(-p.x * k, y, (p.z - 40.0) * k) }
+priv fn cosy_put(s: f32, z: f32, x: f32, dz: f32, yaw: f32) -> santa.Frame { santa.Frame.at(santa.v3(x * s, COSY_TOP, z + dz), yaw) }

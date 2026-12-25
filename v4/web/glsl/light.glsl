@@ -65,7 +65,8 @@ float inside() {
 // What a polished thing in the carriage sees along `r`: the windows and the country in them, the ceiling, dark wood.
 vec3 parlour(vec3 r, float rough, float dark) {
   vec3 l = vec3(dot(r, uCar[0].xyz), dot(r, uCar[1].xyz), dot(r, uCar[2].xyz));
-  float t = (1.45 * sign(l.x) - vC.x) / (abs(l.x) < 1e-3 ? 1e-3 : l.x), b = 0.03 + 0.35 * rough;
+  // Never quite along the car: that way there is no wall to meet.
+  float x = abs(l.x) < 1e-3 ? (l.x < 0.0 ? -1e-3 : 1e-3) : l.x, t = max((1.45 * sign(x) - vC.x) / x, 0.0), b = 0.03 + 0.35 * rough;
   vec3 h = vC + l * t; float pane = smoothstep(1.88 - b, 1.88 + b, h.y) * smoothstep(3.25 + b, 3.25 - b, h.y) * smoothstep(1.15 + b, 1.15 - b, abs(mod(h.z + 0.6, 2.5) - 1.25)) * exp(-t * 0.10);
   vec3 wood = vec3(0.30, 0.16, 0.08) * (uSky[2].rgb * 0.40 * (1.0 - dark) + vec3(0.30, 0.19, 0.10) * max(uHere.x, dark)) * (0.7 + 0.5 * l.y);
   return mix(wood, sky(r) * 0.9 * (1.0 - dark), pane);

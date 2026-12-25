@@ -1,5 +1,5 @@
 // How a picture of the ride is made. Loaded after `web/gl.js`, which it shares with the other games.
-const PUFF = 10, ROUND = new Set([0, 5, 11, 13]), CARS = 6, MOVING = 6, GLASS = 12, OUT = 18, LAND = 19, SEA = 20, AIRS = 21, RANGE = 16;
+const PUFF = 10, ROUND = new Set([0, 5, 11, 13]), CARS = 6, MOVING = 6, GLASS = 12, OUT = 18, LAND = 19, SEA = 20, AIRS = 21, INNER = 22, RANGE = 16;
 const ONE = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 // The rooms of the six cars: from and to along each, floor and ceiling (`plan.blood`). The tender has none.
 const ROOMS = [[-4.95, -2.30], [9, -9], [-6.0, 6.0], [-9.5, 9.5], [-8.5, 8.5], [-5.2, 7.5]].map(([a, b]) => [a, b, 1.15, 3.62]);
@@ -10,7 +10,7 @@ const BORES = [
   [1, 140, -492.5, 91.6, 654.4, 0.0, -513.9, 90.4, 636.5, 28.0, -539.2, 89.2, 624.6, 56.0, -566.5, 88.0, 619.0, 84.0, -594.5, 86.9, 617.7, 112.0, -622.4, 85.8, 618.5, 140.0],
   [0.45, 170, -90.8, 104.7, 887.7, 0.0, -118.3, 104.6, 894.3, 28.3, -146.3, 104.4, 898.7, 56.7, -174.6, 104.2, 899.8, 85.0, -202.7, 103.8, 896.9, 113.3, -230.3, 103.2, 890.4, 141.7, -257.0, 102.6, 881.1, 170.0],
 ];
-while (layers.length <= AIRS) layers.push([]);
+while (layers.length < INNER + CARS) layers.push([]);
 // Squares of the map: tiles[square * 3 + which] is a list of rows by shape. They reuse page_rows with layers of their own.
 const TILES = 100, TILE = 180, ACROSS = 24, DOWN = 20; let seen = [];
 const spot = (i) => [((i % ACROSS) - ACROSS / 2 + 0.5) * TILE, (((i / ACROSS) | 0) - DOWN / 2 + 0.5) * TILE];
@@ -59,10 +59,12 @@ function inside(m, x, y, z, r) {
   }
   return true;
 }
+// Furniture is worth its triangles in the car we sit in, or through the windows from close by.
+const shows = (x, c) => x[68] === c || x[68] >= CARS && Math.hypot(x[116 + c * 16 + 12] - x[48], x[116 + c * 16 + 13] - x[49], x[116 + c * 16 + 14] - x[50]) < 60;
 function train(prog, x, m, ...from) {
   for (let c = 0; c < CARS; c++) {
     const at = 116 + c * 16; if (!inside(m, x[at + 12], x[at + 13] + 2, x[at + 14], 12)) continue;
-    gl.uniform1f(prog.u("uAboard"), c + 1); gl.uniform4fv(prog.u("uRoom"), ROOMS[c]); gl.uniformMatrix4fv(prog.u("uCar"), false, x.subarray(at, at + 16)); for (const k of from) rows(prog, k + c);
+    gl.uniform1f(prog.u("uAboard"), c + 1); gl.uniform4fv(prog.u("uRoom"), ROOMS[c]); gl.uniformMatrix4fv(prog.u("uCar"), false, x.subarray(at, at + 16)); for (const k of from) if (k !== INNER || shows(x, c)) rows(prog, k + c);
   }
   gl.uniform1f(prog.u("uAboard"), 0); gl.uniformMatrix4fv(prog.u("uCar"), false, ONE);
 }
@@ -79,7 +81,7 @@ const nearby = (r) => { const out = []; for (let i = 0; i < ACROSS * DOWN; i++) 
 function shadows(x) {
   const sun = x.subarray(72, 75), deep = x[65] > 0.99 && x[68] < CARS, turned = (t) => !t.at || Math.hypot(sun[0] - t.at[3], sun[1] - t.at[4], sun[2] - t.at[5]) > 0.0004, moved = (t) => !t.at || Math.hypot(eye[0] - t.at[0], eye[1] - t.at[1], eye[2] - t.at[2]), mark = (t) => { t.at = [...eye, ...sun]; t.old = frame; };
   if (x[75] <= 0) return;
-  dark(shadow, x.subarray(16, 32), () => { if (!deep) for (const i of nearby(x[71] * 1.2)) rows(P.depth, TILES + i * 3); rows(P.depth, OUT); train(P.depth, x, x.subarray(16, 32), 0, MOVING); });
+  dark(shadow, x.subarray(16, 32), () => { if (!deep) for (const i of nearby(x[71] * 1.2)) rows(P.depth, TILES + i * 3 + (x[68] < CARS ? 1 : 0)); rows(P.depth, OUT); train(P.depth, x, x.subarray(16, 32), 0, ...(x[68] < CARS ? [INNER] : []), MOVING); });
   if (deep) return;
   // The country round us: every third picture is enough, or at once when we have jumped.
   if (moved(shade) > 12 || (frame - shade.old > 2 && (moved(shade) > 0.2 || turned(shade)))) {
@@ -111,11 +113,11 @@ function draw(x) {
   shadows(x);
   // Was there any water in the last picture? Its answer comes a little late, and nobody minds.
   if (look.asked && gl.getQueryParameter(look.q, gl.QUERY_RESULT_AVAILABLE)) { look.wet = gl.getQueryParameter(look.q, gl.QUERY_RESULT) > 0; look.asked = false; }
-  const shows = (jump || look.wet) && x[65] < 0.99; if (shows) reflection(x);
+  const wet = (jump || look.wet) && x[65] < 0.99; if (wet) reflection(x);
   pass(P.solid, T.ms, W, Ht); gl.clear(gl.DEPTH_BUFFER_BIT);
-  lights(P.solid, x); train(P.solid, x, x, 0, MOVING); rows(P.solid, OUT); for (const k of seen) rows(P.solid, TILES + k);
+  lights(P.solid, x); train(P.solid, x, x, 0, INNER, MOVING); rows(P.solid, OUT); for (const k of seen) rows(P.solid, TILES + k);
   gl.useProgram(P.land.p); lights(P.land, x); rows(P.land, LAND);
-  gl.useProgram(P.water.p); lights(P.water, x); if (mirror) bind(P.water, "uMirror", 4, mirror.t); else bind(P.water, "uMirror", 4, noise); gl.uniform4f(P.water.u("uSeen"), shows ? 1 : 0, 1 / W, 1 / Ht, 0);
+  gl.useProgram(P.water.p); lights(P.water, x); if (mirror) bind(P.water, "uMirror", 4, mirror.t); else bind(P.water, "uMirror", 4, noise); gl.uniform4f(P.water.u("uSeen"), wet ? 1 : 0, 1 / W, 1 / Ht, 0);
   const ask = !look.asked; if (ask) { gl.beginQuery(gl.ANY_SAMPLES_PASSED, look.q); look.asked = true; } rows(P.water, SEA); if (ask) gl.endQuery(gl.ANY_SAMPLES_PASSED);
   gl.useProgram(P.sky.p); gl.depthMask(false); world(P.sky, x); full();
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);

@@ -34,6 +34,9 @@ pub fn open() -> u64 needs { Page } {
         w.batch.clear()
         rails.panes(c, mut w.batch)
         send(rails.GLASS + c, w.batch)
+        w.batch.clear()
+        rails.inner(c, mut w.batch)
+        send(rails.INNER_ + c, w.batch)
     }
     for water in [false, true] {
         w.batch.clear()

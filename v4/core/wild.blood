@@ -156,7 +156,7 @@ priv fn kind_of(l: Line, s: f32, off: f32, h: f32, snow: f32, pick: f32) -> u32 
     if s >= 4350.0 && s < 5250.0 { a = santa.v3(0.07, 0.05, 0.0) }
     if s >= 5250.0 && s < 6330.0 { a = santa.v3(0.16, 0.50, 0.08) }
     if off > 170.0 { a = a.mix(if h < 40.0 { santa.v3(0.30, 0.18, 0.20) } else { santa.v3(0.22, 0.04, 0.02) }, smooth(170.0, 320.0, off)) }
-    a = a.scale(1.0 - 0.96 * smooth(0.25, 0.75, snow))
+    a = a.scale(1.0 - smooth(0.06, 0.34, snow))
     if pick < a.z { ROUND_ONES } else if pick < a.z + a.y { BIRCHES } else if pick < a.z + a.y + a.x { LARCHES } else { PINES }
 }
 priv fn gold(i: u32) -> santa.V3 { santa.v3(0.80, 0.40, 0.05).mix(santa.v3(0.86, 0.56, 0.09), luck(i, 21)).mix(santa.v3(0.72, 0.24, 0.03), 0.8 * luck(i, 22) * luck(i, 23)) }
@@ -245,8 +245,22 @@ pub fn wild_build(mut t: Tiles, l: Land) {
     forests(mut t, l)
     verge(mut t, l)
 }
+/// Would a tree with its tip here stand before one of the film's cameras?
+priv fn hides(spots: Vec<(santa.V3, santa.V3)>, tip: santa.V3) -> bool {
+    for s in spots {
+        let to = s.1.sub(s.0)
+        let d = tip.sub(s.0)
+        let far = std.f32.sqrt(d.x * d.x + d.z * d.z)
+        if far > 100.0 { continue }
+        if far < 12.0 { return true }
+        let long = std.f32.sqrt(to.x * to.x + to.z * to.z)
+        if (d.x * to.x + d.z * to.z) / (far * long) > 0.72 && tip.y > s.0.y + to.y * std.f32.min(1.0, far / long) - 0.10 * far { return true }
+    }
+    false
+}
 priv fn forests(mut t: Tiles, l: Land) {
     let line = l.line
+    let spots = film_spots(l)
     let gap: f32 = 8.6
     let i: u32 = 0
     for row in 0u32..290 { for col in 0u32..356 {
@@ -302,6 +316,7 @@ priv fn forests(mut t: Tiles, l: Land) {
                 }
             }
         }
+        if hides(spots, santa.v3(x, h + tall, z)) { continue }
         tree(mut t, i, kind, santa.v3(x, h - 0.25, z), tall, off)
         if edge && off < 120.0 && luck(i, 16) < 0.5 {
             let a = x + 3.0 * (luck(i, 17) - 0.5)

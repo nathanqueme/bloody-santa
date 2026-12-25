@@ -122,7 +122,7 @@ priv fn number(mut b: santa.Batch, f: santa.Frame, n: u32, k: f32) {
         let t = k * 0.06
         for s in 0u32..7 {
             if (set >> s) & 1 == 0 { continue }
-            let (px, py, flat) = if s == 0 { (0.0f32, 1.0f32, true) } else if s == 1 { (-1.0, 0.5, false) } else if s == 2 { (1.0, 0.5, false) } else if s == 3 { (0.0, 0.0, true) } else if s == 4 { (-1.0, -0.5, false) } else if s == 5 { (1.0, -0.5, false) } else { (0.0, -1.0, true) }
+            let (px, py, flat) = if s == 0 { (0.0f32, 1.0f32, true) } else if s == 1 { (-1.0f32, 0.5f32, false) } else if s == 2 { (1.0f32, 0.5f32, false) } else if s == 3 { (0.0f32, 0.0f32, true) } else if s == 4 { (-1.0f32, -0.5f32, false) } else if s == 5 { (1.0f32, -0.5f32, false) } else { (0.0f32, -1.0f32, true) }
             b.put(valley.FAR_BOX, f.moved(santa.v3(x + px * w, py * k * 0.5, 0.0)), if flat { santa.v3(w + t, t, 0.012) } else { santa.v3(t, k * 0.25, 0.012) }, 0.005, M_METAL, E_BRASS)
         }
     }
@@ -323,10 +323,9 @@ priv fn driver(mut b: santa.Batch) {
     }
     // A garland under the front edge of the roof.
     for k in 0u32..12 {
-        let at = |t: f32| -> santa.V3 { santa.v3(-1.42 + 2.84 * t, 3.40 - 0.055 * std.f32.sin(t * 9.424778).abs(), FIRE_Z - 0.07) }
         let t = k.to_f32() / 12.0
-        rod(mut b, at(t), at(t + 1.0 / 12.0), 0.026, M_LEAF, E_FIR)
-        bead(mut b, at(t + 0.04).sub(santa.v3(0.0, 0.03, 0.02)), 0.017, M_LAMP, if k % 3 == 0 { santa.v3(1.0, 0.25, 0.12) } else if k % 3 == 1 { E_WARM } else { santa.v3(0.35, 0.9, 0.35) })
+        rod(mut b, swag_front(t), swag_front(t + 1.0 / 12.0), 0.026, M_LEAF, E_FIR)
+        bead(mut b, swag_front(t + 0.04).sub(santa.v3(0.0, 0.03, 0.02)), 0.017, M_LAMP, if k % 3 == 0 { santa.v3(1.0, 0.25, 0.12) } else if k % 3 == 1 { E_WARM } else { santa.v3(0.35, 0.9, 0.35) })
     }
 }
 priv const M_GLASS_LIKE: f32 = 10.0
@@ -494,7 +493,7 @@ priv fn letters(mut b: santa.Batch, f: santa.Frame, k: f32) {
         let bars: u32 = [107u32, 63, 54, 0, 91, 0, 31, 31, 0, 0][word[i.to_u64()].to_u64()]
         for s in 0u32..7 {
             if (bars >> s) & 1 == 0 { continue }
-            let (px, py, flat) = if s == 0 { (0.0f32, 1.0f32, true) } else if s == 1 { (-1.0, 0.5, false) } else if s == 2 { (1.0, 0.5, false) } else if s == 3 { (0.0, 0.0, true) } else if s == 4 { (-1.0, -0.5, false) } else if s == 5 { (1.0, -0.5, false) } else { (0.0, -1.0, true) }
+            let (px, py, flat) = if s == 0 { (0.0f32, 1.0f32, true) } else if s == 1 { (-1.0f32, 0.5f32, false) } else if s == 2 { (1.0f32, 0.5f32, false) } else if s == 3 { (0.0f32, 0.0f32, true) } else if s == 4 { (-1.0f32, -0.5f32, false) } else if s == 5 { (1.0f32, -0.5f32, false) } else { (0.0f32, -1.0f32, true) }
             stroke(mut b, f.moved(santa.v3(x + px * w, py * h, 0.0)), if flat { santa.v3(w, t, 0.006) } else { santa.v3(t, h * 0.5 + t, 0.006) })
         }
         let c = word[i.to_u64()]
@@ -657,10 +656,9 @@ priv fn porch(mut b: santa.Batch) {
     wreath(mut b, santa.Frame.at(santa.v3(0.0, 1.70, -7.56), 3.1415927), 0.30)
     // Fir and small lights along the rail.
     for k in 0u32..18 {
-        let at = |t: f32| -> santa.V3 { santa.v3(-1.40 + 2.80 * t, RAIL_Y + 0.01 - 0.11 * std.f32.sin(t * 12.566371).abs(), -7.545) }
         let t = k.to_f32() / 18.0
-        rod(mut b, at(t), at(t + 1.0 / 18.0), 0.032, M_LEAF, E_FIR)
-        if k % 2 == 0 { bead(mut b, at(t + 0.028).add(santa.v3(0.0, -0.01, 0.034)), 0.018, M_LAMP, if k % 4 == 0 { santa.v3(1.0, 0.25, 0.12) } else { E_WARM }) }
+        rod(mut b, swag_back(t), swag_back(t + 1.0 / 18.0), 0.032, M_LEAF, E_FIR)
+        if k % 2 == 0 { bead(mut b, swag_back(t + 0.028).add(santa.v3(0.0, -0.01, 0.034)), 0.018, M_LAMP, if k % 4 == 0 { santa.v3(1.0, 0.25, 0.12) } else { E_WARM }) }
     }
 }
 
@@ -917,3 +915,9 @@ pub fn engine_lamps(c: u32, r: Ride) -> Vec<Lamp> {
     move out
 }
 priv const CAB_VIEW: u32 = 2
+
+/// A garland, `t` 0 to 1 along it.
+priv fn swag_front(t: f32) -> santa.V3 { santa.v3(-1.42 + 2.84 * t, 3.40 - 0.055 * std.f32.sin(t * 9.424778).abs(), FIRE_Z - 0.07) }
+
+/// A garland, `t` 0 to 1 along it.
+priv fn swag_back(t: f32) -> santa.V3 { santa.v3(-1.40 + 2.80 * t, RAIL_Y + 0.01 - 0.11 * std.f32.sin(t * 12.566371).abs(), -7.545) }

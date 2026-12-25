@@ -196,7 +196,7 @@ priv fn Game.camera(mut g: Game, dt: f32) {
     let car = [OURS, OURS, ENGINE, DINER, LAST, OURS, OURS][view.to_u64()]
     let f = line.car(car, r.s)
     // Where the head is in the car, and where it looks by itself: turned left by `yaw`, up by `nod`.
-    let heads: [santa.V3; 7] = [my_eyes(), santa.v3(0.0, FLOOR + 1.52, -8.6), santa.v3(-0.72, FLOOR + 1.62, -3.4), santa.v3(-0.10, FLOOR + 1.42, -7.4), santa.v3(0.0, FLOOR + 1.62, -5.9), santa.v3(0.0, 4.75, 3.0), santa.ZERO]
+    let heads: [santa.V3; 7] = [my_eyes(), santa.v3(0.0, FLOOR + 1.60, -5.0), santa.v3(-0.72, FLOOR + 1.62, -3.4), santa.v3(-0.10, FLOOR + 1.42, -7.4), santa.v3(0.0, FLOOR + 1.62, -5.9), santa.v3(0.0, 4.75, 3.0), santa.ZERO]
     let ways: [santa.V3; 7] = [santa.v3(-0.62, -0.03, 0.60), santa.v3(0.0, -0.06, 0.62), santa.v3(0.10, -0.05, 0.62), santa.v3(0.12, -0.07, 0.60), santa.v3(3.1415927, -0.08, 0.62), santa.v3(0.0, -0.05, 0.62), santa.v3(-0.9, -0.16, 0.50)]
     let head = heads[view.to_u64()]
     let gaze = ways[view.to_u64()]
