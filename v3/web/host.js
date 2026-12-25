@@ -42,32 +42,43 @@ for (const k of ["touchend", "pointerup", "click", "keydown"]) addEventListener(
 document.addEventListener("visibilitychange", () => { if (sound.ac) (document.hidden ? sound.ac.suspend() : sound.ac.resume()).catch(() => {}); });
 
 // ---- the page --------------------------------------------------------------
-const VIEWS = ["Behind Santa", "Film", "Opera glasses", "On the fingers"], SONGS = ["Violin Concerto", "Violin Romance no. 2", "Appassionata", "Concerto: the Rondo"], CAST = ["Reindeer", "Elf", "Kid", "Yeti", "Santa"];
+const VIEWS = ["Behind Santa", "Film", "Opera glasses", "On the fingers"], SONGS = ["Violin Concerto", "Violin Romance no. 2", "Appassionata", "Concerto: the Rondo", "Chanson: La neige danse"], CAST = ["Reindeer", "Elf", "Kid", "Yeti", "Santa"];
+// What is sung, as `chanson.blood` has it, a syllable at a time.
+const LYRICS = ["La |nei|ge |dan|se |sur |les |toits", "Le |vent |fre|don|ne a|vec |moi", "J'ai |mis |mes |bot|tes |du |di|man|che", "Pour |te |cher|cher |sous |les |bran|ches", "Un |ren|ne |pas|se en |sif|flo|tant", "Il |a |per|du |tout |son |temps", "Je |lui |ai |dit : |moi, |je |t'em|mè|ne", "La |lu|ne est |ron|de et |tou|te |plei|ne", "Tour|ne, |tour|ne, |pe|tit |ma|nè|ge", "Les |a|mou|reux |sont |dans |la |nei|ge", "Et |les |lu|tins |dans |leur |sa|lon", "Dan|sent |a|vec |de |gros |bal|lons", "La |nei|ge |dan|se |sur |Pa|ris", "Et |tout |le |mon|de |me |sou|rit", "Si |tu |m'at|tends |près |de |la |Sei|ne", "Je |viens |dans |mon |traî|neau |de |lai|ne", "La |la |la |la |la |la |la |la |la", "La |la |la |la |la |la |la |la |la", "Dans |mon |traî|neau |de |lai|ne"].map((x) => x.split("|"));
 let chosen = 0, song = 0, last = [], shown = "", gone = 0, told = 0, view = 0;
 function say(text, small, ms = 4200) { const t = $("toast"); t.textContent = text; t.dataset.small = small; t.classList.add("on"); clearTimeout(gone); gone = setTimeout(() => t.classList.remove("on"), ms); }
 const time = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+// The words under the picture, lit as they are sung.
+let written = -1, lit = -1;
+function words(line, sung) {
+  const box = $("words"), l = LYRICS[line];
+  if (line !== written) { written = line; lit = -1; box.classList.toggle("on", !!l); if (l) box.replaceChildren(...l.map((x) => Object.assign(document.createElement("span"), { textContent: x }))); }
+  if (l && sung !== lit) { lit = sung; [...box.children].forEach((x, i) => x.classList.toggle("on", i < sung)); }
+}
 function hud(x) {
-  const [at, long, v, , glare, , , film, who, piece] = last = [...x];
+  const [at, long, v, , glare, , , film, who, piece, line, sung] = last = [...x];
   if (playing) document.body.classList.toggle("film", film > 0.5);
   if (who !== chosen) pick(who, true);
   if (piece !== song) mark(piece);
   if (!playing) return;
+  words(line, sung);
   const key = [Math.floor(at), v, glare > 0.5, film].join(); if (key === shown) return; shown = key; view = v;
   $("bar").style.transform = `scaleX(${Math.max(0, Math.min(1, at / long))})`; $("time").textContent = at < 0 ? "" : time(Math.min(at, long));
   const now = film ? 1 : v; document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", +b.dataset.view === now)); $("skip").classList.toggle("on", at < -4); document.body.classList.toggle("music", at > -2 && at < long);
   if (glare > 0.5 && !(told & 1)) { told |= 1; say("Shhh!", "Clap at the very end", 2600); }
-  if (at > 0.5 && at < 6 && !(told & 2)) { told |= 2; const by = chosen === 4 ? "you" : "the " + CAST[chosen].toLowerCase(); say(...[["Beethoven, Violin Concerto", `Opus 61, second movement: Larghetto. Violin: ${by}`], ["Beethoven, Romance no. 2", `In F major, opus 50. Violin: ${by}`], ["Beethoven, Appassionata", `Sonata no. 23, the finale. At the piano: ${by}`]][song], 5200); }
+  if (at > 0.5 && at < 6 && !(told & 2)) { told |= 2; const by = chosen === 4 ? "you" : "the " + CAST[chosen].toLowerCase(); say(...[["Beethoven, Violin Concerto", `Opus 61, second movement: Larghetto. Violin: ${by}`], ["Beethoven, Romance no. 2", `In F major, opus 50. Violin: ${by}`], ["Beethoven, Appassionata", `Sonata no. 23, the finale. At the piano: ${by}`], [], ["La neige danse", `A new chanson in the style of the forties. Sung by ${by}`]][song], 5200); }
   if (at > 14 && at < 20 && v === 0 && !(told & 4)) { told |= 4; say("Look closer", touch ? "Tap Change view" : "Press C or click Change view", 4600); }
   if (song === 0 && at > RONDO + 1 && at < RONDO + 7 && !(told & 16)) { told |= 16; say("Rondo", "Opus 61, the last movement, without a pause", 4600); }
   if (at > long + 1.5 && !(told & 8)) { told |= 8; say("Bravo!", touch ? "Hold Clap" : "Hold space to clap", 4600); }
 }
 // Who plays: the same row of buttons on the title and in the hall.
 function pick(who, told_) { chosen = who; if (!told_) X.op_tell(H, 10 + who); document.querySelectorAll("[data-who]").forEach((b) => b.classList.toggle("on", +b.dataset.who === who)); }
-for (const box of document.querySelectorAll(".who")) CAST.forEach((name, i) => { const b = document.createElement("button"); b.dataset.who = i; b.textContent = name; b.onclick = () => { if (!H) return; pick(i); b.blur(); document.body.classList.remove("menu"); if (playing) say(name, i === 4 ? "You play, and a reindeer keeps your seat" : song === 2 ? "takes over the piano" : "takes the violin", 2600); }; box.append(b); });
+for (const box of document.querySelectorAll(".who")) CAST.forEach((name, i) => { const b = document.createElement("button"); b.dataset.who = i; b.textContent = name; b.onclick = () => { if (!H) return; pick(i); b.blur(); document.body.classList.remove("menu"); if (playing) say(name, i === 4 ? "You play, and a reindeer keeps your seat" : song === 2 ? "takes over the piano" : song === 4 ? "takes the microphone" : "takes the violin", 2600); }; box.append(b); });
 pick(0, true);
 // What is played. The rondo by itself is for those who have taken their seat.
-const mark = (k) => { song = k; document.querySelectorAll("[data-song]").forEach((b) => b.classList.toggle("on", +b.dataset.song === k)); };
-for (const box of document.querySelectorAll(".songs")) for (const i of box.id ? [0, 3, 1, 2] : [0, 1, 2]) { const b = document.createElement("button"); b.dataset.song = i; b.textContent = SONGS[i]; b.onclick = () => { if (!H) return; sound.stop(); told = 0; X.op_tell(H, 30 + i); b.blur(); document.body.classList.remove("menu"); }; box.append(b); }
+const viewName = (i) => i === 3 && song === 4 ? "At the microphone" : VIEWS[i];
+const mark = (k) => { song = k; const near = document.querySelector("[data-view='3']"); if (near) near.textContent = viewName(3); document.querySelectorAll("[data-song]").forEach((b) => b.classList.toggle("on", +b.dataset.song === k)); };
+for (const box of document.querySelectorAll(".songs")) for (const i of box.id ? [4, 0, 3, 1, 2] : [4, 0, 1, 2]) { const b = document.createElement("button"); b.dataset.song = i; b.textContent = SONGS[i]; b.onclick = () => { if (!H) return; sound.stop(); told = 0; X.op_tell(H, 30 + i); b.blur(); document.body.classList.remove("menu"); }; box.append(b); }
 mark(0);
 VIEWS.forEach((name, i) => { const b = document.createElement("button"); b.dataset.view = i; b.textContent = name; b.onclick = () => { X.op_tell(H, 20 + i); b.blur(); document.body.classList.remove("menu"); }; $("views").append(b); });
 const menu = () => { document.body.classList.toggle("menu"); };
@@ -77,6 +88,7 @@ const env = {
   page_cue: (id, gain, rate) => sound.cue(id, gain, rate), page_mix: (id, gain) => sound.mix(id, gain),
   page_note: (key, hard, soon, hold) => { if (sound.ac) sound.note(key, hard, sound.ac.currentTime + 0.03 + soon, hold); },
   page_bow: (part, key, hard, soon, hold, how) => { if (sound.ac) sound.bow(part, key, hard, sound.ac.currentTime + 0.03 + soon, hold, how); },
+  page_sing: (line, hard, soon) => { if (sound.ac) sound.sing(line, hard, sound.ac.currentTime + 0.03 + soon); },
   page_pcm: (id, p, n) => sound.tape(id, f32(p, n).slice()),
 };
 
@@ -90,7 +102,7 @@ function begin() {
   say("Second row", "You are Santa. Drag to look around");
 }
 function again() { told = 0; document.body.classList.remove("menu"); sound.stop(); X.op_tell(H, 0); }
-const closer = () => { X.op_tell(H, 2); const film = last[7] > 0.5; if (last[0] < last[1]) say(VIEWS[film && view !== 1 ? view : (view + 1) % 4], "", 1300); }, skip = () => { if (last[0] < -4) X.op_tell(H, 1); }, clap = (on) => X.op_tell(H, on ? 3 : 4);
+const closer = () => { X.op_tell(H, 2); const film = last[7] > 0.5; if (last[0] < last[1]) say(viewName(film && view !== 1 ? view : (view + 1) % 4), "", 1300); }, skip = () => { if (last[0] < -4) X.op_tell(H, 1); }, clap = (on) => X.op_tell(H, on ? 3 : 4);
 addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (/^(Arrow|Space|Enter)/.test(e.code)) e.preventDefault();

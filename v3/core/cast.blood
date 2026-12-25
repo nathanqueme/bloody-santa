@@ -19,6 +19,10 @@ priv const COATS: [santa.V3; 6] = [
 /// What the lamp on the stage makes of brown fur is gold, unless it is darker to begin with.
 pub const SHADE: santa.V3 = santa.V3 { x: 0.50, y: 0.43, z: 0.50 }
 
+/// The coat of whoever sings, and its red.
+pub const GALA: u32 = 99
+pub const RUBY: santa.V3 = santa.V3 { x: 0.60, y: 0.015, z: 0.05 }
+
 /// How a kind is built, in the metres of the game it comes from, and its size here.
 @derive(Copy)
 pub struct Build {
@@ -66,16 +70,18 @@ pub struct Doll {
 /// What each is made of: sleeve, hand, thigh, shin, shoe; and their surfaces.
 priv struct Dress { coat: santa.V3, hand: santa.V3, thigh: santa.V3, shin: santa.V3, shin_mat: f32, shoe: santa.V3, look: valley.Look }
 priv fn dress(kind: u32, i: u32) -> Dress {
-    let c = COATS[(i % 6).to_u64()]
+    // An evening gown.
+    let gown = i == GALA
+    let c = if gown { RUBY } else { COATS[(i % 6).to_u64()] }
     let w = if kind == YETI { valley.YETI } else { valley.dressed((i % 8).to_u64()) }
     match kind {
         0 => Dress { coat: santa.FUR, hand: santa.BOOT, thigh: santa.FUR, shin: santa.FUR, shin_mat: santa.M_FUR, shoe: santa.BOOT, look: w }
-        1 => Dress { coat: c, hand: santa.RED, thigh: santa.WHITE, shin: santa.WHITE, shin_mat: santa.M_CANDY, shoe: santa.RED, look: w }
+        1 => Dress { coat: c, hand: santa.RED, thigh: if gown { RUBY } else { santa.WHITE }, shin: santa.WHITE, shin_mat: santa.M_CANDY, shoe: santa.RED, look: w }
         4 => {
             let r = if i == 0 { santa.RED } else { c }
             Dress { coat: r, hand: if i == 0 { santa.GREEN } else { santa.WHITE }, thigh: r, shin: santa.BOOT, shin_mat: santa.M_PLAIN, shoe: santa.BOOT, look: w }
         }
-        _ => Dress { coat: w.arms, hand: if kind == YETI { w.skin } else { w.hat }, thigh: w.legs, shin: w.legs, shin_mat: santa.M_FUR, shoe: w.feet, look: w }
+        _ => if gown && kind == KID { Dress { coat: RUBY, hand: w.skin, thigh: RUBY, shin: RUBY, shin_mat: santa.M_FUR, shoe: w.feet, look: valley.Look { coat: RUBY, arms: RUBY, ..w } } } else { Dress { coat: w.arms, hand: if kind == YETI { w.skin } else { w.hat }, thigh: w.legs, shin: w.legs, shin_mat: santa.M_FUR, shoe: w.feet, look: w } }
     }
 }
 
