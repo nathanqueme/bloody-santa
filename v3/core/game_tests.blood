@@ -221,3 +221,57 @@ test "a whole evening with the violin, and the rondo by itself" {
     g.update(0.05)
     assert g.mood.clap > 0.1
 }
+test "the song: every line has its words, nobody sings over the next, and the tapes are whole" {
+    let c = Concert.chanson()
+    assert c.lines.len() == 27
+    let ends: f32 = 0.0
+    for l in c.lines {
+        assert l.notes.len() > 6
+        assert l.at >= ends
+        for n in l.notes {
+            // As high and as low as she can.
+            assert n.key >= 38.0 && n.key <= 54.0
+            assert n.hold > 0.1
+        }
+        let last = l.notes[l.notes.len() - 1]
+        ends = l.at + last.at + last.hold
+        assert c.singing(l.at + l.notes[3].at + 0.05).1 == 4
+    }
+    assert ends < c.long
+    let was: f32 = -1.0
+    for n in c.band {
+        assert n.at >= was - 0.001
+        was = n.at
+        assert n.part == VOICE || n.part < PARTS && n.key < 88
+    }
+    for id in S_CHANSON..SOUNDS {
+        let s = sound(id)
+        assert s.len() > 3000
+        let top: f32 = 0.0
+        for x in s { top = std.f32.max(top, x.abs()) }
+        assert top > 0.2 && top < 0.95
+    }
+}
+test "an evening with the singer, whoever sings" {
+    let g = Game.new()
+    g.play_song(CHANSON)
+    assert g.who == ELF
+    g.going = true
+    g.start()
+    let b = santa.Batch.of(SHAPES)
+    let lines = 0u32
+    for i in 0u32..2000 {
+        if i % 50 == 0 { g.swap(i / 50 % PLAYERS) }
+        g.update(0.1)
+        for s in g.strikes { if s.part == VOICE { lines += 1 } }
+        g.strikes.clear()
+        assert g.eye.x.abs() < 14.0 && g.eye.y > 0.2 && g.eye.y < 14.0
+        if i % 20 == 0 {
+            b.clear()
+            g.actors(mut b)
+            for list in b.rows { for x in list { assert x.is_finite() } }
+        }
+        if g.at > g.long + 30.0 { break }
+    }
+    assert lines == 27
+}

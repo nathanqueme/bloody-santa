@@ -32,6 +32,8 @@ Drag or use the arrows to look around. C (or the wheel) goes from behind Santa t
 
 The notes come from the edition Stelios Samelis typeset for the [Mutopia Project](https://www.mutopiaproject.org) (Mutopia-2007/03/12-937, CC0). `v3/score/make.py` turns it into `v3/core/score.blood`, with the fingering. No recording is used: the piano is synthesised.
 
+There is also a song: "La neige danse", a chanson in the manner of the forties with words and a tune of its own, for a singer in a red gown at an old microphone, with the words on the screen. Nobody was recorded for it either: `v3/core/voice.blood` makes the voice from a buzz, resonances and noise, one French sound after another.
+
 ## Santa Express, at `/v4`
 
 [![Santa Express](v4/web/card.jpg)](https://bloody-santa.vercel.app/v4)
@@ -60,6 +62,8 @@ The course, the sled's physics, the ragdolls, the blood, every 3D model, the cam
 | `v2/core/bout.blood` | the match on TV |
 | `v2/core/sound.blood` | river, wind, fire, crowd, coffee |
 | `v3/core/score.blood` | the finale, note by note, with dynamics, pedal and fingering |
+| `v3/core/chanson.blood` | the song: words, tune, the orchestra's part, and the singer |
+| `v3/core/voice.blood` | the singing voice |
 | `v3/core/cast.blood` | who is in it: the characters of the first two games, sitting, clapping or playing |
 | `v3/core/hands.blood` | the pianist's body and ten fingers |
 | `v3/core/piano.blood` | the concert grand and its 88 keys |

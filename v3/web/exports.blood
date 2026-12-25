@@ -13,6 +13,8 @@ pub extern service Page {
     fn note(key: u32, hard: f32, soon: f32, hold: f32) = "page_note";
     /// The same for somebody in the orchestra, or the soloist: `part` and `how` as in `band.blood`.
     fn bow(part: u32, key: u32, hard: f32, soon: f32, hold: f32, how: u32) = "page_bow";
+    /// A line of the song, from its tape.
+    fn sing(line: u32, hard: f32, soon: f32) = "page_sing";
     fn pcm(id: u32, xs: [f32]) = "page_pcm";
 }
 
@@ -72,7 +74,7 @@ pub fn frame(h: u64, dt: f32, aspect: f32) needs { Page } {
     w.game.update(dt)
     for c in w.game.cues { Page.cue(c.id, c.gain, c.rate) }
     w.game.cues.clear()
-    for n in w.game.strikes { if n.part < opera.PARTS { Page.bow(n.part, n.key, n.hard, n.soon, n.hold, n.how) } else { Page.note(n.key, n.hard, n.soon, n.hold) } }
+    for n in w.game.strikes { if n.part == opera.VOICE { Page.sing(n.key, n.hard, n.soon) } else if n.part < opera.PARTS { Page.bow(n.part, n.key, n.hard, n.soon, n.hold, n.how) } else { Page.note(n.key, n.hard, n.soon, n.hold) } }
     w.game.strikes.clear()
     for i in 0u64..3 { Page.mix(i.to_u32(), w.game.loops[i]) }
     let way = w.game.look.sub(w.game.eye).unit(santa.UP)
@@ -102,7 +104,8 @@ pub fn frame(h: u64, dt: f32, aspect: f32) needs { Page } {
     w.game.airs(mut w.batch)
     send(4, w.batch)
     Page.draw(w.game.lens(aspect))
-    Page.hud([w.game.at, w.game.long, w.game.view.to_f32(), w.game.mood.clap, w.game.mood.glare, w.game.mood.house, if w.game.thanked { 1.0f32 } else { 0.0 }, if w.game.film { 1.0 } else { 0.0 }, w.game.who.to_f32(), w.game.song.to_f32()])
+    let say = if w.game.song == opera.CHANSON { w.game.concerts[2].singing(w.game.at) } else { (99u32, 0u32, 0.0f32, 0.0f32) }
+    Page.hud([w.game.at, w.game.long, w.game.view.to_f32(), w.game.mood.clap, w.game.mood.glare, w.game.mood.house, if w.game.thanked { 1.0f32 } else { 0.0 }, if w.game.film { 1.0 } else { 0.0 }, w.game.who.to_f32(), w.game.song.to_f32(), say.0.to_f32(), say.1.to_f32()])
     std.hot.box_put<World>(h, move w)
 }
 

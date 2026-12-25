@@ -18,7 +18,9 @@ pub const S_HALL_L: u32 = 12
 pub const S_HALL_R: u32 = 13
 /// The strings, from here on. `audio.js` knows which key each was struck for.
 pub const S_PIANO: u32 = 14
-pub const SOUNDS: u32 = 111
+/// Brushes, then the lines of the song.
+pub const S_CHANSON: u32 = 111
+pub const SOUNDS: u32 = 132
 
 /// One key in three, spread wide first, so that the piano can be played before it is finished.
 priv const STRUCK: [f32; 30] = [
@@ -407,6 +409,7 @@ priv fn level(mut t: santa.Tape, peak: f32) {
 }
 
 pub fn sound(id: u32) -> Vec<f32> {
+    if id >= S_CHANSON { return chanson_sound(id - S_CHANSON) }
     if id >= S_BODY { return strings_sound(id) }
     if id >= S_PIANO {
         let t = string(STRUCK[(id - S_PIANO).to_u64()])
