@@ -1,0 +1,629 @@
+/// The country: sea, fjord and lake, the gorge, the great peak and the ranges round it, and the bed the track lies on.
+///
+/// One function, `Land.lie`, says how high the ground is anywhere. It is asked once for every corner of a grid near the
+/// line, for a ribbon along the track and for a wide skirt outside; everybody else asks `Land.height`, which reads off
+/// the very triangles that are drawn.
+namespace rails
+
+/// The frozen lake on the left near s = 4600: flat ice at `p.y`, `r` from the middle to the shore.
+pub const FROZEN: Yard = Yard { p: santa.v3(-908.0, 71.0, 597.0), r: 54.0 }
+
+// ---- the grid ---------------------------------------------------------------
+priv const LAND_CELL: f32 = 9.0
+priv const LAND_W: u64 = 323
+priv const LAND_D: u64 = 281
+priv const LAND_X: f32 = -1449.0
+priv const LAND_Z: f32 = -1260.0
+/// The ribbon: how far from the track its corners lie, on both sides. The last is tucked under the grid.
+priv const LAND_OFFS: [f32; 13] = [4.2, 5.2, 6.0, 7.5, 9.5, 12.0, 15.0, 19.0, 24.0, 30.0, 36.0, 42.0, 48.0]
+priv const LAND_ACROSS: u64 = 26
+priv const LAND_EDGE: f32 = 42.0
+/// A portal's wall hides this much of the hill's step, to each side.
+priv const LAND_PORTAL: f32 = 6.0
+/// The skirt.
+priv const LAND_ROUND: u64 = 540
+priv const LAND_RINGS: u64 = 46
+
+pub struct Land {
+    pub line: Line
+    /// Every fortieth point of the track: the country lies about as high as the line does.
+    posts: Vec<santa.V3>
+    /// Heights of the grid, and the point of the line nearest to each corner.
+    h: Vec<f32>
+    pick: Vec<u32>
+    off: Vec<f32>
+    /// The river's middle, and half its width.
+    river: Vec<santa.V3>
+    wide: Vec<f32>
+    /// The ribbon: `s` of each row, its heights, and the first row at or after each point of the line.
+    rows: Vec<f32>
+    bed: Vec<f32>
+    first: Vec<u32>
+}
+
+pub fn Land.new() -> Land {
+    let l = Land { line: Line.new(), posts: [], h: [], pick: [], off: [], river: [], wide: [], rows: [], bed: [], first: [] }
+    let n = l.line.p.len()
+    for i in 0..n { if i % 40 == 0 { l.posts.push(l.line.p[i]) } }
+    l.spring()
+    for j in 0..LAND_D { for i in 0..LAND_W {
+        let x = LAND_X + LAND_CELL * i.to_f32()
+        let z = LAND_Z + LAND_CELL * j.to_f32()
+        let t = l.there(x, z)
+        l.h.push(l.lie(x, z, t.0, t.1))
+        l.pick.push((t.0 / l.line.step + 0.5).to_u32() % n.to_u32())
+        l.off.push(t.1.abs())
+    } }
+    l.lay()
+    move l
+}
+
+// ---- where things are ---------------------------------------------------------
+/// The nearest place on the line, and how far to the left of it (x, z) is.
+priv fn Land.there(l: Land, x: f32, z: f32) -> (f32, f32) {
+    let t = l.line.near(x, z)
+    let n = l.line.p.len()
+    let i = (t.0 / l.line.step).to_u64() % n
+    let a = l.line.p[i]
+    let b = l.line.p[(i + 1) % n]
+    (t.0, if (b.z - a.z) * (x - a.x) - (b.x - a.x) * (z - a.z) >= 0.0 { t.1 } else { -t.1 })
+}
+/// The place `d` to the left of the track at `s`.
+priv fn Land.beside(l: Land, s: f32, d: f32) -> santa.V3 {
+    let p = l.line.at(s)
+    let w = l.line.at(s + 1.0).sub(l.line.at(s - 1.0))
+    let k = d / std.f32.max(std.f32.sqrt(w.x * w.x + w.z * w.z), 0.001)
+    santa.v3(p.x + w.z * k, p.y, p.z - w.x * k)
+}
+/// Metres inside the ends of `t`; below zero outside.
+priv fn Land.into(l: Land, t: Span, s: f32) -> f32 { (t.to - t.from) * 0.5 - l.line.off((t.from + t.to) * 0.5, s).abs() }
+
+// ---- helpers ------------------------------------------------------------------
+/// The smaller and the greater of two, rounded where they meet.
+priv fn land_least(a: f32, b: f32, k: f32) -> f32 {
+    let h = std.f32.max(k - (a - b).abs(), 0.0) / k
+    std.f32.min(a, b) - h * h * k * 0.25
+}
+priv fn land_most(a: f32, b: f32, k: f32) -> f32 { -land_least(-a, -b, k) }
+/// Zero up to 0, then bending softly into a straight rise.
+priv fn land_ease(q: f32, k: f32) -> f32 { if q <= 0.0 { 0.0 } else { q * q / (q + k) } }
+/// Noise folded into crests, 0 to about 1.
+priv fn land_crest(x: f32, z: f32, n: u32) -> f32 {
+    let sum: f32 = 0.0
+    let amp: f32 = 0.5
+    let keep: f32 = 1.0
+    let a = x
+    let b = z
+    for i in 0..n {
+        let k = 1.0 - (2.0 * valley.noise(a, b) - 1.0).abs()
+        sum += amp * k * k * keep
+        keep = santa.clamp01(k * k * 1.7)
+        amp *= 0.5
+        // Turned a little each time, or the crests would line up with the map.
+        let c = a * 1.66 + b * 1.22 + 7.3
+        b = b * 1.66 - a * 1.22 - 3.1
+        a = c
+    }
+    sum
+}
+
+// ---- water --------------------------------------------------------------------
+/// The fjord's middle, and half its width: from the sea, under the long bridge, into the lake.
+priv const LAND_FJORD: [santa.V3; 9] = [
+    santa.V3 { x: -800.0, y: 170.0, z: -1080.0 }, santa.V3 { x: -745.0, y: 112.0, z: -860.0 }, santa.V3 { x: -705.0, y: 90.0, z: -690.0 }
+    santa.V3 { x: -590.0, y: 92.0, z: -540.0 }, santa.V3 { x: -430.0, y: 92.0, z: -430.0 }, santa.V3 { x: -200.0, y: 88.0, z: -320.0 }
+    santa.V3 { x: 20.0, y: 104.0, z: -272.0 }, santa.V3 { x: 180.0, y: 108.0, z: -258.0 }, santa.V3 { x: 300.0, y: 66.0, z: -230.0 }
+]
+/// How far (x, z) is from the fjord's shore, below zero in the water.
+priv fn land_shore(x: f32, z: f32) -> f32 {
+    let best: f32 = 1.0e9
+    for i in 0..LAND_FJORD.len() - 1 {
+        let a = LAND_FJORD[i]
+        let b = LAND_FJORD[i + 1]
+        let dx = b.x - a.x
+        let dz = b.z - a.z
+        let t = santa.clamp01(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz))
+        let ex = x - a.x - dx * t
+        let ez = z - a.z - dz * t
+        best = land_least(best, std.f32.sqrt(ex * ex + ez * ez) - santa.mixf(a.y, b.y, t), 30.0)
+    }
+    if best > 400.0 { return best }
+    best + 34.0 * (valley.noise(x * 0.012 + 3.0, z * 0.012) - 0.5) + 10.0 * (valley.noise(x * 0.041, z * 0.041 + 5.0) - 0.5)
+}
+/// How far north of the sea.
+priv fn land_coast(x: f32, z: f32) -> f32 {
+    let far = std.f32.max(x.abs() - 1150.0, 0.0)
+    // In by the track after the village, out again to the lighthouse and the tunnel's headland.
+    let bay = 62.0 * smooth(400.0, 500.0, x) * (1.0 - smooth(615.0, 665.0, x)) + 40.0 * smooth(90.0, 170.0, x) * (1.0 - smooth(260.0, 350.0, x))
+    let head = -34.0 * smooth(655.0, 690.0, x) * (1.0 - smooth(810.0, 870.0, x))
+    let wave = 18.0 * std.f32.sin(x * 0.0125 + 0.6) + 62.0 * (valley.noise(x * 0.0165, 1.7 + z * 0.008) - 0.5) + 60.0 * (valley.noise(x * 0.0061 + 2.5, 3.1) - 0.5) + 9.0 * (valley.noise(x * 0.07, z * 0.05) - 0.5)
+    let away = 620.0 * (valley.noise(x * 0.0011 + 4.0, 8.3) - 0.42) * smooth(0.0, 1200.0, far)
+    z - (-872.0 + bay + head + wave + away)
+}
+/// Middle, how far to its shore, how high.
+priv const LAND_ISLES: [(f32, f32, f32, f32); 21] = [
+    (48.0, -262.0, 25.0, 9.0), (212.0, -292.0, 15.0, 5.0), (-500.0, -492.0, 13.0, 4.0)
+    (238.0, -935.0, 26.0, 7.0), (292.0, -968.0, 13.0, 4.0), (200.0, -985.0, 9.0, 2.5), (548.0, -900.0, 15.0, 5.0), (590.0, -938.0, 9.0, 3.0), (505.0, -952.0, 11.0, 3.5)
+    (-190.0, -965.0, 21.0, 6.0), (-140.0, -1010.0, 11.0, 3.0), (960.0, -1010.0, 38.0, 15.0), (1030.0, -1060.0, 14.0, 5.0), (-985.0, -1040.0, 34.0, 13.0), (-420.0, -1100.0, 30.0, 9.0)
+    (330.0, -1500.0, 80.0, 24.0), (150.0, -2700.0, 270.0, 85.0), (-1500.0, -2300.0, 330.0, 130.0), (1650.0, -2100.0, 300.0, 120.0), (-520.0, -4300.0, 420.0, 170.0), (2300.0, -4000.0, 600.0, 260.0)
+]
+/// The river: from the ice, over the fall north-east of the viaduct, through the gorge and the meadows to the lake.
+priv const LAND_COURSE: [(f32, f32, f32, f32); 17] = [
+    (1640.0, 1010.0, 212.0, 4.0), (1530.0, 950.0, 176.0, 4.0), (1420.0, 880.0, 146.0, 4.5), (1320.0, 812.0, 112.0, 5.0), (1246.0, 756.0, 95.0, 5.5), (1232.0, 744.0, 21.0, 9.0), (1200.0, 716.0, 19.0, 8.0), (1150.0, 672.0, 17.0, 6.5)
+    (1089.0, 616.0, 14.5, 6.5), (1015.0, 540.0, 13.0, 7.0), (945.0, 440.0, 11.5, 7.0), (860.0, 310.0, 10.0, 7.5), (745.0, 190.0, 8.0, 8.0), (650.0, 60.0, 6.0, 8.0), (520.0, -50.0, 3.8, 9.0), (420.0, -140.0, 1.4, 11.0), (300.0, -215.0, -0.4, 16.0)
+]
+priv fn Land.spring(mut l: Land) {
+    let n = LAND_COURSE.len()
+    for i in 0..n - 1 {
+        let a = LAND_COURSE[if i == 0 { 0 } else { i - 1 }]
+        let b = LAND_COURSE[i]
+        let c = LAND_COURSE[i + 1]
+        let d = LAND_COURSE[if i + 2 < n { i + 2 } else { n - 1 }]
+        // The fall itself is one straight step.
+        let steps: u64 = if b.2 - c.2 > 60.0 { 1 } else { 9 }
+        for k in 0..steps {
+            let t = k.to_f32() / steps.to_f32()
+            l.river.push(santa.v3(land_curve(a.0, b.0, c.0, d.0, t), santa.mixf(b.2, c.2, t), land_curve(a.1, b.1, c.1, d.1, t)))
+            l.wide.push(santa.mixf(b.3, c.3, t))
+        }
+    }
+    let e = LAND_COURSE[n - 1]
+    l.river.push(santa.v3(e.0, e.2, e.1))
+    l.wide.push(e.3)
+}
+priv fn land_curve(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 { 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - 3.0 * c + d - a) * t * t * t) }
+/// The nearest water of the river: how far, how high, how wide.
+priv fn Land.stream(l: Land, x: f32, z: f32) -> (f32, f32, f32) {
+    let best: f32 = 1.0e12
+    let out: (f32, f32, f32) = (1.0e6, 0.0, 1.0)
+    for i in 0..l.river.len() - 1 {
+        let a = l.river[i]
+        let ax = x - a.x
+        let az = z - a.z
+        if ax * ax + az * az > best + 2500.0 && best < 1.0e9 { if ax * ax + az * az > 4.0 * best { continue } }
+        let b = l.river[i + 1]
+        let dx = b.x - a.x
+        let dz = b.z - a.z
+        let t = santa.clamp01((ax * dx + az * dz) / std.f32.max(dx * dx + dz * dz, 0.001))
+        let ex = ax - dx * t
+        let ez = az - dz * t
+        let d = ex * ex + ez * ez
+        if d < best {
+            best = d
+            out = (0.0, santa.mixf(a.y, b.y, t), santa.mixf(l.wide[i], l.wide[i + 1], t))
+        }
+    }
+    (std.f32.sqrt(best), out.1, out.2)
+}
+
+// ---- mountains ------------------------------------------------------------------
+/// The great peak: four sharp ridges, four hollow faces, steeper and steeper to the top; and its smaller sisters.
+priv fn land_peak(x: f32, z: f32) -> f32 {
+    let a = x - PEAK.x
+    let b = z - PEAK.z
+    let r2 = a * a + b * b
+    if r2 > 810000.0 { return -1000.0 }
+    let far = std.f32.sqrt(r2)
+    let rough = smooth(20.0, 130.0, far)
+    let px = a + rough * 34.0 * (valley.noise(x * 0.011, z * 0.011) - 0.5)
+    let pz = b + rough * 34.0 * (valley.noise(x * 0.011 + 40.0, z * 0.011) - 0.5)
+    // One ridge comes straight at the village; the faces beside it take the light and the shade.
+    let r = std.f32.max(std.f32.max(0.80 * px - 0.66 * pz, -0.62 * px - 0.70 * pz), std.f32.max(-0.78 * px + 0.60 * pz, 0.60 * px + 0.72 * pz))
+    let q = r + 9.0 * std.f32.sin(r * 0.047 + 0.012 * a) * smooth(14.0, 60.0, r)
+    let ribs = 46.0 * (land_crest(x * 0.0085 + 3.0, z * 0.0085, 4) - 0.42) * smooth(16.0, 120.0, far) * (1.0 - smooth(330.0, 620.0, far))
+    let h = PEAK.y * std.f32.exp(-q / 215.0) + ribs - 70.0 * smooth(450.0, 880.0, far)
+    for s in LAND_SISTERS {
+        let u = x - s.0
+        let v = z - s.1
+        let d = std.f32.max(std.f32.max(0.9 * u + 0.3 * v, -0.75 * u + 0.6 * v), std.f32.max(-0.4 * u - 0.85 * v, 0.55 * u - 0.75 * v))
+        h = land_most(h, s.2 * std.f32.exp(-d / s.3) + 0.6 * ribs, 14.0)
+    }
+    h
+}
+priv const LAND_SISTERS: [(f32, f32, f32, f32); 4] = [(-292.0, 418.0, 262.0, 120.0), (150.0, 392.0, 226.0, 115.0), (-60.0, 560.0, 196.0, 90.0), (330.0, 270.0, 150.0, 120.0)]
+
+/// The ranges outside the loop, `d` from the track.
+priv fn land_range(x: f32, z: f32, d: f32) -> f32 {
+    let from = santa.mixf(230.0, 50.0, smooth(250.0, 750.0, z)) - 90.0 * smooth(-500.0, -1000.0, x)
+    if d < from { return 0.0 }
+    let much = 560.0 * smooth(from, from + 1150.0, d) + 430.0 * smooth(900.0, 2900.0, d)
+    let c = santa.clamp01((land_crest(x * 0.00112 + 11.0, z * 0.00112 + 2.0, 6) - 0.16) * 1.25)
+    // Whole valleys lie open between them.
+    let gap = 0.30 + 0.70 * smooth(0.28, 0.62, valley.noise(x * 0.00062 + 2.0, z * 0.00062 + 7.0))
+    let south = 0.40 + 0.60 * smooth(-900.0, 100.0, z)
+    much * c * gap * south
+}
+
+/// The hills the tunnels go through: how high over the rails at their middle.
+priv const LAND_HILLS: [f32; 3] = [27.0, 62.0, 34.0]
+
+/// How high the ground is at (x, z), `d` to the left of the line at `s`.
+priv fn Land.lie(l: Land, x: f32, z: f32, s: f32, d: f32) -> f32 {
+    let rail = l.line.at(s).y
+    let bed = rail - 0.75
+    let a = d.abs()
+    // About as high as the line is hereabouts.
+    let sum: f32 = 0.0
+    let all: f32 = 0.0
+    for p in l.posts {
+        let u = p.x - x
+        let v = p.z - z
+        let w = 1.0 / (u * u + v * v + 9000.0)
+        sum += p.y * w * w
+        all += w * w
+    }
+    let h = santa.mixf(bed, sum / all, smooth(20.0, 190.0, a))
+    let roll = (15.0 + 22.0 * smooth(90.0, 260.0, a)) * (valley.noise(x * 0.0085, z * 0.0085) - 0.5) + 6.0 * (valley.noise(x * 0.024 + 9.0, z * 0.024) - 0.5)
+    if d < 0.0 {
+        // To the right it falls away, here more and there less.
+        h -= h * smooth(7.0, 230.0, a) * (0.16 + 0.36 * valley.noise(x * 0.005 + 1.0, z * 0.005))
+        h += roll * smooth(25.0, 160.0, a) - 1.6 * smooth(5.0, 22.0, a)
+    } else {
+        h += roll * smooth(18.0, 130.0, a) - 1.2 * smooth(5.0, 20.0, a) * (1.0 - smooth(50.0, 140.0, a)) + 0.05 * std.f32.min(std.f32.max(a - 60.0, 0.0), 500.0)
+    }
+    h += 1.6 * (valley.noise(x * 0.06, z * 0.06) - 0.5) * smooth(8.0, 26.0, a)
+    // A shoulder for the river to fall from.
+    let fx = x - 1330.0
+    let fz = z - 800.0
+    h += 34.0 * std.f32.exp(-(fx * fx + fz * fz) / 24000.0)
+    if d < 0.0 { h = land_most(h, land_peak(x, z), 26.0) } else { h += land_range(x, z, d) }
+
+    // ---- through the hill
+    let dark: f32 = -1.0e6
+    for i in 0..TUNNELS.len() {
+        let t = TUNNELS[i]
+        let e = l.into(t, s)
+        dark = std.f32.max(dark, e)
+        if e < -60.0 || a > 260.0 { continue }
+        let half = (t.to - t.from) * 0.5
+        let up = 13.5 + (LAND_HILLS[i] - 13.5) * smooth(0.0, half, e) + 5.0 * (valley.noise(x * 0.03, z * 0.03) - 0.3) * smooth(4.0, 30.0, e)
+        let down = if d < 0.0 { smooth(25.0, 190.0, a) } else { smooth(40.0, 260.0, a) }
+        // The face leans back, and more so further from the portal.
+        let face = smooth(-7.0 - 0.45 * a, 5.0 + 0.05 * a, e + 7.0 * (valley.noise(x * 0.07, z * 0.07) - 0.5) * smooth(8.0, 20.0, a))
+        h = land_most(h, santa.mixf(std.f32.min(h, rail) - 14.0, rail + up, face * (1.0 - down)), 9.0 * smooth(8.0, 40.0, a) + 0.01)
+    }
+
+    // ---- water
+    h = std.f32.max(h, 2.6 + 0.4 * roll.abs())
+    let sea = land_coast(x, z)
+    if sea < 500.0 {
+        let cliff = smooth(0.42, 0.60, valley.noise(x * 0.0095 + 6.0, 4.4) + 0.4 * smooth(640.0, 690.0, x) * (1.0 - smooth(860.0, 930.0, x)))
+        let q = std.f32.max(sea, 0.0)
+        let sand = 0.055 * q + 0.42 * land_ease(q - 14.0, 20.0)
+        let rock = 1.25 * q + 1.5 * (valley.noise(x * 0.09, z * 0.09) - 0.5) * smooth(0.0, 4.0, q)
+        h = if sea < 0.0 { std.f32.max(sea * santa.mixf(0.16, 0.5, cliff), -16.0) } else { land_least(h, santa.mixf(sand, rock, cliff), 3.0 * smooth(0.0, 20.0, q) + 0.01) }
+    }
+    let shore = land_shore(x, z)
+    if shore < 400.0 {
+        let q = std.f32.max(shore, 0.0)
+        let bank = 0.10 * q + 0.62 * land_ease(q - 5.0, 14.0) + 0.006 * q * q
+        h = if shore < 0.0 { std.f32.min(h, std.f32.max(shore * 0.30, -18.0)) } else { land_least(h, bank, 4.0 * smooth(0.0, 20.0, q) + 0.01) }
+    }
+    let w = l.stream(x, z)
+    if w.0 < 260.0 {
+        let q = std.f32.max(w.0 - w.2 - 3.5, 0.0)
+        // Wild and deep by the viaduct, a green valley further down, a narrow cleft above the fall.
+        let deep = smooth(120.0, 420.0, z)
+        let high = smooth(60.0, 95.0, w.1)
+        let side = santa.mixf(santa.mixf(0.14 * q + 0.10 * land_ease(q - 30.0, 30.0) + 0.0016 * q * q, 1.05 * std.f32.min(q, 24.0) + 0.40 * std.f32.max(q - 24.0, 0.0), deep), 0.9 * q, high)
+        let rough = 5.0 * (valley.noise(x * 0.05, z * 0.05) - 0.5) * smooth(2.0, 14.0, q) * deep
+        h = if q <= 0.0 { std.f32.min(h, w.1 - 0.9) } else { land_least(h, w.1 - 0.9 + 1.4 * smooth(0.0, 4.0, q) + side + rough, 3.0 * smooth(0.0, 12.0, q) + 0.01) }
+    }
+    if h < 0.5 { for i in LAND_ISLES {
+        let u = x - i.0
+        let v = z - i.1
+        let r2 = (u * u + v * v) / (i.2 * i.2)
+        if r2 > 4.0 { continue }
+        let bump = i.3 * (1.0 - r2) * (0.75 + 0.7 * valley.noise(x * 0.9 / std.f32.sqrt(i.2 * 9.0) * 0.6, z * 0.9 / std.f32.sqrt(i.2 * 9.0) * 0.6))
+        h = std.f32.max(h, if i.2 > 60.0 && bump > 0.0 { bump * (0.5 + land_crest(x * 0.004, z * 0.004, 4)) } else { bump })
+    } }
+
+    // ---- level ground
+    for i in 0..YARDS.len() { h = land_level(YARDS[i], h, x, z, if i == 5 { 1.5f32 } else if i == 2 { 0.9 } else { 0.42 }, if i == 5 { 1.0f32 } else { 0.36 }) }
+    h = land_level(FROZEN, h, x, z, 0.3, 0.4)
+    if a > 150.0 { return h }
+
+    // ---- the track
+    if dark > 0.0 {
+        // Under the hill. Behind the portal's wall the ground stands just below its top.
+        let over = rail + std.f32.min(9.7 + dark * 1.1, 12.0)
+        return if a < 6.2 { land_most(std.f32.min(h, over + dark * 1.2), over, 1.0) } else { std.f32.max(h, over - 0.9 * std.f32.max(a - 14.0, 0.0)) }
+    }
+    let q = a - 4.2
+    let way = land_ease(q, 2.0)
+    let deck = std.f32.max(l.into(VIADUCT, s), l.into(FJORD_BRIDGE, s))
+    let steep = santa.mixf(1.5, 0.55, smooth(4.0, 40.0, -dark))
+    let gone = std.f32.max(deck, 0.0)
+    let low = bed - 0.58 * way - 1.05 * land_ease(gone, 2.0)
+    let high = bed + steep * way - std.f32.min(0.6 * gone, 9.0)
+    h = std.f32.max(std.f32.min(h, high), low)
+    // The gallery: the slope comes down onto its roof on the left, and drops away on the right.
+    let g = smooth(-7.0, 0.0, l.into(GALLERY, s))
+    if g > 0.0 && d > 0.0 { h = std.f32.max(h, bed - 8.0 + g * (15.0 * smooth(4.2, 5.1, a) + 30.0 * smooth(4.0, 75.0, a) - 45.0 * smooth(60.0, 150.0, a))) }
+    if g > 0.0 && d < 0.0 { h = std.f32.min(h, bed - g * std.f32.min(0.7 * way, 24.0) + 0.004 * way * way + 40.0 * smooth(60.0, 140.0, a)) }
+    h
+}
+/// Flat to `r`, then no steeper than `down` and `up` on the way back to the country.
+priv fn land_level(y: Yard, h: f32, x: f32, z: f32, down: f32, up: f32) -> f32 {
+    let u = x - y.p.x
+    let v = z - y.p.z
+    let q = land_ease(std.f32.sqrt(u * u + v * v) - y.r, 7.0)
+    // Further off it lets go altogether.
+    let more = 0.012 * q * q
+    std.f32.max(std.f32.min(h, y.p.y + up * q + more), y.p.y - down * q - more)
+}
+
+// ---- the ribbon -------------------------------------------------------------------
+priv fn land_off(k: u64) -> f32 { if k < 13 { -LAND_OFFS[12 - k] } else { LAND_OFFS[k - 13] } }
+priv fn Land.lay(mut l: Land) {
+    let ends: Vec<f32> = []
+    for t in TUNNELS { for s in [t.from - 0.02, t.from + 0.3, t.to - 0.3, t.to + 0.02] { ends.push(s) } }
+    let e: u64 = 0
+    for i in 0..l.line.p.len() {
+        let s = i.to_f32() * l.line.step
+        l.first.push(l.rows.len().to_u32())
+        let close = false
+        for x in ends { if (x - s).abs() < 0.8 { close = true } }
+        if !close { l.rows.push(s) }
+        while e < ends.len() && ends[e] < s + l.line.step - 0.8 {
+            if ends[e] > s - 0.8 { l.rows.push(ends[e]) }
+            e += 1
+        }
+    }
+    for s in l.rows { for k in 0..LAND_ACROSS {
+        let d = land_off(k)
+        let p = l.beside(s, d)
+        l.bed.push(l.lie(p.x, p.z, s, d))
+    } }
+}
+/// Whether a tunnel's mouth is in the step from row `i` to the next.
+priv fn Land.mouth(l: Land, i: u64) -> bool {
+    if i + 1 >= l.rows.len() { return false }
+    let d = l.rows[i + 1] - l.rows[i]
+    d < 0.5 && (l.line.under(l.rows[i]) > 0.9 || l.line.under(l.rows[i + 1]) > 0.9)
+}
+
+// ---- asking -------------------------------------------------------------------------
+/// The ground at (x, z), without snow, trees or bridges: on the triangles that are drawn. In a tunnel: the hill's top.
+pub fn Land.height(l: Land, x: f32, z: f32) -> f32 {
+    let u = (x - LAND_X) / LAND_CELL
+    let v = (z - LAND_Z) / LAND_CELL
+    if u < 0.0 || v < 0.0 || u >= (LAND_W - 1).to_f32() || v >= (LAND_D - 1).to_f32() {
+        let t = l.there(x, z)
+        return l.lie(x, z, t.0, t.1)
+    }
+    let i = u.to_u64()
+    let j = v.to_u64()
+    let c = j * LAND_W + i
+    if l.off[c] < LAND_EDGE + 13.0 {
+        let t = l.close(x, z, l.pick[c].to_u64())
+        if t.1.abs() < LAND_EDGE { return l.ribbon(t.0, t.1) }
+    }
+    let a = u - i.to_f32()
+    let b = v - j.to_f32()
+    let p = l.h[c + 1]
+    let q = l.h[c + LAND_W]
+    if a + b < 1.0 { l.h[c] + a * (p - l.h[c]) + b * (q - l.h[c]) } else {
+        let r = l.h[c + LAND_W + 1]
+        r + (1.0 - a) * (q - r) + (1.0 - b) * (p - r)
+    }
+}
+/// As `there`, with the search begun at point `from`.
+priv fn Land.close(l: Land, x: f32, z: f32, from: u64) -> (f32, f32) {
+    let n = l.line.p.len()
+    let best: f32 = 1.0e12
+    let pick: u64 = 0
+    for k in 0u64..13 {
+        let i = (from + n + k - 6) % n
+        let a = l.line.p[i].x - x
+        let b = l.line.p[i].z - z
+        if a * a + b * b < best {
+            best = a * a + b * b
+            pick = i
+        }
+    }
+    let p = l.line.p[pick]
+    let q = l.line.p[(pick + 1) % n]
+    let o = l.line.p[(pick + n - 1) % n]
+    let w = santa.v3(q.x - o.x, 0.0, q.z - o.z).unit(santa.UP)
+    let t = std.f32.clamp((x - p.x) * w.x + (z - p.z) * w.z, -l.line.step, l.line.step)
+    (l.line.wrap(pick.to_f32() * l.line.step + t), w.z * (x - p.x) - w.x * (z - p.z))
+}
+priv fn Land.ribbon(l: Land, s: f32, d: f32) -> f32 {
+    let n = l.rows.len()
+    let i = l.first[(s / l.line.step).to_u64() % l.first.len()].to_u64()
+    i = if i > 1 { i - 1 } else { 0 }
+    while i + 1 < n && l.rows[i + 1] <= s { i += 1 }
+    let to = if i + 1 < n { l.rows[i + 1] } else { l.line.long }
+    let t = santa.clamp01((s - l.rows[i]) / (to - l.rows[i]))
+    let j = (i + 1) % n
+    let k: u64 = 0
+    while k < LAND_ACROSS - 2 && land_off(k + 1) <= d { k += 1 }
+    let u = santa.clamp01((d - land_off(k)) / (land_off(k + 1) - land_off(k)))
+    santa.mixf(santa.mixf(l.bed[i * LAND_ACROSS + k], l.bed[i * LAND_ACROSS + k + 1], u), santa.mixf(l.bed[j * LAND_ACROSS + k], l.bed[j * LAND_ACROSS + k + 1], u), t)
+}
+/// 0 in the gold of autumn, 1 in deep snow. It lies lower in the north than by the sea.
+pub fn Land.snow(l: Land, x: f32, z: f32) -> f32 { land_white(l.height(x, z), x, z) }
+priv fn land_white(h: f32, x: f32, z: f32) -> f32 {
+    let warm = 34.0 * (1.0 - smooth(-600.0, 250.0, z))
+    smooth(43.0, 74.0, h - warm + 26.0 * (valley.noise(x * 0.013, z * 0.013) - 0.5) + 9.0 * (valley.noise(x * 0.06, z * 0.06) - 0.5))
+}
+
+// ---- drawing ------------------------------------------------------------------------
+/// LAND, STRIP, RANGE, LAND_4 and WATER. How long a normal is says how white the ground is, 1 to 2;
+/// on water, how near the shore is, 1 to 2.
+pub fn Land.mesh(l: Land, shape: u32) -> santa.Mesh {
+    let m = santa.Mesh { verts: [], idx: [] }
+    if shape == LAND { l.fields(mut m) }
+    if shape == STRIP { l.verge(mut m) }
+    if shape == RANGE { l.skirt(mut m, false) }
+    if shape == WATER {
+        l.sheet(mut m)
+        l.skirt(mut m, true)
+        l.brook(mut m)
+    }
+    move m
+}
+priv fn Land.fields(l: Land, mut m: santa.Mesh) {
+    for j in 0..LAND_D { for i in 0..LAND_W {
+        let c = j * LAND_W + i
+        let x = LAND_X + LAND_CELL * i.to_f32()
+        let z = LAND_Z + LAND_CELL * j.to_f32()
+        let a = if i > 0 { l.h[c - 1] } else { l.h[c] }
+        let b = if i + 1 < LAND_W { l.h[c + 1] } else { l.h[c] }
+        let e = if j > 0 { l.h[c - LAND_W] } else { l.h[c] }
+        let f = if j + 1 < LAND_D { l.h[c + LAND_W] } else { l.h[c] }
+        // It dips under the ribbon's edge.
+        let y = l.h[c] - 1.6 * (1.0 - smooth(LAND_EDGE - 9.0, LAND_EDGE + 1.0, l.off[c]))
+        m.dot(santa.v3(x, y, z), santa.v3(a - b, 2.0 * LAND_CELL, e - f).unit(santa.UP).scale(1.0 + land_white(l.h[c], x, z)))
+    } }
+    for j in 0..LAND_D - 1 { for i in 0..LAND_W - 1 {
+        let c = j * LAND_W + i
+        for t in [[c, c + LAND_W, c + 1], [c + 1, c + LAND_W, c + LAND_W + 1]] {
+            let low = std.f32.max(l.h[t[0]], std.f32.max(l.h[t[1]], l.h[t[2]]))
+            let near_ = std.f32.min(l.off[t[0]], std.f32.min(l.off[t[1]], l.off[t[2]]))
+            if low < -7.5 || near_ < LAND_EDGE - 10.0 { continue }
+            for k in t { m.idx.push(k.to_u32()) }
+        }
+    } }
+}
+priv fn Land.verge(l: Land, mut m: santa.Mesh) {
+    let n = l.rows.len()
+    let ps: Vec<santa.V3> = []
+    for i in 0..n { for k in 0..LAND_ACROSS {
+        let p = l.beside(l.rows[i], land_off(k))
+        ps.push(santa.v3(p.x, l.bed[i * LAND_ACROSS + k], p.z))
+    } }
+    for i in 0..n { for k in 0..LAND_ACROSS {
+        let c = i * LAND_ACROSS + k
+        let on = if l.mouth(i) { i } else { (i + 1) % n }
+        let by = if i > 0 && l.mouth(i - 1) { i } else { (i + n - 1) % n }
+        let a = ps[on * LAND_ACROSS + k].sub(ps[by * LAND_ACROSS + k])
+        let b = ps[if k + 1 < LAND_ACROSS { c + 1 } else { c }].sub(ps[if k > 0 { c - 1 } else { c }])
+        let p = ps[c]
+        let snow = land_white(p.y, p.x, p.z)
+        if k == 0 || k + 1 == LAND_ACROSS { p.y -= 1.4 }
+        m.dot(p, a.cross(b).unit(santa.UP).scale(1.0 + snow))
+    } }
+    for i in 0..n { for k in 0..LAND_ACROSS - 1 {
+        // The rail builder's wall stands in the step.
+        if l.mouth(i) && land_off(k).abs() <= LAND_PORTAL + 0.01 && land_off(k + 1).abs() <= LAND_PORTAL + 0.01 { continue }
+        let a = (i * LAND_ACROSS + k).to_u32()
+        let b = ((i + 1) % n * LAND_ACROSS + k).to_u32()
+        for q in [a, a + 1, b, a + 1, b + 1, b] { m.idx.push(q) }
+    } }
+}
+/// Corner `i` of ring `j` of the skirt: from just inside the grid's edge to a circle on the horizon.
+priv fn land_ring(i: u64, j: u64) -> (f32, f32) {
+    let t = i.to_f32() / LAND_ROUND.to_f32() * 4.0
+    let x1 = LAND_X + LAND_CELL * (LAND_W - 1).to_f32()
+    let z1 = LAND_Z + LAND_CELL * (LAND_D - 1).to_f32()
+    let k = t.to_u64()
+    let f = t - k.to_f32()
+    let x = if k == 0 { santa.mixf(LAND_X, x1, f) } else if k == 1 { x1 } else if k == 2 { santa.mixf(x1, LAND_X, f) } else { LAND_X }
+    let z = if k == 0 { LAND_Z } else if k == 1 { santa.mixf(LAND_Z, z1, f) } else if k == 2 { z1 } else { santa.mixf(z1, LAND_Z, f) }
+    if j == 0 { return (x * 0.99, z * 0.99) }
+    let r = std.f32.sqrt(x * x + z * z)
+    let u = (j - 1).to_f32() / (LAND_RINGS - 2).to_f32()
+    let far = 7200.0
+    let g = (std.f32.exp(2.0 * u) - 1.0) / 6.389056
+    let wide = r + (far - r) * g
+    (x / r * wide, z / r * wide)
+}
+priv fn Land.skirt(l: Land, mut m: santa.Mesh, water: bool) {
+    let hs: Vec<f32> = []
+    for j in 0..LAND_RINGS { for i in 0..LAND_ROUND {
+        let p = land_ring(i, j)
+        let t = l.there(p.0, p.1)
+        // The last ring goes under, so that no edge shows.
+        hs.push(l.lie(p.0, p.1, t.0, t.1))
+    } }
+    let from = (m.verts.len() / 6).to_u32()
+    for j in 0..LAND_RINGS { for i in 0..LAND_ROUND {
+        let p = land_ring(i, j)
+        let c = j * LAND_ROUND + i
+        let h = hs[c]
+        if water {
+            m.dot(santa.v3(p.0, 0.0, p.1), santa.v3(0.0, 1.0 + smooth(-7.0, 0.0, h), 0.0))
+            continue
+        }
+        let r = j * LAND_ROUND + (i + 1) % LAND_ROUND
+        let s = j * LAND_ROUND + (i + LAND_ROUND - 1) % LAND_ROUND
+        let j0 = if j > 0 { j - 1 } else { 0 }
+        let j1 = if j + 1 < LAND_RINGS { j + 1 } else { j }
+        let a = land_ring((i + 1) % LAND_ROUND, j)
+        let b = land_ring((i + LAND_ROUND - 1) % LAND_ROUND, j)
+        let d = land_ring(i, j1)
+        let e = land_ring(i, j0)
+        let u = santa.v3(a.0 - b.0, hs[r] - hs[s], a.1 - b.1)
+        let v = santa.v3(d.0 - e.0, hs[j1 * LAND_ROUND + i] - hs[j0 * LAND_ROUND + i], d.1 - e.1)
+        m.dot(santa.v3(p.0, if j == 0 { h - 2.5 } else { h }, p.1), v.cross(u).unit(santa.UP).scale(1.0 + land_white(h, p.0, p.1)))
+    } }
+    for j in 0..LAND_RINGS - 1 { for i in 0..LAND_ROUND {
+        let a = j * LAND_ROUND + i
+        let b = j * LAND_ROUND + (i + 1) % LAND_ROUND
+        let c = a + LAND_ROUND
+        let d = b + LAND_ROUND
+        let top = std.f32.max(std.f32.max(hs[a], hs[b]), std.f32.max(hs[c], hs[d]))
+        let low = std.f32.min(std.f32.min(hs[a], hs[b]), std.f32.min(hs[c], hs[d]))
+        if if water { low > 1.0 || j == 0 } else { top < -7.5 } { continue }
+        for k in [a, b, c, b, d, c] { m.idx.push(from + k.to_u32()) }
+    } }
+}
+/// The sea, the fjord and the lake inside the grid: small cells by the shore, large ones where it is deep.
+priv fn Land.sheet(l: Land, mut m: santa.Mesh) {
+    let big: u64 = 7
+    let at: Vec<u32> = std.Vec.filled(LAND_W * LAND_D, 0u32)
+    for bj in 0..(LAND_D - 1) / big { for bi in 0..(LAND_W - 1) / big {
+        let deep = true
+        for j in 0..big + 1 { for i in 0..big + 1 { if l.h[(bj * big + j) * LAND_W + bi * big + i] > -7.5 { deep = false } } }
+        let k = if deep { big } else { 1 }
+        for j in 0..big / k { for i in 0..big / k {
+            let c = (bj * big + j * k) * LAND_W + bi * big + i * k
+            let four = [c, c + k, c + k * LAND_W, c + k * LAND_W + k]
+            let low: f32 = 1000.0
+            for q in four { low = std.f32.min(low, l.h[q]) }
+            if low > 0.6 { continue }
+            for q in four { if at[q] == 0 {
+                m.dot(santa.v3(LAND_X + LAND_CELL * (q % LAND_W).to_f32(), 0.0, LAND_Z + LAND_CELL * (q / LAND_W).to_f32()), santa.v3(0.0, 1.0 + smooth(-7.0, 0.0, l.h[q]), 0.0))
+                at[q] = (m.verts.len() / 6).to_u32()
+            } }
+            for q in [0u64, 1, 2, 1, 3, 2] { m.idx.push(at[four[q]] - 1) }
+        } }
+    } }
+}
+/// The river, and its fall.
+priv fn Land.brook(l: Land, mut m: santa.Mesh) {
+    let n = l.river.len()
+    let ps: Vec<santa.V3> = []
+    let ws: Vec<f32> = []
+    for i in 0..n {
+        let p = l.river[i]
+        if i + 1 < n && p.y - l.river[i + 1].y > 60.0 {
+            // Over the lip and down in a bow.
+            let q = l.river[i + 1]
+            for k in 0u32..9 {
+                let t = k.to_f32() / 9.0
+                ps.push(santa.v3(santa.mixf(p.x, q.x, t * 1.15), p.y + 0.4 - (p.y - q.y) * t * t, santa.mixf(p.z, q.z, t * 1.15)))
+                ws.push(l.wide[i])
+            }
+            continue
+        }
+        ps.push(p)
+        ws.push(l.wide[i])
+    }
+    let from = (m.verts.len() / 6).to_u32()
+    let c = ps.len()
+    for i in 0..c {
+        let a = ps[if i > 0 { i - 1 } else { 0 }]
+        let b = ps[if i + 1 < c { i + 1 } else { i }]
+        let way = b.sub(a)
+        let side = santa.UP.cross(way).unit(santa.v3(1.0, 0.0, 0.0))
+        for k in 0u32..5 {
+            let u = k.to_f32() * 0.5 - 1.0
+            let p = ps[i].add(side.scale(u * (ws[i] + 2.2)))
+            m.dot(p, way.cross(side).unit(santa.UP).scale(1.0 + u.abs()))
+        }
+    }
+    m.grid(from, 5, c.to_u32())
+}

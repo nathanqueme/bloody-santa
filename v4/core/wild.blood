@@ -1,0 +1,397 @@
+/// All that grows, and the stones between: woods in clumps with clearings, and always a gap left to look through.
+namespace rails
+
+// ---- shapes ----------------------------------------------------------------
+/// TREE is the crown of a broad tree, a heap of six soft lumps in the unit ball. FAR_PINE is three plain cones, a metre
+/// tall from its base. ROCK is a stone with twenty flat sides, and a tree top when seen from afar.
+/// WILD_4 is a tuft: blades that lean out from the middle, a metre tall.
+pub fn wild_mesh(shape: u32) -> santa.Mesh {
+    let m = santa.Mesh { verts: [], idx: [] }
+    if shape == TREE { crown(mut m) }
+    if shape == FAR_PINE { spire(mut m) }
+    if shape == ROCK { cobble(mut m) }
+    if shape == WILD_4 { tuft(mut m) }
+    move m
+}
+/// Twenty flat sides, no two alike.
+priv fn cobble(mut m: santa.Mesh) {
+    let p: Vec<santa.V3> = [santa.UP]
+    for i in 0u32..10 {
+        let a = santa.TAU * i.to_f32() / 10.0
+        let y: f32 = if i % 2 == 0 { 0.447 } else { -0.447 }
+        p.push(santa.v3(0.894 * std.f32.cos(a), y, 0.894 * std.f32.sin(a)))
+    }
+    p.push(santa.v3(0.0, -1.0, 0.0))
+    for i in 0u64..12 { p[i] = p[i].scale(1.0 - 0.34 * luck(i.to_u32(), 91)) }
+    for i in 0u64..5 {
+        let a = 1 + i * 2
+        let b = 1 + (i * 2 + 2) % 10
+        let e = 1 + (i * 2 + 3) % 10
+        for k in [[0u64, a, b], [a, a + 1, b], [a + 1, e, b], [11, a + 1, e]] {
+            let u = p[k[0]]
+            let v = p[k[1]]
+            let w = p[k[2]]
+            let n = v.sub(u).cross(w.sub(u)).unit(santa.UP)
+            if n.dot(u) < 0.0 { n = n.scale(-1.0) }
+            for q in [u, v, w] {
+                m.idx.push((m.verts.len() / 6).to_u32())
+                m.dot(q, n)
+            }
+        }
+    }
+}
+/// A soft ball of forty-eight triangles, lit half as itself and half as part of the whole crown.
+priv fn lump(mut m: santa.Mesh, c: santa.V3, half: santa.V3, turn: f32) {
+    let at = (m.verts.len() / 6).to_u32()
+    for j in 0u32..5 { for i in 0u32..8 {
+        let b = 3.1415927 * j.to_f32() / 4.0
+        let a = turn + santa.TAU * (i.to_f32() + 0.5 * (j % 2).to_f32()) / 8.0
+        let v = santa.v3(std.f32.sin(b) * std.f32.cos(a), std.f32.cos(b), std.f32.sin(b) * std.f32.sin(a))
+        let q = c.add(santa.v3(v.x * half.x, v.y * half.y, v.z * half.z))
+        m.dot(q, v.add(q.scale(0.6)).add(santa.v3(0.0, 0.12, 0.0)).unit(santa.UP))
+    } }
+    for j in 0u32..4 { for i in 0u32..8 {
+        let a = at + j * 8 + i
+        let b = at + j * 8 + (i + 1) % 8
+        // Every other ring is half a step round.
+        if j > 0 { for k in 0u64..3 { m.idx.push(if j % 2 == 0 { [a, b, a + 8][k] } else { [a, b, b + 8][k] }) } }
+        if j < 3 { for k in 0u64..3 { m.idx.push(if j % 2 == 0 { [b, a + 8, b + 8][k] } else { [a, a + 8, b + 8][k] }) } }
+    } }
+}
+priv fn crown(mut m: santa.Mesh) {
+    lump(mut m, santa.v3(0.0, 0.36, 0.0), santa.v3(0.68, 0.64, 0.68), 0.2)
+    for i in 0u32..5 {
+        let a = santa.TAU * (i.to_f32() + 0.35 * luck(i, 81)) / 5.0
+        let r = 0.46 + 0.10 * luck(i, 82)
+        let y = -0.42 + 0.42 * luck(i, 83)
+        lump(mut m, santa.v3(r * std.f32.cos(a), y, r * std.f32.sin(a)), santa.v3(0.56, 0.50, 0.56).scale(0.86 + 0.24 * luck(i, 84)), a)
+    }
+}
+priv fn spire(mut m: santa.Mesh) {
+    for tier in 0u32..3 {
+        let k = tier.to_f32()
+        let low = 0.10 + 0.27 * k
+        let top = if tier == 2 { 1.0f32 } else { low + 0.46 }
+        let wide = 0.98 - 0.27 * k
+        let at = (m.verts.len() / 6).to_u32()
+        for i in 0u32..8 {
+            let a = santa.TAU * (i.to_f32() + 0.5 * k) / 8.0
+            let c = std.f32.cos(a)
+            let s = std.f32.sin(a)
+            m.dot(santa.v3(c * wide, low, s * wide), santa.v3(c, 0.6, s).unit(santa.UP))
+            m.dot(santa.v3(0.0, top, 0.0), santa.v3(c, 0.9, s).unit(santa.UP))
+        }
+        for i in 0u32..8 { for v in [at + i * 2, at + i * 2 + 1, at + (i + 1) % 8 * 2] { m.idx.push(v) } }
+    }
+}
+priv fn tuft(mut m: santa.Mesh) {
+    for i in 0u32..11 {
+        let a = santa.TAU * (i.to_f32() * 0.382)
+        let out = 0.20 + 0.80 * luck(i, 71)
+        let tall = 1.0 - 0.45 * out * luck(i, 72)
+        let c = std.f32.cos(a)
+        let s = std.f32.sin(a)
+        let at = (m.verts.len() / 6).to_u32()
+        let n = santa.v3(c * 0.35, 1.0, s * 0.35).unit(santa.UP)
+        for e in [-1.0f32, 1.0] { m.dot(santa.v3(c * 0.10 - s * e * 0.10, 0.0, s * 0.10 + c * e * 0.10), n) }
+        for e in [-1.0f32, 1.0] { m.dot(santa.v3(c * out * 0.45 - s * e * 0.075, tall * 0.66, s * out * 0.45 + c * e * 0.075), n) }
+        m.dot(santa.v3(c * out, tall, s * out), n)
+        for k in [0u32, 1, 2, 2, 1, 3, 2, 3, 4] { m.idx.push(at + k) }
+    }
+}
+
+/// 0 to 1, the same for the same two.
+@overflow(wrap)
+priv fn luck(i: u32, k: u32) -> f32 {
+    let h: u32 = (i + 7) * 374761393u32 + (k + 3) * 668265263u32
+    h = (h ^ (h >> 13)) * 1274126177u32
+    h = h ^ (h >> 16)
+    (h & 65535).to_f32() / 65536.0
+}
+
+// ---- where -----------------------------------------------------------------
+/// Where the country lies open: `side` 1 on the left, -1 on the right, 0 both. Trees keep under the eye there.
+priv struct Vista { from: f32, to: f32, side: f32 }
+priv const VISTAS: [Vista; 17] = [
+    Vista { from: 60.0, to: 780.0, side: 1.0 }, Vista { from: 90.0, to: 330.0, side: -1.0 }, Vista { from: 430.0, to: 700.0, side: -1.0 }
+    Vista { from: 960.0, to: 1130.0, side: -1.0 }, Vista { from: 1240.0, to: 1420.0, side: -1.0 }, Vista { from: 1540.0, to: 1720.0, side: -1.0 }
+    Vista { from: 1830.0, to: 1980.0, side: -1.0 }, Vista { from: 1330.0, to: 1500.0, side: 1.0 }, Vista { from: 2270.0, to: 2580.0, side: 0.0 }
+    Vista { from: 2920.0, to: 3330.0, side: 0.0 }, Vista { from: 3400.0, to: 3640.0, side: 0.0 }, Vista { from: 3680.0, to: 4170.0, side: -1.0 }
+    Vista { from: 4540.0, to: 4700.0, side: 1.0 }, Vista { from: 4760.0, to: 5060.0, side: -1.0 }, Vista { from: 5380.0, to: 5560.0, side: -1.0 }
+    Vista { from: 5740.0, to: 6040.0, side: -1.0 }, Vista { from: 6040.0, to: 6600.0, side: 0.0 }
+]
+priv fn vista(l: Line, s: f32, side: f32) -> f32 {
+    let k: f32 = 0.0
+    for v in VISTAS { if v.side * side >= 0.0 { k = std.f32.max(k, l.within(Span { from: v.from, to: v.to }, s, 40.0)) } }
+    k
+}
+/// Room for the train, for what others build, and for the mouths of tunnels.
+priv fn taken(l: Line, x: f32, z: f32, s: f32, off: f32, spread: f32) -> bool {
+    if off < 4.5 + spread { return true }
+    for y in YARDS {
+        let a = x - y.p.x
+        let b = z - y.p.z
+        if a * a + b * b < y.r * y.r * 0.72 { return true }
+    }
+    if off < 14.0 + spread {
+        for t in TUNNELS { if l.off(t.from, s).abs() < 9.0 || l.off(t.to, s).abs() < 9.0 { return true } }
+        for t in [VIADUCT, FJORD_BRIDGE, GALLERY] { if l.within(t, s, 8.0) > 0.0 { return true } }
+        if l.within(STATION, s, 14.0) > 0.0 { return true }
+    }
+    false
+}
+
+// ---- what ------------------------------------------------------------------
+priv const PINES: u32 = 0
+priv const LARCHES: u32 = 1
+priv const BIRCHES: u32 = 2
+priv const ROUND_ONES: u32 = 3
+
+/// Which kind likes it here. `pick` drifts slowly over the map, so each kind stands in groves.
+priv fn kind_of(l: Line, s: f32, off: f32, h: f32, snow: f32, pick: f32) -> u32 {
+    // Shares of larch, birch and round ones; the rest is pine.
+    let a = santa.v3(0.40, 0.20, 0.20)
+    if l.within(Span { from: -500.0, to: 890.0 }, s, 60.0) > 0.5 { a = santa.v3(0.18, 0.20, 0.40) }
+    if s > 2000.0 && s < 4350.0 { a = santa.v3(0.12, 0.02, 0.0) }
+    if s >= 4350.0 && s < 5250.0 { a = santa.v3(0.07, 0.05, 0.0) }
+    if s >= 5250.0 && s < 6330.0 { a = santa.v3(0.16, 0.50, 0.08) }
+    if off > 170.0 { a = a.mix(if h < 40.0 { santa.v3(0.30, 0.18, 0.20) } else { santa.v3(0.22, 0.04, 0.02) }, smooth(170.0, 320.0, off)) }
+    a = a.scale(1.0 - 0.96 * smooth(0.25, 0.75, snow))
+    if pick < a.z { ROUND_ONES } else if pick < a.z + a.y { BIRCHES } else if pick < a.z + a.y + a.x { LARCHES } else { PINES }
+}
+priv fn gold(i: u32) -> santa.V3 { santa.v3(0.80, 0.40, 0.05).mix(santa.v3(0.86, 0.56, 0.09), luck(i, 21)).mix(santa.v3(0.72, 0.24, 0.03), 0.8 * luck(i, 22) * luck(i, 23)) }
+priv fn russet(i: u32) -> santa.V3 {
+    let k = luck(i, 24)
+    let c = if k < 0.36 { santa.v3(0.72, 0.13, 0.04) } else if k < 0.70 { santa.v3(0.82, 0.30, 0.04) } else if k < 0.88 { santa.v3(0.80, 0.48, 0.07) } else { santa.v3(0.34, 0.36, 0.08) }
+    c.scale(0.86 + 0.24 * luck(i, 25))
+}
+priv fn straw(i: u32) -> santa.V3 { santa.v3(0.86, 0.62, 0.10).mix(santa.v3(0.70, 0.60, 0.14), luck(i, 26)) }
+
+/// One tree with its foot at `p`. Close to the line (`fine`) it is made with care, further off out of a few triangles.
+priv fn tree(mut t: Tiles, i: u32, kind: u32, p: santa.V3, tall: f32, off: f32) {
+    let f = santa.Frame.at(p, santa.TAU * luck(i, 10))
+    let fine = off < 50.0
+    // Afar every other tree is enough, a little bigger.
+    let afar = i % 2 == 0
+    if kind == PINES || kind == LARCHES {
+        let g = luck(i, 9)
+        let r = tall * (if kind == PINES { 0.215f32 } else { 0.19 } + 0.05 * luck(i, 8))
+        let hue = if kind == LARCHES { gold(i) } else { santa.v3(0.030 + 0.03 * g, 0.105 + 0.07 * g, 0.062 + 0.03 * luck(i, 7)) }
+        let mat = if kind == LARCHES { M_LEAF } else { santa.M_TREE }
+        let half = santa.v3(r, tall, r)
+        if fine { t.only(valley.PINE, f, half, 0.0, mat, hue, 0, 0) } else { t.only(FAR_PINE, f, half, 0.0, mat, hue, 0, 0) }
+        t.only(FAR_PINE, f, half, 0.0, mat, hue, 1, 1)
+        if afar { t.only(FAR_PINE, f, half.scale(1.2), 0.0, mat, hue, 2, 2) }
+        return
+    }
+    let birch = kind == BIRCHES
+    let hue = if birch { straw(i) } else { russet(i) }
+    let w = tall * (if birch { 0.20f32 } else { 0.36 } + 0.06 * luck(i, 8))
+    let h = tall * if birch { 0.36f32 } else { 0.33 }
+    let mid = f.moved(santa.v3(0.0, tall - h, 0.0))
+    let bark = if birch { santa.v3(0.80, 0.77, 0.70) } else { santa.v3(0.17, 0.10, 0.06) }
+    let thick = tall * if birch { 0.013f32 } else { 0.026 }
+    let stem = santa.v3(thick, tall * 0.34, thick)
+    if fine {
+        let lean = f.pitch(0.10 * (luck(i, 11) - 0.5))
+        t.only(if off < 20.0 { santa.DRUM } else { valley.PRISM }, lean.moved(santa.v3(0.0, stem.y, 0.0)), stem, 0.0, santa.M_WOOD, bark, 0, 0)
+        t.only(TREE, mid, santa.v3(w, h, w), 0.0, M_LEAF, hue, 0, 0)
+        // A second, smaller heap on its shoulder, touched by the sun.
+        if off < 20.0 { t.only(TREE, mid.moved(santa.v3(w * 0.22, h * 0.34, w * 0.1)).spin(1.3), santa.v3(w, h, w).scale(0.74), 0.0, M_LEAF, hue.mix(santa.v3(0.95, 0.68, 0.14), 0.28), 0, 0) }
+    } else {
+        if birch { t.only(valley.PRISM, f.moved(santa.v3(0.0, stem.y, 0.0)), stem, 0.0, santa.M_WOOD, bark, 0, 0) }
+        t.only(if off < 58.0 { TREE } else { ROCK }, mid, santa.v3(w, h, w), 0.0, M_LEAF, hue, 0, 0)
+    }
+    if birch { t.only(valley.PRISM, f.moved(santa.v3(0.0, stem.y, 0.0)), stem.scale(1.2), 0.0, santa.M_WOOD, bark, 1, 1) }
+    t.only(ROCK, mid, santa.v3(w, h, w).scale(1.12), 0.0, M_LEAF, hue, 1, 1)
+    if afar { t.only(ROCK, mid, santa.v3(w, h, w).scale(1.3), 0.0, M_LEAF, hue, 2, 2) }
+}
+priv fn bush(mut t: Tiles, i: u32, p: santa.V3, r: f32, snow: f32, off: f32) {
+    let f = santa.Frame.at(p.add(santa.v3(0.0, r * 0.42, 0.0)), santa.TAU * luck(i, 30))
+    let hue = if luck(i, 31) < 0.45 { russet(i) } else { santa.v3(0.22, 0.26, 0.07).mix(santa.v3(0.55, 0.34, 0.06), luck(i, 32)) }
+    if snow > 0.4 {
+        // Half of them have gone under; the others wear a cushion.
+        if luck(i, 33) < 0.5 { return }
+        let k = r * 0.8
+        t.only(if off < 26.0 { TREE } else { ROCK }, f, santa.v3(k, k * 0.55, k), 0.0, M_LEAF, santa.v3(0.05, 0.13, 0.08), 0, 0)
+        t.only(if off < 26.0 { TREE } else { ROCK }, f.moved(santa.v3(0.0, k * 0.24, 0.0)), santa.v3(k * 0.86, k * 0.44, k * 0.86), 0.0, santa.M_SNOW, santa.WHITE, 0, 0)
+        return
+    }
+    t.only(if off < 26.0 { TREE } else { ROCK }, f, santa.v3(r, r * 0.72, r), 0.0, M_LEAF, hue, 0, 0)
+}
+priv fn stone(mut t: Tiles, i: u32, p: santa.V3, r: f32) {
+    let f = santa.Frame.at(p.add(santa.v3(0.0, r * 0.22, 0.0)), santa.TAU * luck(i, 40)).pitch(0.7 * luck(i, 41) - 0.35)
+    let hue = santa.v3(0.30, 0.28, 0.27).scale(0.8 + 0.45 * luck(i, 42))
+    t.only(ROCK, f, santa.v3(r, r * (0.6 + 0.3 * luck(i, 43)), r * 0.8), 0.0, M_ROCK, hue, 0, 0)
+    if r > 1.6 { t.only(ROCK, f, santa.v3(r, r * 0.7, r * 0.8), 0.0, M_ROCK, hue, 1, 1) }
+}
+
+/// How thick the woods are meant to be, 0 to 1.
+priv fn cover(s: f32, off: f32, h: f32) -> f32 {
+    let by: f32 = 0.42
+    if s > 900.0 { by = 0.46 }
+    if s > 1290.0 && s < 1640.0 { by = 0.24 }
+    if s > 1980.0 { by = 0.80 }
+    if s > 2560.0 { by = 0.56 }
+    if s > 2950.0 { by = 0.34 }
+    if s > 4170.0 { by = 0.74 }
+    if s > 5300.0 { by = 0.55 }
+    if s > 6040.0 { by = 0.36 }
+    let k = santa.mixf(by, 0.62, smooth(110.0, 260.0, off))
+    k * (1.0 - smooth(118.0, 172.0, h))
+}
+
+pub fn wild_build(mut t: Tiles, l: Land) {
+    forests(mut t, l)
+    verge(mut t, l)
+}
+priv fn forests(mut t: Tiles, l: Land) {
+    let line = l.line
+    let gap: f32 = 8.6
+    let i: u32 = 0
+    for row in 0u32..290 { for col in 0u32..356 {
+        i += 1
+        let x = -1580.0 + gap * (col.to_f32() + 0.95 * luck(i, 1))
+        let z = -1130.0 + gap * (row.to_f32() + 0.95 * luck(i, 2))
+        let n = line.near(x, z)
+        let s = n.0
+        let off = n.1
+        if off > 560.0 || off < 6.5 { continue }
+        // Fewer and fewer with distance.
+        if luck(i, 3) > 1.0 - 0.72 * smooth(70.0, 260.0, off) { continue }
+        let f = valley.noise(x * 0.0088 + 40.0, z * 0.0088) * 0.62 + valley.noise(x * 0.031, z * 0.031 + 9.0) * 0.38
+        let p = line.at(s)
+        let way = line.at(s + 2.0).sub(p)
+        let side: f32 = if way.z * (x - p.x) - way.x * (z - p.z) > 0.0 { 1.0 } else { -1.0 }
+        // Beside the line they come in short runs, with gaps between.
+        let run = valley.noise(s * 0.024 + 31.0 * side, 4.0 + side)
+        let c = 0.72 - 0.42 * cover(s, off, 0.0) - 0.22 * smooth(0.50, 0.70, run) * smooth(90.0, 40.0, off)
+        let thick = smooth(c - 0.02, c + 0.07, f)
+        let lone = luck(i, 4) < 0.012
+        let edge = thick < 0.75
+        if luck(i, 5) > thick && !lone { continue }
+        if taken(line, x, z, s, off, 2.2) { continue }
+        let h = l.height(x, z)
+        if h < 0.8 { continue }
+        if luck(i, 6) < smooth(112.0, 172.0, h) { continue }
+        if (l.height(x + 3.0, z) - h).abs() + (l.height(x, z + 3.0) - h).abs() > 4.2 { continue }
+        let snow = l.snow(x, z)
+        let pick = santa.clamp01((valley.noise(x * 0.013 + 70.0, z * 0.013 + 20.0) - 0.5) * 1.75 + 0.5 + 0.34 * (luck(i, 12) - 0.5))
+        let kind = kind_of(line, s, off, h, snow, pick)
+        let big = 0.72 + 0.62 * luck(i, 13) * luck(i, 14) + 0.22 * luck(i, 15)
+        if edge && !lone { big *= 0.74 }
+        if lone && thick < 0.3 { big = 1.25 }
+        if h > 95.0 { big *= 1.0 - 0.35 * smooth(95.0, 165.0, h) }
+        let tall = [14.0f32, 13.0, 10.5, 9.5][kind.to_u64()] * big
+        // What the passenger sees past it.
+        if off < 300.0 && line.under(s) < 0.5 {
+            let open = vista(line, s, side)
+            let eye = p.y + 2.6
+            // A wooded slope is a view too.
+            let hill = off > 24.0 && (h - eye) / off > santa.mixf(0.10, 0.20, open)
+            let low = h + tall < eye + off * santa.mixf(0.02, -0.035, open)
+            let screen = open < 0.4 && run > 0.55 && off > 8.0
+            if open < 0.4 && off > 120.0 { screen = true }
+            if !hill && !low && !screen {
+                // Young ones, whose tips stay under the eye, or a bush.
+                let room = eye + off * santa.mixf(0.0, -0.035, open) - h
+                if off < 11.0 || luck(i, 20) < 0.35 { continue }
+                if room > 3.2 { tall = std.f32.min(tall, room * (0.7 + 0.3 * luck(i, 27))) } else {
+                    if off < 90.0 { bush(mut t, i, santa.v3(x, h, z), std.f32.min(0.7 + 1.1 * luck(i, 19), std.f32.max(room, 0.7)), snow, off) }
+                    continue
+                }
+            }
+        }
+        tree(mut t, i, kind, santa.v3(x, h - 0.25, z), tall, off)
+        if edge && off < 120.0 && luck(i, 16) < 0.5 {
+            let a = x + 3.0 * (luck(i, 17) - 0.5)
+            let b = z + 5.0 * (luck(i, 18) - 0.5)
+            if off > 10.0 { bush(mut t, i, santa.v3(a, l.height(a, b), b), 0.8 + 0.9 * luck(i, 19), snow, off) }
+        }
+    } }
+}
+/// What whisks past just outside: banks of grass, heather and bracken, flowers, stones, a log, a mushroom.
+priv fn verge(mut t: Tiles, l: Land) {
+    let line = l.line
+    let all: u32 = 26000
+    for i in 0u32..all {
+        let s = i.to_f32() * line.long / all.to_f32()
+        let side: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let k = luck(i, 50)
+        let off = 4.6 + 22.0 * k * k * k + 2.6 * luck(i, 51)
+        if line.under(s) > 0.0 { continue }
+        // One thing grows for thirty metres or so, then another, then nothing much.
+        let patch = valley.noise(s * 0.040 + 50.0 * side, 8.0 + off * 0.12)
+        let sort = valley.noise(s * 0.026 + 90.0 * side, 17.0 + off * 0.05)
+        let what = luck(i, 52)
+        if what > smooth(0.26, 0.62, patch) + 0.10 { continue }
+        let f = line.frame(s)
+        let at = f.world(santa.v3(side * off, 0.0, 0.0))
+        if taken(line, at.x, at.z, s, off, 0.0) { continue }
+        let h = l.height(at.x, at.z)
+        if h < 0.35 { continue }
+        let p = santa.v3(at.x, h - 0.04, at.z)
+        let snow = l.snow(at.x, at.z)
+        let g = santa.Frame.at(p, santa.TAU * luck(i, 53))
+        let odd = luck(i, 49)
+        if odd < 0.035 + 0.03 * snow {
+            stone(mut t, i, p, 0.25 + 0.9 * luck(i, 54) * luck(i, 55))
+            continue
+        }
+        if snow > 0.5 {
+            // Dry stalks through the snow, and little firs.
+            if odd > 0.96 && off > 6.5 {
+                let tall = 1.0 + 1.8 * luck(i, 57)
+                t.only(valley.PINE, g, santa.v3(tall * 0.30, tall, tall * 0.30), 0.0, santa.M_TREE, santa.v3(0.04, 0.14, 0.08), 0, 0)
+            } else if sort > 0.5 && odd < 0.45 { t.only(WILD_4, g, santa.v3(0.22, 0.45 + 0.40 * luck(i, 56), 0.22), 0.0, M_LEAF, santa.v3(0.56, 0.38, 0.18), 0, 0) }
+            continue
+        }
+        if odd > 0.985 {
+            if off > 7.0 { log(mut t, i, g) }
+            continue
+        }
+        if odd > 0.97 {
+            toadstools(mut t, i, g)
+            continue
+        }
+        if odd > 0.90 {
+            if off > 5.8 { bush(mut t, i, p, 0.40 + 0.6 * luck(i, 62), snow, off) }
+            continue
+        }
+        let r = 0.30 + 0.34 * luck(i, 59)
+        let up = 0.7 + 0.5 * luck(i, 56)
+        if h < 1.8 {
+            t.only(WILD_4, g, santa.v3(0.40, 1.3 + 0.7 * luck(i, 56), 0.40), 0.0, M_GRASS, santa.v3(0.62, 0.48, 0.20), 0, 0)
+        } else if sort < 0.36 {
+            // Heather.
+            t.only(WILD_4, g, santa.v3(r * 1.3, r * up, r * 1.3), 0.0, M_GRASS, santa.v3(0.42, 0.13, 0.30).mix(santa.v3(0.60, 0.24, 0.36), luck(i, 61)), 0, 0)
+        } else if sort > 0.66 {
+            // Bracken, gone rusty.
+            t.only(WILD_4, g, santa.v3(r * 1.6, r * 1.1 * up, r * 1.6), 0.0, M_GRASS, santa.v3(0.62, 0.25, 0.05).mix(santa.v3(0.70, 0.42, 0.08), luck(i, 61)), 0, 0)
+        } else {
+            t.only(WILD_4, g, santa.v3(r, r * 1.7 * up, r), 0.0, M_GRASS, santa.v3(0.32, 0.34, 0.09).mix(santa.v3(0.76, 0.56, 0.20), luck(i, 58) * smooth(0.36, 0.60, sort)), 0, 0)
+            if odd < 0.45 && off < 11.0 { flowers(mut t, i, g, sort) }
+        }
+    }
+}
+priv fn flowers(mut t: Tiles, i: u32, g: santa.Frame, sort: f32) {
+    let hue = [santa.v3(0.95, 0.70, 0.10), santa.v3(0.92, 0.88, 0.80), santa.v3(0.72, 0.18, 0.38), santa.v3(0.36, 0.26, 0.72)][(santa.clamp01((sort - 0.36) / 0.30) * 3.99).to_u64()]
+    for k in 0u32..3 {
+        let a = santa.v3(0.9 * (luck(i + k * 91, 64) - 0.5), 0.40 + 0.25 * luck(i + k * 91, 65), 0.9 * (luck(i + k * 91, 66) - 0.5))
+        t.only(ROCK, g.moved(a), santa.v3(0.075, 0.045, 0.075), 0.0, M_LEAF, hue, 0, 0)
+    }
+}
+priv fn log(mut t: Tiles, i: u32, g: santa.Frame) {
+    let r = 0.16 + 0.10 * luck(i, 67)
+    t.only(santa.DRUM, g.moved(santa.v3(0.0, r * 0.8, 0.0)).pitch(1.5707964), santa.v3(r, 1.1 + 1.2 * luck(i, 68), r), 0.0, santa.M_WOOD, santa.v3(0.30, 0.18, 0.10), 0, 0)
+    t.only(TREE, g.moved(santa.v3(0.0, r * 1.5, 0.5)), santa.v3(r * 0.9, 0.06, 0.5), 0.0, M_LEAF, santa.v3(0.24, 0.36, 0.08), 0, 0)
+}
+priv fn toadstools(mut t: Tiles, i: u32, g: santa.Frame) {
+    for k in 0u32..3 {
+        let a = luck(i + k * 57, 69)
+        let f = g.moved(santa.v3(0.34 * k.to_f32() - 0.3, 0.0, 0.5 * a))
+        let r = 0.10 + 0.09 * a
+        t.only(valley.FAR_BOX, f.moved(santa.v3(0.0, r, 0.0)), santa.v3(r * 0.32, r * 1.1, r * 0.32), r * 0.2, santa.M_PLAIN, santa.v3(0.86, 0.80, 0.70), 0, 0)
+        t.only(valley.FAR_BALL, f.moved(santa.v3(0.0, r * 2.0, 0.0)), santa.v3(r, r * 0.62, r), 0.0, santa.M_CANDY, santa.v3(0.74, 0.08, 0.05), 0, 0)
+    }
+}

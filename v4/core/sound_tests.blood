@@ -1,0 +1,46 @@
+namespace rails
+
+test "every sound is finite and not too loud, and no loop has a seam" {
+    for id in 0u32..S_HALL_L {
+        let x = sound(id)
+        assert x.len() > 1000
+        let step: f32 = 0.0
+        let top: f32 = 0.0
+        for i in 0..x.len() {
+            assert x[i].abs() <= 1.0
+            top = std.f32.max(top, x[i].abs())
+            if i > 0 { step = std.f32.max(step, (x[i] - x[i - 1]).abs()) }
+        }
+        assert top > 0.05
+        if id < LOOPS { assert (x[0] - x[x.len() - 1]).abs() <= step } else { assert x[x.len() - 1].abs() < 0.02 }
+    }
+}
+
+test "the band is in tune with itself: instruments are finite, scores have notes a band can play" {
+    for id in S_CELESTA..S_TUNE { for x in sound(id) { assert x.abs() <= 1.0 } }
+    for id in S_TUNE..SOUNDS {
+        let p = sound(id)
+        assert p[0] > 50.0 && p[0] < 90.0
+        let i = SCORE_HEAD
+        while i < p.len() {
+            assert p[i] >= 0.0 && p[i] < p[0]
+            assert p[i + 1] < 9.0
+            assert p[i + 2] == 0.0 || p[i + 2] > 25.0 && p[i + 2] < 104.0
+            assert p[i + 3] > 0.0 && p[i + 3] < 1.0 && p[i + 4] > 0.0
+            i += SCORE_NOTE
+        }
+    }
+}
+
+test "each frame tells every loop how loud and how fast" {
+    let g = Game.new()
+    for k in 0u32..40 {
+        g.seek(170.0 * k.to_f32())
+        g.sit(k % VIEWS)
+        g.update(0.016)
+        let xs = hear(g.land, g.ride)
+        assert xs.len() == LOOPS.to_u64() * 2 + 11
+        for x in xs { assert x.abs() < 10000.0 }
+        for i in 0..LOOPS.to_u64() { assert xs[i * 2] >= 0.0 && xs[i * 2] <= 1.0 && xs[i * 2 + 1] > 0.4 }
+    }
+}

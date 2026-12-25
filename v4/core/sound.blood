@@ -1,0 +1,968 @@
+/// What is heard on the ride: iron, steam, water, birds and a small band, all made of sums when the page opens.
+///
+/// `audio.js` is the other half: it knows these numbers and plays them. Loops come first, then what happens once, then the
+/// band's instruments, one string or reed at a time, and last the scores they play from.
+namespace rails
+
+/// Wheels under the floor, and the same from outside: iron that hisses and sings.
+pub const L_ROLL: u32 = 0
+pub const L_RAIL: u32 = 1
+/// The boiler at rest.
+pub const L_STEAM: u32 = 2
+pub const L_WIND: u32 = 3
+pub const L_FIRE: u32 = 4
+pub const L_FOLK: u32 = 5
+pub const L_CUPS: u32 = 6
+pub const L_RIVER: u32 = 7
+pub const L_WAVES: u32 = 8
+pub const L_TUNNEL: u32 = 9
+pub const L_BRIDGE: u32 = 10
+pub const L_CRICKETS: u32 = 11
+/// The whistle for as long as it is held.
+pub const L_BLOW: u32 = 12
+pub const LOOPS: u32 = 13
+pub const S_WHISTLE: u32 = 13
+pub const S_BELL: u32 = 14
+pub const S_DOOR: u32 = 15
+/// Ta, and tam: `audio.js` puts them as far apart as the speed wants.
+pub const S_CLACK: u32 = 16
+pub const S_TAM: u32 = 17
+pub const S_SWITCH: u32 = 18
+pub const S_SIP: u32 = 19
+pub const S_PUFF: u32 = 20
+pub const S_PUFF_2: u32 = 21
+pub const S_GULL: u32 = 22
+pub const S_BIRD: u32 = 23
+pub const S_BIRD_2: u32 = 24
+pub const S_BIRD_3: u32 = 25
+pub const S_OWL: u32 = 26
+pub const S_COW: u32 = 27
+/// The opera house's own echo, one for each ear: music and whistles ring in it.
+pub const S_HALL_L: u32 = 28
+pub const S_HALL_R: u32 = 29
+/// The band. Nine strings of the opera's piano, two bars of a celesta, four violins and cellos, two accordion reeds, two of a
+/// clarinet, three of an electric piano, two strings of a double bass, and brushes on a drum: a stroke and a tap.
+pub const S_PIANO: u32 = 30
+pub const S_CELESTA: u32 = 39
+pub const S_STRINGS: u32 = 41
+pub const S_REED: u32 = 45
+pub const S_CLARINET: u32 = 47
+pub const S_TINES: u32 = 49
+pub const S_BASS: u32 = 52
+pub const S_BRUSH: u32 = 54
+pub const S_TAP: u32 = 55
+/// The first piece of music; the last sounds are music. Not samples but a score, see `Score`.
+pub const S_TUNE: u32 = 56
+pub const SOUNDS: u32 = 59
+
+// ---- how loud, and where ---------------------------------------------------
+/// How loud each loop is now, and how fast it plays: gain, rate, gain, rate... and then what `audio.js` times by itself:
+/// speed, metres gone, pull; how open the air is, 0 behind glass to 1; the joints, the puffs, the echo of a tunnel;
+/// and how many songbirds, owls, gulls and cowbells there are about.
+pub fn hear(l: Land, r: Ride) -> Vec<f32> {
+    let line = l.line
+    let inside = r.within == OURS || r.within == DINER
+    let cab = r.within == ENGINE
+    let open = if inside { 0.0f32 } else if cab { 0.62 } else { 1.0 }
+    // The nearest wheels, and the engine.
+    let d: f32 = 1.0e6
+    for c in 0u32..CARS { d = std.f32.min(d, line.at(r.s + OFFSET[c.to_u64()]).sub(r.eye).len()) }
+    let near = if r.within < CARS { 1.0f32 } else { 1.0 / (1.0 + std.f32.max(0.0, d - 5.0) / 16.0) }
+    let ahead = line.at(r.s + OFFSET[0]).sub(r.eye).len()
+    let engine = if cab { 1.0f32 } else { 1.0 / (1.0 + ahead / 13.0) }
+    let v = santa.clamp01(r.v / 27.0)
+    let go = std.f32.sqrt(v)
+    // The world outside is shut out by a tunnel and drowned a little by speed.
+    let air = (1.0 - r.under) * (if inside { 0.30f32 } else if cab { 0.35 } else { 1.0 })
+    let sea = std.f32.max(line.within(Span { from: 150.0, to: 760.0 }, r.s, 260.0), 0.55 * line.within(Span { from: 5960.0, to: 6700.0 }, r.s, 200.0))
+    let fall = std.f32.max(line.within(VIADUCT, r.s, 130.0), 0.22 * line.within(Span { from: 5500.0, to: 6000.0 }, r.s, 250.0))
+    let bridge = std.f32.max(line.within(FJORD_BRIDGE, r.s, 14.0), 0.55 * line.within(VIADUCT, r.s, 14.0))
+    let stop = line.within(STATION, r.s, 60.0) * (1.0 - smooth(0.0, 9.0, r.v))
+    let white = l.snow(r.eye.x, r.eye.z)
+    let green = (1.0 - white) * (1.0 - 0.8 * sea)
+    let day = 1.0 - r.night
+    let xs: Vec<f32> = Vec.with_capacity(LOOPS.to_u64() * 2 + 11)
+    let all: [(f32, f32); 13] = [
+        ((if inside { 0.40f32 } else { 0.26 * near }) * go, 0.62 + 0.62 * v)
+        ((if inside { 0.10f32 } else { 0.30 * near }) * v, 0.75 + 0.45 * v)
+        (engine * (0.10 + 0.16 * (1.0 - v)) * (if inside { 0.5f32 } else { 1.0 }), 1.0)
+        ((if inside { 0.17f32 } else if cab { 0.22 } else { 0.10 + 0.34 * near }) * (0.12 + go) + 0.10 * white * open, 0.80 + 0.40 * v)
+        (if cab { 0.75f32 } else if r.within == OURS { 0.30 } else if r.within == DINER { 0.10 } else { 0.0 }, if cab { 0.82f32 } else { 1.0 })
+        (if r.within == DINER { 0.40f32 } else if r.within == OURS { 0.20 + 0.06 * stop } else { 0.42 * stop * near }, 1.0)
+        (if r.within == DINER { 0.42f32 } else if r.within == OURS { 0.07 } else { 0.0 }, 1.0)
+        (fall * air * 0.75, 1.0)
+        (sea * air * 0.75, 1.0)
+        (smooth(0.35, 1.0, r.under) * (0.12 + 0.42 * go) * (if inside { 0.75f32 } else { 1.0 }), 0.85 + 0.3 * v)
+        (bridge * go * (if inside { 0.28f32 } else { 0.42 * near }), 0.8 + 0.35 * v)
+        (r.night * green * air * 0.30, 1.0)
+        (r.whistle * (0.20 + 0.42 * engine), 0.935 + 0.065 * std.f32.sqrt(std.f32.max(r.whistle, 0.0)))
+    ]
+    for a in all {
+        xs.push(a.0)
+        xs.push(a.1)
+    }
+    for x in [r.v, r.gone, r.pull, open, if inside { 1.0f32 } else { 0.85 * near }, engine * (if inside { 0.9f32 } else { 1.0 }), smooth(0.35, 1.0, r.under)] { xs.push(x) }
+    xs.push(day * green * air)
+    xs.push(r.night * (1.0 - sea) * air)
+    xs.push(day * sea * air)
+    xs.push(line.within(Span { from: 1330.0, to: 1600.0 }, r.s, 160.0) * day * air)
+    move xs
+}
+
+// ---- tape ------------------------------------------------------------------
+priv struct Reel {
+    s: Vec<f32>
+    seed: u32
+    /// What runs over the end comes in again at the start, so there is no seam.
+    round: bool
+}
+priv fn Reel.of(seconds: f32, seed: u32, round: bool) -> Reel { Reel { s: Vec.filled((seconds * santa.RATE).to_u64(), 0.0f32), seed: seed * 2654435u32 + 77, round } }
+priv fn Reel.hiss(mut t: Reel) -> f32 {
+    let x = t.seed
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    t.seed = x
+    (x >> 8).to_f32() / 8388608.0 - 1.0
+}
+priv fn Reel.luck(mut t: Reel) -> f32 { t.hiss() * 0.5 + 0.5 }
+priv fn reel_fade(db: f32) -> f32 { std.f32.exp(0.0 - db * 0.1151293 / santa.RATE) }
+/// A one-pole filter's step for a pitch.
+priv fn reel_pole(hz: f32) -> f32 { 1.0 - std.f32.exp(0.0 - 6.2831853 * hz / santa.RATE) }
+
+/// Noise between two pitches that swells `waves` times a lap, by `deep`, 0 to 1.
+priv fn Reel.band(mut t: Reel, low: f32, high: f32, gain: f32, waves: f32, deep: f32) {
+    let len = t.s.len()
+    let over: u64 = if t.round { 14000 } else { 0 }
+    let up = reel_pole(high)
+    let down = reel_pole(low)
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    let c: f32 = 0.0
+    let e: f32 = 0.0
+    let swell: f32 = 0.0
+    for i in 0..len + over {
+        a += (t.hiss() - a) * up
+        b += (a - b) * up
+        c += (b - c) * down
+        e += (b - c - e) * down
+        if i % 64 == 0 {
+            let k = santa.TAU * i.to_f32() / len.to_f32()
+            swell = gain * (1.0 - deep * (0.5 + 0.5 * std.f32.sin(k * waves + 0.9 * std.f32.sin(k * 2.0) + low)))
+        }
+        let x = (b - c - e) * swell
+        if i < over { t.s[i] = t.s[i] + x * std.f32.sqrt(i.to_f32() / over.to_f32()) }
+        else if i < len { t.s[i] = t.s[i] + x }
+        else { t.s[i - len] = t.s[i - len] + x * std.f32.sqrt(1.0 - (i - len).to_f32() / over.to_f32()) }
+    }
+}
+/// Something that rings after a knock, losing `db` a second.
+priv fn Reel.ring(mut t: Reel, at: f32, hz: f32, db: f32, gain: f32) {
+    let len = t.s.len()
+    let first = (at * santa.RATE).to_u64()
+    let w = 6.2831853 * hz / santa.RATE
+    let r = reel_fade(db)
+    let c = std.f32.cos(w) * r
+    let s = std.f32.sin(w) * r
+    let a: f32 = 0.0
+    let b = gain
+    for i in 0..(72.0 / db * santa.RATE).to_u64() {
+        let to = first + i
+        if to >= len {
+            if !t.round { return }
+            to = to % len
+        }
+        t.s[to] = t.s[to] + a
+        let q = a * c + b * s
+        b = b * c - a * s
+        a = q
+    }
+}
+/// A breath of noise between two pitches: `rise` seconds to come, `fall` to go.
+priv fn Reel.puff(mut t: Reel, at: f32, rise: f32, fall: f32, low: f32, high: f32, gain: f32) {
+    let len = t.s.len()
+    let first = (at * santa.RATE).to_u64()
+    let up = reel_pole(high)
+    let down = reel_pole(low)
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    let c: f32 = 0.0
+    let total = rise + fall
+    for i in 0..(total * santa.RATE).to_u64() {
+        let to = first + i
+        if to >= len {
+            if !t.round { return }
+            to = to % len
+        }
+        a += (t.hiss() - a) * up
+        b += (a - b) * up
+        c += (b - c) * down
+        let s = i.to_f32() / santa.RATE
+        let k = if s < rise { s / rise } else { (total - s) / fall }
+        t.s[to] = t.s[to] + (b - c) * k * k * (3.0 - 2.0 * k) * gain
+    }
+}
+/// A throat of a bird: a pure tone that bends from one pitch by another to a third.
+priv fn Reel.pipe(mut t: Reel, at: f32, hold: f32, hz: (f32, f32, f32), trill: f32, gain: f32) {
+    let len = t.s.len()
+    let first = (at * santa.RATE).to_u64()
+    let n = (hold * santa.RATE).to_u64()
+    let w: f32 = 0.0
+    for i in 0..n {
+        let to = first + i
+        if to >= len {
+            if !t.round { return }
+            to = to % len
+        }
+        let k = i.to_f32() / n.to_f32()
+        let f = (1.0 - k) * (1.0 - k) * hz.0 + 2.0 * k * (1.0 - k) * hz.1 + k * k * hz.2
+        w = std.f32.fract(w + f * (1.0 + trill * std.f32.sin(i.to_f32() * 0.0055)) / santa.RATE)
+        let e = std.f32.sin(3.1415927 * std.f32.sqrt(k))
+        let x = std.f32.sin(w * santa.TAU)
+        t.s[to] = t.s[to] + (x + 0.10 * x * x * x) * e * e * gain
+    }
+}
+/// A mouth that says nothing in particular: pitch, two formants from and to, dull because it is across the car.
+priv fn Reel.mumble(mut t: Reel, at: f32, hold: f32, hz: f32, to_hz: f32, from: (f32, f32), to: (f32, f32), gain: f32) {
+    let len = t.s.len()
+    let first = (at * santa.RATE).to_u64()
+    let n = (hold * santa.RATE).to_u64()
+    let w: f32 = 0.0
+    let y = [0.0f32, 0.0, 0.0, 0.0]
+    let p = [0.0f32, 0.0]
+    let q = [0.0f32, 0.0]
+    let g = [0.0f32, 0.0]
+    let far: f32 = 0.0
+    let far2: f32 = 0.0
+    let glot: f32 = 0.0
+    for i in 0..n {
+        let k = i.to_f32() / n.to_f32()
+        if i % 64 == 0 {
+            let f = [santa.mixf(from.0, to.0, k), santa.mixf(from.1, to.1, k)]
+            for j in 0u64..2 {
+                let e = std.f32.exp(0.0 - 3.1415927 * [95.0f32, 130.0][j] / santa.RATE)
+                p[j] = 2.0 * e * std.f32.cos(6.2831853 * f[j] / santa.RATE)
+                q[j] = e * e
+                g[j] = (1.0 - e) * 12.0 * std.f32.sin(6.2831853 * f[j] / santa.RATE) * [1.0f32, 0.55][j]
+            }
+        }
+        w = std.f32.fract(w + santa.mixf(hz, to_hz, k) * (1.0 + 0.012 * std.f32.sin(i.to_f32() * 0.0011)) / santa.RATE)
+        let pulse = if w < 0.6 { w * w * (0.6 - w) * 20.0 } else { 0.0f32 }
+        let src = (pulse - glot) * 8.0 + t.hiss() * 0.05
+        glot = pulse
+        let sum: f32 = 0.0
+        for j in 0u64..2 {
+            let o = src * g[j] + p[j] * y[j] - q[j] * y[j + 2]
+            y[j + 2] = y[j]
+            y[j] = o
+            sum += o
+        }
+        far += (sum - far) * 0.20
+        far2 += (far - far2) * 0.20
+        let e = std.f32.min(1.0, k * hold / 0.035) * std.f32.min(1.0, (1.0 - k) * hold / 0.07)
+        let o = (first + i) % len
+        t.s[o] = t.s[o] + far2 * e * e * gain
+    }
+}
+/// Reeds and bows that go on for ever: some voices close to `hz`, each as many whole waves to the lap, then made softer above
+/// `bright`. `square` 0 is a bow, 1 is a clarinet.
+priv fn Reel.bow(mut t: Reel, hz: f32, apart: [f32; 5], voices: u64, square: f32, sway: f32, bright: f32) {
+    let len = t.s.len()
+    let lap = len.to_f32() / santa.RATE
+    for j in 0..voices {
+        let waves = std.f32.round(hz * (1.0 + apart[j]) * lap)
+        let step = waves / len.to_f32()
+        let shakes = std.f32.round((4.7 + 0.33 * j.to_f32()) * lap)
+        let deep = sway * hz / (shakes / lap) / santa.TAU
+        let from = t.luck()
+        let turn = from * santa.TAU
+        let shift: f32 = 0.0
+        for i in 0..len {
+            if i % 32 == 0 { shift = from + 1.0 + deep * std.f32.sin(santa.TAU * shakes * i.to_f32() / len.to_f32() + turn) }
+            else { shift += deep * santa.TAU * shakes / len.to_f32() * std.f32.cos(santa.TAU * shakes * (i - i % 32).to_f32() / len.to_f32() + turn) }
+            // Whole numbers first: a float would lose its place in a long lap.
+            let w = std.f32.fract((i * waves.to_u64() % len).to_f32() / len.to_f32() + shift)
+            let x = reel_saw(w, step)
+            if square > 0.0 { x = x - square * reel_saw(std.f32.fract(w + 0.5), step) }
+            t.s[i] = t.s[i] + x
+        }
+    }
+    t.soften(bright)
+}
+/// A falling edge with its corner rounded, or it would whistle where it should not.
+priv fn reel_saw(w: f32, step: f32) -> f32 {
+    let x = 1.0 - 2.0 * w
+    if w < step {
+        let k = w / step
+        x + k + k - k * k - 1.0
+    } else if w > 1.0 - step {
+        let k = (w - 1.0) / step
+        x + k * k + k + k + 1.0
+    } else { x }
+}
+/// Twice round, so that the filter at the start has heard the end.
+priv fn Reel.soften(mut t: Reel, bright: f32) {
+    let up = reel_pole(bright)
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    let c: f32 = 0.0
+    let len = t.s.len()
+    for i in len - 4000..len {
+        a += (t.s[i] - a) * up
+        b += (a - b) * up
+        c += (b - c) * up
+    }
+    for i in 0..len {
+        a += (t.s[i] - a) * up
+        b += (a - b) * up
+        c += (b - c) * up
+        t.s[i] = c
+    }
+}
+/// The loudness of the whole made `rms`, and its peaks bent under `top`.
+priv fn Reel.level(mut t: Reel, rms: f32, top: f32) {
+    let sum: f32 = 0.0
+    let mean: f32 = 0.0
+    for x in t.s {
+        sum += x * x
+        mean += x
+    }
+    let n = t.s.len().to_f32()
+    mean = if t.round { mean / n } else { 0.0 }
+    let k = rms / std.f32.sqrt(sum / n + 1.0e-12)
+    for i in 0..t.s.len() { t.s[i] = reel_bend((t.s[i] - mean) * k, top) }
+}
+priv fn reel_bend(x: f32, top: f32) -> f32 {
+    let a = x.abs()
+    let knee = top * 0.6
+    if a < knee { return x }
+    let y = knee + (top - knee) * std.f32.tanh((a - knee) / (top - knee))
+    if x > 0.0 { y } else { 0.0 - y }
+}
+priv fn Reel.peak(mut t: Reel, top: f32) {
+    let k: f32 = 0.00001
+    for x in t.s { k = std.f32.max(k, x.abs()) }
+    for i in 0..t.s.len() { t.s[i] = t.s[i] * top / k }
+}
+/// The last of it goes to nothing.
+priv fn Reel.close(mut t: Reel, over: f32) {
+    let n = (over * santa.RATE).to_u64()
+    let from = t.s.len() - n
+    for i in 0..n {
+        let k = 1.0 - (i + 1).to_f32() / n.to_f32()
+        t.s[from + i] = t.s[from + i] * k * k * (3.0 - 2.0 * k)
+    }
+}
+
+// ---- the sounds ------------------------------------------------------------
+/// D, F sharp, A and B: a chord that is glad to leave and a little sorry.
+priv const CHIME: [f32; 4] = [293.66, 369.99, 440.0, 493.88]
+/// Steam over the lips of the whistle, `loud(i)` as given: 0 to 1 bends the pitch up into place as well.
+priv fn Reel.blow(mut t: Reel, from: f32, hold: f32, fall: f32) {
+    let first = (from * santa.RATE).to_u64()
+    let len = t.s.len()
+    for j in 0u64..4 {
+        let w: f32 = 0.0
+        let a: f32 = 0.0
+        let b: f32 = 0.0
+        let hz = CHIME[j]
+        let c = 2.0 * std.f32.sin(3.1415927 * hz / santa.RATE)
+        let part = [0.9f32, 0.75, 0.85, 0.42][j]
+        for i in 0..((hold + fall) * santa.RATE).to_u64() {
+            if first + i >= len { break }
+            let s = i.to_f32() / santa.RATE
+            let k = if s < hold { 1.0 - std.f32.exp(0.0 - s * (13.0 - j.to_f32())) } else { (1.0 - (s - hold) / fall) }
+            let bend = 0.945 + 0.055 * std.f32.sqrt(k) + 0.0022 * std.f32.sin(s * (29.0 + j.to_f32()))
+            w = std.f32.fract(w + hz * bend / santa.RATE)
+            let q = w * santa.TAU
+            // Breath that has found the same note.
+            b += c * a
+            a += c * (t.hiss() * 0.5 - b - 0.03 * a)
+            let x = std.f32.sin(q) + 0.16 * std.f32.sin(q * 2.0) + 0.13 * std.f32.sin(q * 3.0) + 0.03 * std.f32.sin(q * 5.0)
+            t.s[first + i] = t.s[first + i] + (x + a * 0.9) * k * k * part
+        }
+    }
+}
+/// A wheel over a joint: oak and iron, more oak than iron.
+priv fn Reel.wheel(mut t: Reel, k: f32) {
+    for m in [(68.0f32, 1.0f32, 210.0f32), (104.0, 0.95, 260.0), (171.0, 0.70, 330.0), (262.0, 0.50, 420.0), (415.0, 0.30, 560.0), (690.0, 0.14, 800.0), (1130.0, 0.05, 1100.0)] { t.ring(0.0, m.0 * k, m.2, m.1) }
+    t.puff(0.0, 0.002, 0.030, 250.0, 1500.0, 1.1)
+    t.puff(0.004, 0.02, 0.16, 60.0, 420.0, 0.7)
+    // No click at the very start.
+    for i in 0u64..40 { t.s[i] = t.s[i] * i.to_f32() / 40.0 }
+}
+
+pub fn sound(id: u32) -> Vec<f32> {
+    if id >= SOUNDS { return [0.0, 0.0] }
+    if id >= S_TUNE { return score(id - S_TUNE) }
+    if id == S_HALL_L { return opera.sound(opera.S_HALL_L) }
+    if id == S_HALL_R { return opera.sound(opera.S_HALL_R) }
+    if id >= S_PIANO { return instrument(id) }
+    let long = [6.0f32, 5.0, 4.0, 9.0, 7.0, 11.0, 9.0, 7.0, 13.0, 6.0, 5.0, 6.0, 4.0,
+        3.6, 2.6, 0.9, 0.34, 0.40, 0.10, 0.75, 0.42, 0.46, 1.1, 1.3, 1.2, 0.9, 1.7, 1.2][id.to_u64()]
+    let t = Reel.of(long, id + 5, id < LOOPS)
+    match id {
+        0 => {
+            t.band(38.0, 95.0, 2.6, 5.0, 0.35)
+            t.band(90.0, 240.0, 0.9, 9.0, 0.45)
+            t.band(300.0, 700.0, 0.10, 7.0, 0.6)
+            t.level(0.13, 0.9)
+        }
+        1 => {
+            t.band(500.0, 1500.0, 0.6, 4.0, 0.4)
+            t.band(120.0, 420.0, 1.0, 7.0, 0.35)
+            t.band(1800.0, 3200.0, 0.22, 11.0, 0.7)
+            t.level(0.13, 0.9)
+        }
+        2 => {
+            t.band(900.0, 3000.0, 0.7, 3.0, 0.3)
+            t.band(150.0, 420.0, 0.8, 5.0, 0.4)
+            t.level(0.13, 0.9)
+        }
+        3 => {
+            t.band(110.0, 330.0, 1.6, 3.0, 0.7)
+            t.band(280.0, 620.0, 0.55, 4.0, 0.92)
+            t.level(0.13, 0.9)
+        }
+        4 => {
+            t.band(45.0, 160.0, 1.5, 11.0, 0.55)
+            t.band(300.0, 900.0, 0.10, 8.0, 0.7)
+            t.level(0.05, 0.9)
+            for i in 0u32..120 {
+                let at = t.luck() * long
+                let loud = t.luck()
+                let hz = 700.0 + 2400.0 * t.luck()
+                let g = 0.05 + 0.5 * loud * loud * loud * loud
+                t.puff(at, 0.0008, 0.004 + 0.018 * t.luck(), 500.0, hz, g)
+                if loud > 0.8 { t.ring(at, 300.0 + 500.0 * t.luck(), 900.0, g * 0.25) }
+            }
+            t.level(0.07, 0.7)
+        }
+        5 => {
+            for who in 0u32..9 {
+                let small = who % 2 == 1
+                let base = if small { 175.0f32 + 45.0 * t.luck() } else { 98.0 + 34.0 * t.luck() }
+                let size = if small { 1.13f32 } else { 0.97 }
+                let loud = 0.35 + 0.65 * t.luck()
+                let at = t.luck() * long
+                let ends = at + long * 0.80
+                while at < ends {
+                    // A phrase goes up in the middle and comes to rest, and then somebody else has the word.
+                    let words = 3 + (t.luck() * 7.0).to_u32()
+                    for i in 0u32..words {
+                        let k = i.to_f32() / words.to_f32()
+                        let from = MOUTHS[(t.luck() * 5.99).to_u64()]
+                        let to = MOUTHS[(t.luck() * 5.99).to_u64()]
+                        let hold = 0.11 + 0.12 * t.luck()
+                        let hz = base * (1.0 + 0.16 * std.f32.sin(3.1415927 * k) - 0.12 * k + 0.07 * t.hiss())
+                        t.mumble(at, hold, hz, hz * (1.0 + 0.08 * t.hiss()), (from.0 * size, from.1 * size), (to.0 * size, to.1 * size), loud)
+                        at += hold * (0.95 + 0.3 * t.luck())
+                    }
+                    at += 0.5 + 2.4 * t.luck()
+                }
+            }
+            t.level(0.10, 0.8)
+        }
+        6 => for i in 0u32..15 {
+            // Porcelain, and spoons that find it.
+            let at = t.luck() * long
+            let hz = 1500.0 + 1100.0 * t.luck()
+            let g = 0.10 + 0.25 * t.luck() * t.luck()
+            for k in 0u32..1 + (t.luck() * 2.9).to_u32() {
+                let a = at + 0.10 * k.to_f32() * (1.0 + 0.4 * t.luck())
+                let h = g / (1.0 + 0.6 * k.to_f32())
+                t.ring(a, hz, 95.0, h)
+                t.ring(a, hz * 1.62, 150.0, h * 0.5)
+                t.ring(a, hz * 2.41, 260.0, h * 0.25)
+                t.puff(a, 0.0008, 0.006, 800.0, 3000.0, h * 0.6)
+            }
+        }
+        7 => {
+            t.band(140.0, 700.0, 1.0, 5.0, 0.22)
+            t.band(700.0, 2600.0, 0.55, 7.0, 0.35)
+            t.level(0.12, 0.9)
+            for i in 0u32..150 {
+                let at = t.luck() * long
+                let hz = 350.0 + 900.0 * t.luck() * t.luck()
+                t.pipe(at, 0.03 + 0.06 * t.luck(), (hz, hz * 1.1, hz * 1.5), 0.0, 0.02 + 0.05 * t.luck())
+            }
+            t.level(0.13, 0.9)
+        }
+        8 => {
+            t.band(70.0, 300.0, 0.35, 2.0, 0.5)
+            // One wave after the other: each draws breath, breaks, and runs up the beach.
+            for w in [(0.2f32, 1.0f32), (4.4, 0.75), (8.3, 0.9)] {
+                t.puff(w.0, 1.9, 2.3, 60.0, 380.0, 1.5 * w.1)
+                t.puff(w.0 + 0.9, 1.1, 2.6, 300.0, 1500.0, 0.60 * w.1)
+                t.puff(w.0 + 1.7, 0.8, 2.9, 1200.0, 4500.0, 0.20 * w.1)
+            }
+            t.level(0.12, 0.9)
+        }
+        9 => {
+            t.band(55.0, 170.0, 2.2, 5.0, 0.3)
+            t.band(170.0, 520.0, 1.1, 7.0, 0.35)
+            t.band(600.0, 1500.0, 0.25, 9.0, 0.4)
+            t.level(0.14, 0.9)
+        }
+        10 => {
+            t.band(80.0, 260.0, 0.35, 4.0, 0.3)
+            t.level(0.05, 0.9)
+            // Girders: long and hollow, and all of one mind.
+            for i in 0u32..34 {
+                let at = (i.to_f32() + 0.5 * t.luck()) * long / 34.0
+                let hz = [98.0f32, 146.8, 196.0, 220.0, 293.7][(t.luck() * 4.99).to_u64()]
+                t.ring(at, hz * (1.0 + 0.004 * t.hiss()), 45.0, 0.05 + 0.08 * t.luck())
+                t.ring(at, hz * 2.76, 110.0, 0.02)
+            }
+            t.level(0.11, 0.8)
+        }
+        11 => for who in 0u32..5 {
+            // Each has its own note and its own patience, and whole songs to the lap.
+            let hz = 2500.0 + 210.0 * who.to_f32()
+            let songs = 5 + who
+            let from = t.luck()
+            for i in 0u32..songs {
+                let at = (i.to_f32() + from) * long / songs.to_f32()
+                for k in 0u32..4 { t.pipe(at + 0.052 * k.to_f32(), 0.045, (hz, hz * 1.01, hz), 0.0, [0.10f32, 0.06, 0.08, 0.04, 0.05][who.to_u64()]) }
+            }
+        }
+        12 => {
+            // Whole waves to the lap.
+            let n = t.s.len()
+            for j in 0u64..4 {
+                let waves = std.f32.round(CHIME[j] * long).to_u64()
+                let part = [0.9f32, 0.75, 0.85, 0.42][j]
+                for i in 0..n {
+                    let q = santa.TAU * ((i * waves % n).to_f32() / n.to_f32()) + 0.09 * std.f32.sin(santa.TAU * (18.0 + j.to_f32()) * i.to_f32() / n.to_f32())
+                    t.s[i] = t.s[i] + part * (std.f32.sin(q) + 0.16 * std.f32.sin(q * 2.0) + 0.13 * std.f32.sin(q * 3.0) + 0.03 * std.f32.sin(q * 5.0))
+                }
+            }
+            t.band(240.0, 620.0, 1.3, 3.0, 0.2)
+            t.band(900.0, 2600.0, 0.22, 5.0, 0.2)
+            t.level(0.20, 0.8)
+        }
+        S_WHISTLE => {
+            // Too, toooo.
+            t.blow(0.02, 0.24, 0.16)
+            t.blow(0.56, 1.75, 0.75)
+            t.puff(0.0, 0.05, 0.5, 700.0, 3000.0, 0.35)
+            t.puff(0.55, 0.10, 2.4, 700.0, 3000.0, 0.35)
+            t.close(0.2)
+            t.peak(0.75)
+        }
+        S_BELL => {
+            for i in 0u32..3 {
+                let a = 0.36 * i.to_f32()
+                let g = [0.8f32, 1.0, 0.7][i.to_u64()]
+                for m in [(783.99f32, 26.0f32, 0.50f32), (786.4, 24.0, 0.28), (1571.0, 38.0, 0.30), (1868.0, 55.0, 0.16), (2360.0, 70.0, 0.10), (3140.0, 110.0, 0.05)] { t.ring(a, m.0, m.1, m.2 * g) }
+                t.puff(a, 0.001, 0.008, 600.0, 3500.0, 0.25 * g)
+            }
+            t.close(0.6)
+            t.peak(0.6)
+        }
+        S_DOOR => {
+            // The latch, the hinge, and good heavy wood.
+            t.ring(0.0, 1250.0, 700.0, 0.20)
+            t.ring(0.0, 520.0, 600.0, 0.25)
+            t.puff(0.05, 0.12, 0.22, 200.0, 900.0, 0.35)
+            for m in [(72.0f32, 1.0f32), (118.0, 0.9), (187.0, 0.6), (301.0, 0.35), (540.0, 0.16)] { t.ring(0.38, m.0, 120.0 + m.0 * 0.8, m.1) }
+            t.puff(0.38, 0.003, 0.09, 100.0, 900.0, 0.8)
+            t.ring(0.47, 960.0, 700.0, 0.12)
+            t.close(0.15)
+            t.peak(0.7)
+        }
+        S_CLACK => {
+            t.wheel(1.16)
+            t.close(0.1)
+            t.peak(0.8)
+        }
+        S_TAM => {
+            t.wheel(0.90)
+            t.close(0.1)
+            t.peak(0.9)
+        }
+        S_SWITCH => {
+            t.ring(0.0, 420.0, 900.0, 0.5)
+            t.ring(0.0, 910.0, 1400.0, 0.2)
+            t.puff(0.0, 0.002, 0.03, 300.0, 1800.0, 0.4)
+            t.close(0.02)
+            t.peak(0.5)
+        }
+        S_SIP => {
+            t.puff(0.0, 0.16, 0.12, 900.0, 3600.0, 0.5)
+            t.pipe(0.33, 0.10, (230.0, 180.0, 120.0), 0.0, 0.4)
+            t.ring(0.56, 1720.0, 140.0, 0.16)
+            t.ring(0.56, 2790.0, 220.0, 0.07)
+            t.ring(0.56, 240.0, 500.0, 0.25)
+            t.close(0.06)
+            t.peak(0.5)
+        }
+        S_PUFF | S_PUFF_2 => {
+            let k = if id == S_PUFF { 1.0f32 } else { 0.86 }
+            t.puff(0.0, 0.018, 0.30, 160.0 * k, 900.0 * k, 1.0)
+            t.puff(0.0, 0.012, 0.13, 900.0, 2600.0 * k, 0.35)
+            t.pipe(0.0, 0.16, (120.0 * k, 84.0 * k, 60.0 * k), 0.0, 0.35)
+            t.close(0.05)
+            t.peak(0.8)
+        }
+        S_GULL => {
+            t.pipe(0.0, 0.34, (900.0, 1750.0, 1050.0), 0.02, 0.5)
+            t.pipe(0.0, 0.34, (1800.0, 3500.0, 2100.0), 0.02, 0.16)
+            t.pipe(0.40, 0.24, (1000.0, 1600.0, 980.0), 0.02, 0.4)
+            t.pipe(0.70, 0.20, (980.0, 1480.0, 930.0), 0.02, 0.28)
+            t.soften(2600.0)
+            t.close(0.1)
+            t.peak(0.6)
+        }
+        S_BIRD => {
+            // A chaffinch's downhill run with a flourish.
+            for i in 0u32..8 { t.pipe(0.11 * i.to_f32(), 0.085, (4100.0 - 190.0 * i.to_f32(), 3500.0 - 170.0 * i.to_f32(), 2900.0 - 120.0 * i.to_f32()), 0.0, 0.20 + 0.03 * i.to_f32()) }
+            t.pipe(0.90, 0.24, (2100.0, 3300.0, 2500.0), 0.03, 0.4)
+            t.close(0.05)
+            t.peak(0.5)
+        }
+        S_BIRD_2 => {
+            // A great tit: tea-cher, tea-cher, tea-cher.
+            for i in 0u32..4 {
+                t.pipe(0.28 * i.to_f32(), 0.10, (3450.0, 3500.0, 3400.0), 0.0, 0.4)
+                t.pipe(0.28 * i.to_f32() + 0.12, 0.13, (2700.0, 2650.0, 2600.0), 0.0, 0.45)
+            }
+            t.peak(0.45)
+        }
+        S_BIRD_3 => {
+            // A blackbird thinking aloud.
+            t.pipe(0.0, 0.17, (1900.0, 2150.0, 2050.0), 0.0, 0.5)
+            t.pipe(0.19, 0.15, (2400.0, 2300.0, 1950.0), 0.0, 0.45)
+            t.pipe(0.36, 0.26, (1700.0, 2700.0, 2200.0), 0.01, 0.5)
+            t.pipe(0.66, 0.10, (3300.0, 3900.0, 3000.0), 0.05, 0.14)
+            t.peak(0.5)
+        }
+        S_OWL => {
+            t.pipe(0.0, 0.42, (372.0, 398.0, 380.0), 0.004, 0.6)
+            t.pipe(0.62, 0.13, (370.0, 385.0, 375.0), 0.0, 0.35)
+            t.pipe(0.80, 0.80, (378.0, 402.0, 366.0), 0.016, 0.7)
+            t.puff(0.0, 0.1, 0.3, 300.0, 600.0, 0.10)
+            t.peak(0.6)
+        }
+        _ => {
+            for a in [(0.0f32, 1.0f32), (0.21, 0.5), (0.52, 0.8)] { for m in [(610.0f32, 60.0f32, 0.5f32), (1130.0, 90.0, 0.35), (1690.0, 130.0, 0.2), (2480.0, 200.0, 0.1)] { t.ring(a.0, m.0, m.1, m.2 * a.1) } }
+            t.close(0.3)
+            t.peak(0.5)
+        }
+    }
+    std.mem.take(mut t.s)
+}
+priv const MOUTHS: [(f32, f32); 6] = [(640.0, 1100.0), (500.0, 1650.0), (330.0, 1950.0), (440.0, 850.0), (340.0, 780.0), (420.0, 1350.0)]
+
+// ---- the band --------------------------------------------------------------
+priv fn pitch_of(key: f32) -> f32 { 440.0 * std.f32.exp((key - 69.0) * 0.05776227) }
+/// Which of the opera's strings are borrowed: keys 39, 45, 51 and so on to 87.
+priv const BORROWED: [u32; 9] = [12, 3, 10, 1, 8, 0, 9, 2, 11]
+/// One note of one instrument. `audio.js` knows for which key.
+priv fn instrument(id: u32) -> Vec<f32> {
+    if id < S_CELESTA { return opera.sound(opera.S_PIANO + BORROWED[(id - S_PIANO).to_u64()]) }
+    let key = [72.0f32, 84.0, 43.0, 55.0, 67.0, 79.0, 60.0, 72.0, 62.0, 74.0, 50.0, 58.0, 66.0, 35.0, 45.0, 0.0, 0.0][(id - S_CELESTA).to_u64()]
+    let hz = pitch_of(key)
+    if id >= S_STRINGS && id < S_TINES {
+        let t = Reel.of(4.0, id, true)
+        if id < S_REED {
+            t.bow(hz, [0.0, 0.0022, -0.0026, 0.0051, -0.0047], 5, 0.0, 0.0030, 900.0 + hz * 2.6)
+            t.level(0.12, 0.8)
+        } else if id < S_CLARINET {
+            t.bow(hz, [0.0, 0.0034, -0.0022, 0.0, 0.0], 3, 0.42, 0.0, 1100.0 + hz * 2.2)
+            t.level(0.12, 0.8)
+        } else {
+            t.bow(hz, [0.0, 0.0, 0.0, 0.0, 0.0], 1, 0.94, 0.0022, 700.0 + hz * 1.2)
+            t.band(hz * 1.5, hz * 5.0, 0.012, 7.0, 0.4)
+            t.level(0.12, 0.8)
+        }
+        return std.mem.take(mut t.s)
+    }
+    let t = Reel.of(if id < S_STRINGS { 2.6 } else if id < S_BASS { 3.6 } else if id < S_BRUSH { 2.0 } else if id == S_BRUSH { 0.62 } else { 0.22 }, id, false)
+    if id < S_STRINGS {
+        // Felt on steel over a little wooden box.
+        for m in [(1.0f32, 1.0f32, 19.0f32), (1.0014, 0.35, 15.0), (2.0, 0.05, 30.0), (3.98, 0.10, 62.0), (9.1, 0.022, 160.0)] { t.ring(0.0, hz * m.0, m.2 * (0.7 + hz / 1700.0), m.1) }
+        t.ring(0.0, 340.0, 420.0, 0.10)
+        t.close(0.5)
+        t.peak(0.5)
+    } else if id < S_BASS {
+        let w: f32 = 0.0
+        for i in 0..t.s.len() {
+            let s = i.to_f32() / santa.RATE
+            w = std.f32.fract(w + hz / santa.RATE)
+            let q = w * santa.TAU
+            let bark = 0.95 * std.f32.exp(0.0 - s * 3.2) + 0.12
+            let body = std.f32.sin(q + bark * std.f32.sin(q)) * std.f32.exp(0.0 - s * 1.05)
+            let tine = 0.10 * std.f32.sin(q * 7.0) * std.f32.exp(0.0 - s * 22.0)
+            t.s[i] = (body + tine) * std.f32.min(1.0, i.to_f32() / 90.0)
+        }
+        t.close(0.8)
+        t.peak(0.5)
+    } else if id < S_BRUSH {
+        // A finger pulls the string aside and lets it go.
+        for n in 1u32..16 {
+            let k = n.to_f32()
+            let g = std.f32.sin(k * 3.1415927 * 0.23) / k * (1.0 / (1.0 + k * k * 0.02)) * (if n == 1 { 0.8f32 } else { 1.0 })
+            t.ring(0.0, hz * k * std.f32.sqrt(1.0 + 0.00012 * k * k), 11.0 + 5.5 * k, g)
+        }
+        t.ring(0.0, 98.0, 160.0, 0.16)
+        t.ring(0.0, 205.0, 260.0, 0.10)
+        t.puff(0.0, 0.004, 0.03, 300.0, 1500.0, 0.25)
+        for i in 0u64..130 { t.s[i] = t.s[i] * i.to_f32() / 130.0 }
+        t.close(0.5)
+        t.peak(0.7)
+    } else if id == S_BRUSH {
+        t.puff(0.0, 0.24, 0.36, 1300.0, 4600.0, 1.0)
+        t.peak(0.4)
+    } else {
+        t.puff(0.0, 0.002, 0.11, 700.0, 4200.0, 1.0)
+        t.ring(0.0, 190.0, 420.0, 0.12)
+        t.close(0.05)
+        t.peak(0.5)
+    }
+    std.mem.take(mut t.s)
+}
+
+// ---- the music -------------------------------------------------------------
+priv const PIANO: u32 = 0
+priv const CELESTA: u32 = 1
+priv const STRINGS: u32 = 2
+priv const REED: u32 = 3
+priv const CLARINET: u32 = 4
+priv const TINES: u32 = 5
+priv const BASS: u32 = 6
+priv const BRUSH: u32 = 7
+priv const TAP: u32 = 8
+/// Where the notes begin in a score, and how many numbers each takes.
+pub const SCORE_HEAD: u64 = 2
+pub const SCORE_NOTE: u64 = 5
+
+/// Paper for the band: seconds it lasts, seconds of a beat if it wants to walk in step with the rails (or 0), and then for
+/// each note when, who, which key, how hard and how long. Played by the page, because eighty seconds of paper weigh nothing.
+priv struct Score {
+    xs: Vec<f32>
+    beat: f32
+    /// How freely it breathes, and the beat from which it slows down to its end.
+    breath: f32
+    slow: f32
+    n: u32
+}
+priv fn Score.of(beat: f32, breath: f32, slow: f32) -> Score { Score { xs: [0.0f32, 0.0], beat, breath, slow, n: 0 } }
+priv fn Score.when(p: Score, b: f32) -> f32 {
+    let late = std.f32.max(0.0, b - p.slow)
+    p.beat * (b + p.breath * std.f32.sin(santa.TAU * b / 24.0) + 0.022 * late * late)
+}
+priv fn Score.note(mut p: Score, who: u32, b: f32, key: f32, hard: f32, beats: f32) {
+    p.n += 1
+    let at = p.when(b)
+    let loose = if p.breath > 0.0 { 0.016f32 } else { 0.009 }
+    p.xs.push(at + loose * rnd(p.n, 31))
+    p.xs.push(who.to_f32())
+    p.xs.push(key)
+    p.xs.push(hard * (0.92 + 0.16 * rnd(p.n, 32)))
+    p.xs.push(p.when(b + beats) - at)
+}
+/// Notes one after another: key and beats; key 0 is a rest.
+priv fn Score.tune(mut p: Score, who: u32, from: f32, up: f32, hard: f32, line: Vec<(f32, f32)>) {
+    let b = from
+    for n in line {
+        // A long note leans, a short one passes by.
+        if n.0 > 0.0 { p.note(who, b, n.0 + up, hard * (0.86 + 0.07 * std.f32.min(n.1, 3.0) + 0.006 * (n.0 - 72.0)), n.1 * 1.04) }
+        b += n.1
+    }
+}
+priv fn Score.done(mut p: Score, beats: f32, walk: bool) -> Vec<f32> {
+    p.xs[0] = p.when(beats)
+    p.xs[1] = if walk { p.beat } else { 0.0 }
+    std.mem.take(mut p.xs)
+}
+priv fn score(which: u32) -> Vec<f32> { if which == 0 { waltz() } else if which == 1 { walk() } else { carol() } }
+
+/// "The window seat", a waltz in G.
+priv fn waltz() -> Vec<f32> {
+    // Bass, and the three keys above it, for each bar.
+    let a: Vec<(f32, f32, f32, f32)> = [
+        (43.0, 59.0, 62.0, 66.0), (40.0, 59.0, 62.0, 67.0), (45.0, 60.0, 64.0, 67.0), (38.0, 60.0, 64.0, 66.0)
+        (47.0, 57.0, 62.0, 66.0), (40.0, 59.0, 62.0, 67.0), (45.0, 60.0, 64.0, 67.0), (38.0, 60.0, 64.0, 67.0)
+        (43.0, 59.0, 62.0, 66.0), (47.0, 62.0, 65.0, 67.0), (48.0, 59.0, 64.0, 67.0), (48.0, 57.0, 63.0, 67.0)
+        (50.0, 59.0, 62.0, 67.0), (40.0, 56.0, 62.0, 64.0), (38.0, 60.0, 64.0, 66.0), (43.0, 59.0, 62.0, 64.0)
+    ]
+    let b: Vec<(f32, f32, f32, f32)> = [
+        (48.0, 59.0, 64.0, 67.0), (47.0, 57.0, 62.0, 66.0), (45.0, 60.0, 64.0, 67.0), (43.0, 59.0, 62.0, 66.0)
+        (42.0, 60.0, 64.0, 69.0), (47.0, 57.0, 63.0, 66.0), (40.0, 59.0, 64.0, 67.0), (45.0, 61.0, 64.0, 67.0)
+        (45.0, 60.0, 64.0, 67.0), (38.0, 60.0, 64.0, 67.0), (38.0, 60.0, 66.0, 69.0), (38.0, 60.0, 66.0, 69.0)
+    ]
+    let sing: Vec<(f32, f32)> = [
+        (71.0, 2.0), (74.0, 1.0), (79.0, 2.0), (78.0, 1.0), (76.0, 2.0), (72.0, 1.0), (69.0, 3.0)
+        (74.0, 2.0), (78.0, 1.0), (83.0, 2.0), (81.0, 1.0), (79.0, 1.0), (76.0, 1.0), (72.0, 1.0), (74.0, 3.0)
+        (71.0, 2.0), (74.0, 1.0), (79.0, 2.0), (83.0, 1.0), (84.0, 2.0), (83.0, 1.0), (81.0, 2.0), (79.0, 1.0)
+        (83.0, 2.0), (79.0, 1.0), (76.0, 1.0), (80.0, 1.0), (83.0, 1.0), (81.0, 1.0), (76.0, 1.0), (78.0, 1.0), (79.0, 3.0)
+    ]
+    let far: Vec<(f32, f32)> = [
+        (67.0, 1.0), (72.0, 1.0), (76.0, 1.0), (74.0, 2.0), (71.0, 1.0), (72.0, 1.0), (76.0, 1.0), (81.0, 1.0), (79.0, 2.0), (78.0, 1.0)
+        (76.0, 1.0), (81.0, 1.0), (84.0, 1.0), (83.0, 2.0), (81.0, 1.0), (79.0, 1.0), (78.0, 1.0), (76.0, 1.0), (79.0, 2.0), (73.0, 1.0)
+        (72.0, 2.0), (76.0, 1.0), (79.0, 2.0), (76.0, 1.0), (81.0, 2.0), (78.0, 1.0), (74.0, 3.0)
+    ]
+    let p = Score.of(0.50, 0.16, 147.0)
+    for i in 0u64..4 {
+        p.oompah(3.0 * i.to_f32(), [a[0], b[0], a[0], a[3]][i], 0.24, false)
+        p.note(CELESTA, 3.0 * i.to_f32() + 1.0, [86.0f32, 88.0, 83.0, 81.0][i], 0.20, 2.0)
+    }
+    for i in 0u64..16 { p.oompah(12.0 + 3.0 * i.to_f32(), a[i], 0.27, false) }
+    p.tune(PIANO, 12.0, 0.0, 0.50, sing)
+    // The celesta answers where the tune holds its breath.
+    for n in [(22.0f32, 81.0f32), (23.0, 84.0), (34.0, 86.0), (35.0, 90.0), (57.0, 83.0), (58.0, 86.0), (59.0, 91.0)] { p.note(CELESTA, n.0, n.1, 0.24, 2.0) }
+    for i in 0u64..12 {
+        let at = 60.0 + 3.0 * i.to_f32()
+        p.oompah(at, b[i], 0.25, true)
+        p.bed(at, b[i], 0.30 + 0.012 * i.to_f32(), 3.0)
+    }
+    p.tune(REED, 60.0, 0.0, 0.40, far)
+    p.tune(PIANO, 60.0, 0.0, 0.24, far)
+    for i in 0u32..6 { p.note(CELESTA, 93.0 + 0.5 * i.to_f32(), [74.0f32, 78.0, 81.0, 84.0, 86.0, 90.0][i.to_u64()], 0.18 + 0.02 * i.to_f32(), 2.0) }
+    for i in 0u64..16 {
+        let at = 96.0 + 3.0 * i.to_f32()
+        p.oompah(at, a[i], 0.30, i >= 8)
+        p.bed(at, a[i], if i < 12 { 0.36 } else { 0.30 }, 3.0)
+    }
+    p.tune(PIANO, 96.0, 0.0, 0.58, sing)
+    p.tune(CELESTA, 96.0, 12.0, 0.17, sing)
+    // And home: twice the shadow of a minor chord, twice the sun.
+    let end = [a[11], a[0], a[11], (43.0f32, 59.0f32, 62.0f32, 69.0f32)]
+    for i in 0u64..4 {
+        let at = 144.0 + 3.0 * i.to_f32()
+        if i < 3 { p.oompah(at, end[i], 0.24, false) } else { for k in [end[i].0, end[i].0 - 12.0, end[i].1, end[i].2, end[i].3] { p.note(PIANO, at, k, 0.27, 8.0) } }
+        p.bed(at, end[i], 0.26 - 0.03 * i.to_f32(), if i < 3 { 3.0 } else { 5.0 })
+        p.note(PIANO, at, [79.0f32, 78.0, 75.0, 74.0][i], 0.42 - 0.04 * i.to_f32(), 3.0)
+    }
+    for i in 0u32..6 { p.note(CELESTA, 154.0 + 0.5 * i.to_f32(), [79.0f32, 83.0, 86.0, 90.0, 93.0, 98.0][i.to_u64()], 0.23 - 0.02 * i.to_f32(), 3.0) }
+    p.done(161.0, false)
+}
+/// One bar of a waltz for the left hand: a low key and two light chords, or a ripple.
+priv fn Score.oompah(mut p: Score, at: f32, c: (f32, f32, f32, f32), hard: f32, ripple: bool) {
+    p.note(PIANO, at, c.0, hard * 1.35, 3.0)
+    if ripple {
+        for i in 0u32..5 { p.note(PIANO, at + 0.5 + 0.5 * i.to_f32(), [c.1, c.2, c.3, c.2, c.1][i.to_u64()], hard * 0.92, 1.6) }
+    } else {
+        for k in [c.1, c.2, c.3] {
+            p.note(PIANO, at + 1.0, k, hard, 0.95)
+            p.note(PIANO, at + 2.0, k, hard * 0.82, 0.8)
+        }
+    }
+}
+/// Violins and cellos hold the chord under everything.
+priv fn Score.bed(mut p: Score, at: f32, c: (f32, f32, f32, f32), hard: f32, beats: f32) {
+    for k in [c.0, c.1, c.2, c.3] { p.note(STRINGS, at, k, hard, beats * 1.05) }
+}
+
+/// "Thirteen metres of rail": a beat is as long as a rail at the usual speed, so the wheels keep time for the band.
+priv fn walk() -> Vec<f32> {
+    // For each bar the four steps of the bass and the four keys of the electric piano.
+    let a: Vec<([f32; 4], [f32; 4])> = [
+        ([38.0, 42.0, 45.0, 36.0], [54.0, 57.0, 61.0, 64.0]), ([35.0, 38.0, 42.0, 41.0], [50.0, 57.0, 61.0, 66.0])
+        ([40.0, 43.0, 47.0, 46.0], [55.0, 59.0, 62.0, 66.0]), ([45.0, 43.0, 40.0, 43.0], [55.0, 59.0, 61.0, 66.0])
+        ([42.0, 45.0, 40.0, 36.0], [52.0, 57.0, 61.0, 64.0]), ([35.0, 39.0, 42.0, 41.0], [51.0, 57.0, 60.0, 66.0])
+        ([40.0, 43.0, 47.0, 46.0], [55.0, 59.0, 62.0, 66.0]), ([45.0, 43.0, 40.0, 37.0], [55.0, 59.0, 61.0, 66.0])
+    ]
+    let b: Vec<([f32; 4], [f32; 4])> = [
+        ([43.0, 47.0, 50.0, 47.0], [54.0, 57.0, 59.0, 62.0]), ([43.0, 46.0, 50.0, 43.0], [55.0, 58.0, 62.0, 64.0])
+        ([42.0, 45.0, 49.0, 36.0], [52.0, 57.0, 61.0, 64.0]), ([35.0, 39.0, 42.0, 41.0], [51.0, 57.0, 60.0, 66.0])
+        ([40.0, 43.0, 47.0, 46.0], [55.0, 59.0, 62.0, 66.0]), ([45.0, 43.0, 40.0, 37.0], [55.0, 59.0, 61.0, 66.0])
+    ]
+    let sing: Vec<(f32, f32)> = [
+        (0.0, 1.0), (78.0, 1.0), (76.0, 0.66), (74.0, 0.34), (69.0, 1.0)
+        (71.0, 1.66), (73.0, 0.34), (74.0, 2.0)
+        (0.0, 0.66), (71.0, 0.34), (79.0, 1.0), (78.0, 0.66), (76.0, 0.34), (74.0, 1.0)
+        (78.0, 1.66), (76.0, 0.34), (73.0, 2.0)
+        (0.0, 1.0), (76.0, 1.0), (73.0, 0.66), (76.0, 0.34), (81.0, 1.0)
+        (78.0, 1.66), (75.0, 0.34), (72.0, 1.0), (71.0, 1.0)
+        (79.0, 0.66), (78.0, 0.34), (74.0, 1.0), (71.0, 1.0), (67.0, 1.0)
+        (66.0, 1.66), (69.0, 0.34), (71.0, 0.66), (73.0, 1.34)
+    ]
+    let far: Vec<(f32, f32)> = [
+        (74.0, 2.66), (71.0, 0.34), (74.0, 1.0), (76.0, 1.66), (74.0, 0.34), (70.0, 2.0)
+        (73.0, 1.0), (69.0, 0.66), (73.0, 0.34), (76.0, 2.0), (75.0, 2.0), (72.0, 1.0), (71.0, 1.0)
+        (74.0, 1.0), (78.0, 0.66), (79.0, 0.34), (83.0, 2.0), (81.0, 0.66), (78.0, 0.34), (76.0, 1.0), (73.0, 2.0)
+    ]
+    let p = Score.of(13.0 / 18.0, 0.0, 1000.0)
+    // The bars in order: two to start walking, the tune, the middle, the tune again.
+    for i in 0u32..24 {
+        let k = i.to_u64()
+        let c = if i < 2 { a[k * 3] } else if i < 10 { a[k - 2] } else if i < 16 { b[k - 10] } else { a[k - 16] }
+        let at = 4.0 * i.to_f32()
+        for n in 0u32..4 { p.note(BASS, at + n.to_f32(), c.0[n.to_u64()], if n == 0 { 0.62 } else { 0.50 }, 0.95) }
+        if i % 4 == 3 { p.note(BASS, at + 2.66, c.0[2], 0.30, 0.3) }
+        for x in c.1 {
+            p.note(TINES, at + 0.02, x, 0.30, 1.6)
+            p.note(TINES, at + if i % 2 == 0 { 1.66 } else { 2.66 }, x, 0.23, if i % 2 == 0 { 2.2 } else { 1.2 })
+        }
+        p.note(BRUSH, at, 0.0, 0.40, 1.0)
+        p.note(BRUSH, at + 2.0, 0.0, 0.34, 1.0)
+        for t in [(1.0f32, 0.34f32), (3.0, 0.38), (1.66, 0.12), (3.66, 0.15)] { p.note(TAP, at + t.0, 0.0, t.1, 0.3) }
+    }
+    p.tune(PIANO, 8.0, 0.0, 0.46, sing)
+    p.tune(CLARINET, 40.0, 0.0, 0.42, far)
+    p.tune(PIANO, 64.0, 0.0, 0.50, sing)
+    p.tune(CELESTA, 64.0, 12.0, 0.12, sing)
+    for i in 0u64..14 {
+        let c = if i < 6 { b[i] } else { a[i - 6] }
+        for x in [c.1[1], c.1[3]] { p.note(STRINGS, 40.0 + 4.0 * i.to_f32(), x + 12.0, 0.15, 4.1) }
+    }
+    // G minor, and then D with everything in it.
+    for x in [55.0f32, 58.0, 62.0, 64.0] { p.note(TINES, 96.0, x, 0.28, 3.8) }
+    for x in [54.0f32, 57.0, 61.0, 64.0, 69.0] { p.note(TINES, 100.0, x, 0.28, 7.0) }
+    for n in [(96.0f32, 43.0f32, 1.9f32), (98.0, 43.0, 0.9), (99.0, 40.0, 0.9), (100.0, 38.0, 4.0)] { p.note(BASS, n.0, n.1, 0.5, n.2) }
+    p.tune(PIANO, 96.0, 0.0, 0.44, [(74.0, 1.66), (76.0, 0.34), (70.0, 2.0), (69.0, 0.66), (73.0, 0.34), (76.0, 0.66), (78.0, 4.0)])
+    p.note(BRUSH, 96.0, 0.0, 0.35, 1.0)
+    p.note(BRUSH, 98.0, 0.0, 0.30, 1.0)
+    p.note(BRUSH, 100.0, 0.0, 0.40, 1.0)
+    p.done(108.0, true)
+}
+
+/// "Stille Nacht", Franz Xaver Gruber, 1818; free to all for a long time.
+priv fn carol() -> Vec<f32> {
+    let g = (43.0f32, 59.0f32, 62.0f32, 67.0f32)
+    let e = (40.0f32, 59.0f32, 62.0f32, 67.0f32)
+    let am = (45.0f32, 60.0f32, 64.0f32, 67.0f32)
+    let c = (48.0f32, 60.0f32, 64.0f32, 67.0f32)
+    let d = (38.0f32, 60.0f32, 66.0f32, 69.0f32)
+    let bars: Vec<(f32, f32, f32, f32)> = [
+        g, c, g, d
+        g, e, (47.0, 59.0, 62.0, 67.0), g, (38.0, 57.0, 60.0, 66.0), (42.0, 57.0, 60.0, 62.0), g, (43.0, 59.0, 62.0, 65.0)
+        c, am, (47.0, 59.0, 62.0, 67.0), e, c, am, (50.0, 59.0, 62.0, 67.0), (40.0, 59.0, 64.0, 67.0)
+        d, (42.0, 60.0, 62.0, 69.0), g, e, (50.0, 59.0, 62.0, 67.0), d, g, (48.0, 57.0, 63.0, 67.0)
+        g, (48.0, 57.0, 63.0, 67.0), g
+    ]
+    let first: Vec<(f32, f32)> = [
+        (74.0, 1.5), (76.0, 0.5), (74.0, 1.0), (71.0, 3.0), (74.0, 1.5), (76.0, 0.5), (74.0, 1.0), (71.0, 3.0)
+        (81.0, 2.0), (81.0, 1.0), (78.0, 3.0), (79.0, 2.0), (79.0, 1.0), (74.0, 3.0)
+    ]
+    let then: Vec<(f32, f32)> = [
+        (76.0, 2.0), (76.0, 1.0), (79.0, 1.5), (78.0, 0.5), (76.0, 1.0), (74.0, 1.5), (76.0, 0.5), (74.0, 1.0), (71.0, 3.0)
+        (76.0, 2.0), (76.0, 1.0), (79.0, 1.5), (78.0, 0.5), (76.0, 1.0), (74.0, 1.5), (76.0, 0.5), (74.0, 1.0), (71.0, 3.0)
+    ]
+    let last: Vec<(f32, f32)> = [
+        (81.0, 2.0), (81.0, 1.0), (84.0, 1.5), (81.0, 0.5), (78.0, 1.0), (79.0, 3.0), (83.0, 3.0)
+        (79.0, 1.0), (74.0, 1.0), (71.0, 1.0), (74.0, 1.5), (72.0, 0.5), (69.0, 1.0), (67.0, 3.0)
+    ]
+    let p = Score.of(0.62, 0.14, 88.0)
+    let n = bars.len()
+    for i in 0..n {
+        let at = 3.0 * i.to_f32()
+        let k = bars[i]
+        if i + 1 < n {
+            p.note(PIANO, at, k.0, 0.32, 3.0)
+            for j in 0u32..5 { p.note(PIANO, at + 0.5 + 0.5 * j.to_f32(), [k.1, k.2, k.3, k.2, k.1][j.to_u64()], 0.21, 1.8) }
+        } else { for x in [k.0 - 12.0, k.0, k.1, k.2, 69.0] { p.note(PIANO, at, x, 0.24, 8.0) } }
+        if i >= 12 { p.bed(at, k, if i < 20 { 0.24 } else if i < 24 { 0.33 } else { 0.24 }, if i + 1 < n { 3.0 } else { 6.0 }) }
+    }
+    p.tune(CELESTA, 12.0, 0.0, 0.40, first)
+    p.tune(PIANO, 36.0, 0.0, 0.46, then)
+    p.tune(CELESTA, 36.0, 12.0, 0.16, then)
+    p.tune(PIANO, 60.0, 0.0, 0.52, last)
+    p.tune(CELESTA, 60.0, 0.0, 0.26, last)
+    // A clarinet a third below, for the sleep in heavenly peace.
+    p.tune(CLARINET, 60.0, 0.0, 0.24, [(78.0, 2.0), (78.0, 1.0), (78.0, 1.5), (78.0, 0.5), (74.0, 1.0), (74.0, 3.0), (79.0, 3.0), (74.0, 1.0), (71.0, 1.0), (67.0, 1.0), (66.0, 1.5), (66.0, 0.5), (66.0, 1.0), (62.0, 3.0)])
+    p.tune(CELESTA, 84.0, 0.0, 0.24, [(75.0, 1.0), (79.0, 1.0), (81.0, 1.0), (79.0, 2.0), (74.0, 1.0), (75.0, 1.0), (79.0, 1.0), (84.0, 1.0), (83.0, 1.0), (86.0, 1.0), (91.0, 3.0)])
+    p.done(97.0, false)
+}

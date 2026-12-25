@@ -1,0 +1,227 @@
+/// The ride: how fast the train goes, what time it is, and where we look from.
+namespace rails
+
+/// Six places on the train, one beside it, and the film.
+pub const SEAT: u32 = 0
+pub const AISLE: u32 = 1
+pub const CAB: u32 = 2
+pub const DINING: u32 = 3
+pub const PLATFORM: u32 = 4
+pub const ROOF: u32 = 5
+pub const OUTSIDE: u32 = 6
+pub const FILM: u32 = 7
+pub const VIEWS: u32 = 8
+
+/// Metres a second: easy, as usual, and late.
+pub const PACES: [f32; 3] = [11.0, 18.0, 27.0]
+
+@derive(Copy)
+pub struct Cue { pub id: u32, pub gain: f32, pub rate: f32 }
+
+pub struct Game {
+    pub land: Land
+    pub tiles: Tiles
+    pub going: bool
+    pub fixed: bool
+    pub ride: Ride
+    pub pace: u32
+    /// Seconds left at the platform.
+    pub wait: f32
+    /// Time passes; or the player keeps the hour he likes.
+    pub passing: bool
+    want: f32
+    /// 0 by itself, 1 clear, 2 snow.
+    pub sky: u32
+    pub blowing: bool
+    /// The very beginning is filmed until he takes hold of the picture.
+    pub show: bool
+    pub film: bool
+    cut: u32
+    yaw: f32
+    nod: f32
+    clack: f32
+    halted: bool
+    pub cues: Vec<Cue>
+}
+
+pub fn Game.new() -> Game {
+    let land = Land.new()
+    let tiles = Tiles.new()
+    rail_build(mut tiles, land)
+    wild_build(mut tiles, land)
+    town_build(mut tiles, land)
+    let ride = Ride { clock: 0.0, since: 0.0, s: HALT, v: 0.0, pull: 0.0, gone: 0.0, hour: 16.2, night: 0.0, under: 0.0, whistle: 0.0, snow: 0.0, eye: santa.ZERO, look: santa.UP, half: 0.5, within: CARS, view: SEAT }
+    let g = Game { land, tiles, going: false, fixed: false, ride, pace: 1, wait: 6.0, passing: true, want: 16.2, sky: 0, blowing: false, show: true, film: false, cut: 0, yaw: 0.0, nod: 0.0, clack: 0.0, halted: true, cues: [] }
+    g.camera(0.0)
+    move g
+}
+/// From the platform again.
+pub fn Game.start(mut g: Game) {
+    g.going = true
+    g.ride.since = 0.0
+    g.ride.s = HALT
+    g.ride.v = 0.0
+    g.ride.gone = 0.0
+    g.wait = 7.0
+    g.halted = true
+    g.show = true
+    g.cut = 0
+    g.yaw = 0.0
+    g.nod = 0.0
+    if g.passing { g.ride.hour = 16.2 }
+    g.cues.push(Cue { id: S_BELL, gain: 0.7, rate: 1.0 })
+}
+pub fn Game.seek(mut g: Game, s: f32) {
+    g.ride.s = g.land.line.wrap(s)
+    g.ride.gone = g.ride.s
+    g.ride.v = PACES[g.pace.to_u64()]
+    g.wait = 0.0
+    g.halted = false
+}
+/// Straight to one of the views.
+pub fn Game.sit(mut g: Game, view: u32) {
+    if view >= VIEWS { return }
+    g.show = false
+    g.ride.view = view
+    g.yaw = 0.0
+    g.nod = 0.0
+    g.cut = 0
+    g.cues.push(Cue { id: S_SWITCH, gain: 0.25, rate: 1.0 })
+}
+pub fn Game.swap(mut g: Game) { g.sit(if g.film && g.ride.view != FILM { g.ride.view } else { (g.ride.view + 1) % VIEWS }) }
+/// An hour to stay at, or below zero to let time pass again.
+pub fn Game.set_hour(mut g: Game, hour: f32) {
+    g.passing = hour < 0.0
+    g.want = hour
+}
+pub fn Game.turn_head(mut g: Game, a: f32, b: f32) {
+    if g.film {
+        g.show = false
+        if g.ride.view == FILM { g.ride.view = SEAT }
+    }
+    let k = g.ride.half / 0.5
+    g.yaw = std.f32.rem_euclid(g.yaw + a * k + 3.1415927, santa.TAU) - 3.1415927
+    g.nod = std.f32.clamp(g.nod + b * k, -1.1, 1.1)
+}
+/// How long the hour lasts: sunset and dawn linger.
+priv fn flow(hour: f32) -> f32 {
+    let gold = std.f32.max(smooth(15.2, 16.2, hour) - smooth(19.0, 19.8, hour), smooth(5.6, 6.3, hour) - smooth(8.0, 9.0, hour))
+    1.0 - 0.62 * std.f32.max(gold, 0.0)
+}
+pub fn Game.update(mut g: Game, dt: f32) {
+    let r = g.ride
+    r.clock += dt
+    if g.going { r.since += dt }
+    // ---- the hour
+    if g.passing {
+        r.hour = std.f32.rem_euclid(r.hour + dt * flow(r.hour) / 21.0, 24.0)
+    } else {
+        let d = std.f32.rem_euclid(g.want - r.hour + 12.0, 24.0) - 12.0
+        r.hour = std.f32.rem_euclid(r.hour + std.f32.clamp(d, -dt * 5.0, dt * 5.0), 24.0)
+    }
+    r.night = sky(r.hour, 0.0).night
+    // ---- the train
+    let was = r.v
+    if g.going {
+        let top = PACES[g.pace.to_u64()]
+        let left = g.land.line.off(r.s, HALT)
+        // It stops at the village every time round, and only there.
+        let brake = if left > -0.5 && left < 400.0 && !(g.halted && left < 30.0) { std.f32.sqrt(std.f32.max(0.0, 2.0 * 0.55 * left)) } else { 1000.0 }
+        if g.wait > 0.0 {
+            g.wait -= dt
+            r.v = 0.0
+            if g.wait <= 0.0 {
+                g.blowing = false
+                g.cues.push(Cue { id: S_WHISTLE, gain: 0.6, rate: 1.0 })
+            }
+        } else {
+            r.v += std.f32.clamp(std.f32.min(top, brake) - r.v, -1.6 * dt, 0.75 * dt)
+            if !g.halted && left > -1.0 && left < 0.4 && r.v < 1.2 {
+                r.v = 0.0
+                g.wait = 11.0
+                g.halted = true
+                g.cues.push(Cue { id: S_DOOR, gain: 0.5, rate: 1.0 })
+                g.cues.push(Cue { id: S_BELL, gain: 0.5, rate: 1.0 })
+            } else if !g.halted && brake < 900.0 {
+                r.v = std.f32.max(r.v, 0.35)
+            }
+            if left < -60.0 || left > 60.0 { g.halted = false }
+        }
+        r.s = g.land.line.wrap(r.s + r.v * dt)
+        r.gone += r.v * dt
+        // Four wheels to a joint: ta-tam, ta-tam.
+        g.clack += r.v * dt
+        if g.clack > 13.0 {
+            g.clack = std.f32.rem_euclid(g.clack, 13.0)
+            g.cues.push(Cue { id: S_CLACK, gain: 0.10 + 0.012 * r.v, rate: 0.85 + 0.012 * r.v })
+        }
+    }
+    r.pull = r.pull + ((if dt > 0.0 { (r.v - was) / dt } else { 0.0 }) - r.pull) * santa.ease(3.0, dt)
+    r.under = g.land.line.under(r.s)
+    r.whistle += ((if g.blowing { 1.0f32 } else { 0.0 }) - r.whistle) * santa.ease(9.0, dt)
+    let white = g.land.snow(r.eye.x, r.eye.z) * smooth(0.35, 0.7, valley.noise(r.clock * 0.013, 3.7))
+    r.snow += ((if g.sky == 1 { 0.0 } else if g.sky == 2 { 1.0 } else { white }) - r.snow) * santa.ease(0.4, dt)
+    g.ride = r
+    if !g.fixed { g.camera(dt) }
+}
+/// The carriage never stands quite still.
+priv fn Game.shake(g: Game, at: f32) -> santa.V3 {
+    let k = std.f32.min(1.0, g.ride.v / 18.0)
+    santa.v3(0.006 * std.f32.sin(at * 7.3) + 0.004 * std.f32.sin(at * 12.1), 0.004 * std.f32.sin(at * 17.0), 0.0).scale(k)
+}
+priv fn Game.camera(mut g: Game, dt: f32) {
+    let r = g.ride
+    let line = g.land.line
+    g.film = r.view == FILM || g.show && (!g.going || r.since < 21.0)
+    let view = if g.film { FILM } else { r.view }
+    if g.film {
+        let c = shot(g.land, r, g.going)
+        let new = c.id + 1 != g.cut
+        let k = if new { 1.0 } else { santa.ease(6.0, dt) }
+        g.cut = c.id + 1
+        if c.within != CARS {
+            // Inside, everything rides along.
+            r.eye = c.eye
+            r.look = c.look
+        } else {
+            r.eye = r.eye.mix(c.eye, k)
+            r.look = r.look.mix(c.look, k)
+        }
+        r.half = c.half
+        r.within = if c.within > CARS { CARS } else { c.within }
+        g.ride = r
+        return
+    }
+    g.cut = 0
+    let car = [OURS, OURS, ENGINE, DINER, LAST, OURS, OURS][view.to_u64()]
+    let f = line.car(car, r.s)
+    // Where the head is in the car, and where it looks by itself: turned left by `yaw`, up by `nod`.
+    let heads: [santa.V3; 7] = [my_eyes(), santa.v3(0.0, FLOOR + 1.52, -8.6), santa.v3(-0.72, FLOOR + 1.62, -3.4), santa.v3(-0.10, FLOOR + 1.42, -7.4), santa.v3(0.0, FLOOR + 1.62, -5.9), santa.v3(0.0, 4.75, 3.0), santa.ZERO]
+    let ways: [santa.V3; 7] = [santa.v3(-0.62, -0.03, 0.60), santa.v3(0.0, -0.06, 0.62), santa.v3(0.10, -0.05, 0.62), santa.v3(0.12, -0.07, 0.60), santa.v3(3.1415927, -0.08, 0.62), santa.v3(0.0, -0.05, 0.62), santa.v3(-0.9, -0.16, 0.50)]
+    let head = heads[view.to_u64()]
+    let gaze = ways[view.to_u64()]
+    let yaw = gaze.x + g.yaw
+    let nod = std.f32.clamp(gaze.y + g.nod, -1.3, 1.3)
+    let way = santa.v3(std.f32.sin(yaw) * std.f32.cos(nod), std.f32.sin(nod), std.f32.cos(yaw) * std.f32.cos(nod))
+    if view == OUTSIDE {
+        // Round our carriage at the end of a long string, never under the ground.
+        let mid = f.world(santa.v3(0.0, 2.4, 6.0))
+        let level = santa.Frame.at(mid, std.f32.atan2(f.z.x, f.z.z))
+        let far: f32 = 34.0
+        let eye = mid.sub(level.world(way).sub(mid).scale(far))
+        eye.y = std.f32.max(eye.y, g.land.height(eye.x, eye.z) + 2.2)
+        let k = santa.ease(5.0, dt)
+        // Carried along with the train, then eased.
+        let gone = line.at(r.s).sub(line.at(r.s - r.v * dt))
+        r.eye = if g.cut_far(r.eye, eye) { eye } else { r.eye.add(gone).mix(eye, k) }
+        r.look = mid
+        r.within = CARS
+    } else {
+        r.eye = f.world(head.add(g.shake(r.gone * 0.35)))
+        r.look = f.world(head.add(way))
+        r.within = if view == ROOF { CARS } else { car }
+    }
+    r.half = gaze.z
+    g.ride = r
+}
+priv fn Game.cut_far(g: Game, a: santa.V3, b: santa.V3) -> bool { a.sub(b).len() > 90.0 }

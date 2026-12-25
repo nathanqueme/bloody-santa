@@ -1,0 +1,938 @@
+/// Everything people built out there that is not railway: a village and its harbour, a lighthouse, a farm, a hamlet in the snow, a castle,
+/// and what floats, turns and smokes by itself.
+///
+/// A crate here has twelve triangles and a roof thirty-six, so there can be a great many of both.
+namespace rails
+
+/// A roof: ridge along z, straight down to the wall at x = 0.8, then flatter to the eaves.
+priv const T_ROOF: u32 = TOWN_1
+/// A crate with sharp edges.
+priv const T_CRATE: u32 = TOWN_2
+priv const T_PI: f32 = 3.1415927
+priv const T_SQUARE: f32 = 1.5707964
+
+pub fn town_mesh(shape: u32) -> santa.Mesh {
+    let m = santa.Mesh { verts: [], idx: [] }
+    if shape == TOWN_2 {
+        for face in 0u32..6 {
+            let s: f32 = if face % 2 == 0 { 1.0 } else { -1.0 }
+            for v in [-1.0f32, 1.0] { for u in [-1.0f32, 1.0] { m.dot(santa.turn_face(face / 2, u, v, s), santa.turn_face(face / 2, 0.0, 0.0, s)) } }
+            m.grid(face * 4, 2, 2)
+        }
+        return m
+    }
+    let thick: f32 = 0.10
+    let at: u32 = 0
+    for s in [1.0f32, -1.0] {
+        let line = [santa.v3(0.0, 1.0, 0.0), santa.v3(s * 0.8, -0.72, 0.0), santa.v3(s, -1.0, 0.0)]
+        for k in 0u64..2 {
+            let a = line[k]
+            let b = line[k + 1]
+            let n = santa.v3((a.y - b.y) * s, (b.x - a.x) * s, 0.0).unit(santa.UP)
+            // Above, below, and both ends.
+            for side in 0u32..4 {
+                let low: f32 = if side == 1 { thick } else { 0.0 }
+                for p in [a, b] {
+                    if side < 2 {
+                        let q = if side == 0 { n } else { n.scale(-1.0) }
+                        m.dot(santa.v3(p.x, p.y - low, 1.0), q)
+                        m.dot(santa.v3(p.x, p.y - low, -1.0), q)
+                    } else {
+                        let e: f32 = if side == 2 { 1.0 } else { -1.0 }
+                        m.dot(santa.v3(p.x, p.y, e), santa.v3(0.0, 0.0, e))
+                        m.dot(santa.v3(p.x, p.y - thick, e), santa.v3(0.0, 0.0, e))
+                    }
+                }
+                m.grid(at, 2, 2)
+                at += 4
+            }
+        }
+        for y in [-1.0f32, -1.0 - thick] { for z in [-1.0f32, 1.0] { m.dot(santa.v3(s, y, z), santa.v3(s, 0.0, 0.0)) } }
+        m.grid(at, 2, 2)
+        at += 4
+    }
+    move m
+}
+
+// ---- paints ------------------------------------------------------------------
+priv const T_PAINT: [santa.V3; 9] = [
+    santa.V3 { x: 0.50, y: 0.075, z: 0.045 }, santa.V3 { x: 0.78, y: 0.42, z: 0.09 }, santa.V3 { x: 0.13, y: 0.30, z: 0.46 }
+    santa.V3 { x: 0.84, y: 0.80, z: 0.71 }, santa.V3 { x: 0.62, y: 0.17, z: 0.10 }, santa.V3 { x: 0.24, y: 0.40, z: 0.28 }
+    santa.V3 { x: 0.86, y: 0.62, z: 0.26 }, santa.V3 { x: 0.30, y: 0.50, z: 0.56 }, santa.V3 { x: 0.34, y: 0.17, z: 0.085 }
+]
+priv const T_ROOFS: [santa.V3; 4] = [santa.V3 { x: 0.13, y: 0.14, z: 0.17 }, santa.V3 { x: 0.44, y: 0.13, z: 0.07 }, santa.V3 { x: 0.22, y: 0.12, z: 0.075 }, santa.V3 { x: 0.09, y: 0.13, z: 0.24 }]
+priv const T_CHALK: santa.V3 = santa.V3 { x: 0.86, y: 0.83, z: 0.76 }
+priv const T_GLOW: santa.V3 = santa.V3 { x: 1.0, y: 0.60, z: 0.24 }
+priv const T_OAK: santa.V3 = santa.V3 { x: 0.27, y: 0.15, z: 0.08 }
+priv const T_HAY: santa.V3 = santa.V3 { x: 0.80, y: 0.56, z: 0.20 }
+priv const T_WALL: santa.V3 = santa.V3 { x: 0.62, y: 0.57, z: 0.50 }
+priv const T_GREY: santa.V3 = santa.V3 { x: 0.36, y: 0.34, z: 0.33 }
+
+// ---- where they live: x, z, which way the front looks, half width, half depth, height of the walls, paint, roof -------
+priv const T_VILLAGE: [[f32; 8]; 35] = [
+    // Along the line.
+    [-152.0, -659.0, 3.05, 3.4, 4.4, 4.9, 0.0, 0.0], [-135.5, -663.0, 2.95, 3.0, 4.0, 3.4, 3.0, 1.0], [-119.5, -667.0, 3.2, 3.5, 4.2, 5.4, 6.0, 0.0], [-103.5, -668.0, 2.6, 3.1, 4.0, 4.7, 2.0, 1.0]
+    [-19.0, -686.0, 3.4, 3.4, 4.2, 5.2, 4.0, 0.0], [-3.0, -689.0, 3.1, 3.0, 4.0, 3.5, 1.0, 1.0], [12.5, -692.0, 3.25, 3.3, 4.3, 5.0, 3.0, 0.0], [29.0, -695.0, 3.0, 3.1, 4.0, 3.6, 0.0, 1.0]
+    // Round the square.
+    [-97.0, -648.0, 1.75, 3.6, 4.4, 5.6, 1.0, 1.0], [-84.5, -635.0, 2.9, 3.5, 4.4, 5.5, 0.0, 0.0], [-72.5, -632.5, 3.1, 3.2, 4.4, 5.0, 3.0, 1.0], [-45.0, -633.0, 3.2, 3.6, 4.4, 5.6, 2.0, 0.0]
+    // Behind.
+    [-140.0, -640.0, 1.5, 3.2, 4.2, 3.4, 6.0, 0.0], [-121.0, -640.0, 3.0, 3.3, 4.4, 4.8, 4.0, 1.0], [-108.0, -618.0, 0.2, 3.1, 4.0, 3.5, 3.0, 0.0], [-90.0, -612.0, 0.05, 3.4, 4.3, 5.0, 5.0, 1.0]
+    [-73.0, -607.0, -0.1, 3.1, 4.0, 3.6, 1.0, 0.0], [-40.0, -608.0, 0.1, 3.4, 4.3, 5.2, 0.0, 1.0], [10.0, -664.0, 1.4, 3.2, 4.3, 3.5, 7.0, 0.0], [22.0, -640.0, 1.7, 3.3, 4.2, 5.0, 6.0, 1.0]
+    [12.0, -613.0, 0.6, 3.1, 4.0, 3.5, 4.0, 0.0], [-128.0, -600.0, -0.3, 3.3, 4.2, 4.9, 2.0, 0.0]
+    // Nearest the water.
+    [-112.0, -584.0, -0.15, 3.0, 4.0, 3.4, 0.0, 1.0], [-94.0, -579.0, -0.05, 3.3, 4.2, 4.8, 3.0, 0.0], [-77.0, -575.0, 0.0, 3.1, 4.0, 3.5, 0.0, 0.0], [-44.0, -574.0, 0.1, 3.2, 4.2, 4.9, 1.0, 1.0]
+    [-27.0, -577.0, 0.15, 3.0, 4.0, 3.4, 2.0, 0.0], [-9.0, -583.0, 0.3, 3.3, 4.2, 4.8, 0.0, 1.0]
+    // On the way down to the harbour.
+    [-181.0, -646.0, 2.9, 3.2, 4.2, 4.7, 3.0, 0.0], [-203.0, -638.0, 2.7, 3.0, 4.0, 3.4, 4.0, 1.0], [-229.0, -628.0, 3.0, 3.3, 4.3, 5.0, 6.0, 0.0], [-254.0, -616.0, 2.9, 3.1, 4.0, 3.5, 0.0, 0.0]
+    [-280.0, -604.0, 2.8, 3.3, 4.2, 4.9, 1.0, 1.0], [-306.0, -600.0, 3.1, 3.0, 4.0, 3.4, 2.0, 0.0], [-162.0, -622.0, 0.1, 3.2, 4.2, 4.6, 0.0, 1.0]
+]
+priv const T_HAMLET: [[f32; 8]; 11] = [
+    [90.0, 733.0, 0.25, 4.2, 5.0, 4.8, 8.0, 2.0], [112.0, 744.0, 0.1, 3.6, 4.4, 3.4, 8.0, 2.0], [146.0, 742.0, -0.1, 4.4, 5.0, 5.0, 8.0, 2.0], [169.0, 731.0, -0.3, 3.7, 4.4, 3.5, 4.0, 2.0]
+    [84.0, 708.0, 0.5, 3.6, 4.4, 3.5, 8.0, 2.0], [105.0, 716.0, 0.2, 4.0, 4.8, 4.9, 6.0, 2.0], [158.0, 711.0, -0.2, 3.9, 4.8, 4.8, 8.0, 2.0], [177.0, 704.0, -0.5, 3.5, 4.2, 3.4, 8.0, 2.0]
+    [97.0, 684.0, 0.3, 4.1, 5.0, 4.9, 8.0, 2.0], [126.0, 680.0, 0.0, 3.6, 4.4, 3.5, 0.0, 2.0], [154.0, 682.0, -0.2, 3.9, 4.8, 4.8, 8.0, 2.0]
+]
+/// Farmhouses and cottages by themselves.
+priv const T_LONE: [[f32; 8]; 5] = [
+    [905.0, -170.0, 1.75, 4.2, 6.0, 5.2, 3.0, 1.0], [1010.0, -420.0, -1.4, 3.3, 4.4, 3.5, 1.0, 1.0], [1110.0, -250.0, -0.9, 3.4, 4.4, 4.8, 0.0, 0.0]
+    [1100.0, -30.0, 2.2, 3.2, 4.2, 3.4, 6.0, 1.0], [1255.0, 60.0, -1.6, 3.3, 4.4, 4.8, 4.0, 0.0]
+]
+/// Barns: x, z, yaw, half width, half depth, height.
+priv const T_BARNS: [[f32; 6]; 5] = [[938.0, -196.0, 1.35, 6.5, 12.0, 5.5], [1002.0, -140.0, 0.6, 3.6, 5.0, 3.0], [1065.0, -300.0, -0.6, 3.8, 5.5, 3.2], [925.0, -420.0, 1.3, 3.6, 5.0, 3.0], [1240.0, -40.0, 1.0, 3.8, 5.5, 3.1]]
+priv const T_STREET: [[f32; 2]; 24] = [
+    [-86.0, -676.0], [-70.0, -681.0], [-50.0, -683.0], [-34.0, -677.0], [-84.0, -654.0], [-38.0, -652.0], [-59.0, -636.0], [-59.0, -612.0], [-59.0, -590.0], [-126.0, -653.0], [-110.0, -628.0], [-8.0, -668.0]
+    [22.0, -678.0], [-168.0, -650.0], [-216.0, -634.0], [-267.0, -610.0], [-320.0, -585.0], [-344.0, -574.0], [128.0, 731.0], [100.0, 699.0], [141.0, 698.0], [920.0, -178.0], [700.0, -838.0], [160.0, 722.0]
+]
+
+// ---- helpers -----------------------------------------------------------------
+priv fn town_ground(l: Land, x: f32, z: f32) -> f32 {
+    for y in YARDS {
+        let a = x - y.p.x
+        let b = z - y.p.z
+        if a * a + b * b < y.r * y.r * 0.7 { return y.p.y }
+    }
+    l.height(x, z)
+}
+priv fn tbox(mut t: Tiles, f: santa.Frame, at: santa.V3, half: santa.V3, mat: f32, hue: santa.V3, reach: u32) { t.put(T_CRATE, f.moved(at), half, 0.0, mat, hue, reach) }
+/// A beam from `a` to `b`, `r` thick each way.
+priv fn tbeam(mut t: Tiles, a: santa.V3, b: santa.V3, r: f32, mat: f32, hue: santa.V3, reach: u32) {
+    let d = b.sub(a)
+    t.put(T_CRATE, santa.Frame.along(a.mix(b, 0.5), d, santa.v3(0.0, 0.0, 1.0)), santa.v3(r, d.len() * 0.5, r), 0.0, mat, hue, reach)
+}
+/// A roof whose slopes come down to walls `w` from the middle at height `h`, rising `rise`.
+priv fn troof(mut t: Tiles, f: santa.Frame, w: f32, d: f32, h: f32, rise: f32, hue: santa.V3, white: f32, reach: u32) {
+    let y = rise / 1.72
+    let snow = santa.clamp01(white)
+    t.put(T_ROOF, f.moved(santa.v3(0.0, h + rise - y + 0.10 * y + 0.10, 0.0)), santa.v3(w / 0.8, y, d), 0.0, M_TILE, hue.mix(santa.WHITE, snow * 0.5), reach)
+    if snow > 0.35 { t.put(T_ROOF, f.moved(santa.v3(0.0, h + rise - y + 0.10 * y + 0.22 + 0.30 * snow, 0.0)), santa.v3(w / 0.8 + 0.06, y, d + 0.08), 0.0, santa.M_SNOW, santa.WHITE, reach) }
+}
+/// A window: `f` on the wall, `z` outward. From afar it is a lit patch with a pale rim, standing out enough not to flicker.
+priv fn twindow(mut t: Tiles, f: santa.Frame, w: f32, h: f32, lit: bool, trim: santa.V3, shut: santa.V3) {
+    let mat = if lit { M_LAMP } else { santa.M_PLAIN }
+    let hue = if lit { T_GLOW } else { santa.v3(0.05, 0.07, 0.10) }
+    t.only(T_CRATE, f, santa.v3(w, h, 0.03), 0.0, mat, hue, 0, 0)
+    t.only(T_CRATE, f, santa.v3(w + 0.05, h + 0.05, 0.30), 0.0, mat, hue, 1, 2)
+    t.only(T_CRATE, f, santa.v3(w + 0.17, h + 0.17, 0.12), 0.0, santa.M_PLAIN, trim, 1, 1)
+    for s in [-1.0f32, 1.0] {
+        tbox(mut t, f, santa.v3(s * (w + 0.05), 0.0, 0.05), santa.v3(0.07, h + 0.12, 0.05), santa.M_PLAIN, trim, DETAIL)
+        tbox(mut t, f, santa.v3(0.0, s * (h + 0.05), 0.05), santa.v3(w + 0.14, 0.07, 0.07), santa.M_PLAIN, trim, DETAIL)
+        if shut.x >= 0.0 { tbox(mut t, f, santa.v3(s * (w * 1.5 + 0.16), 0.0, 0.05), santa.v3(w * 0.5, h + 0.03, 0.03), santa.M_WOOD, shut, DETAIL) }
+    }
+    tbox(mut t, f, santa.v3(0.0, 0.0, 0.03), santa.v3(0.03, h, 0.03), santa.M_PLAIN, trim, DETAIL)
+    tbox(mut t, f, santa.v3(0.0, h * 0.25, 0.03), santa.v3(w, 0.03, 0.03), santa.M_PLAIN, trim, DETAIL)
+}
+/// The floor of a house stands a step above the highest ground under it.
+priv fn town_floor(l: Land, k: [f32; 8]) -> santa.Frame { santa.Frame.at(santa.v3(k[0], town_ground(l, k[0], k[1]) + 0.4, k[1]), k[2]) }
+priv fn town_steep(chalet: bool) -> f32 { if chalet { 0.62 } else { 1.12 } }
+/// Where the smoke comes out.
+priv fn town_flue(k: [f32; 8], chalet: bool) -> santa.V3 { santa.v3(k[3] * 0.34, k[5] + k[3] * town_steep(chalet) + 0.9, -k[4] * 0.35) }
+
+/// A house: gable to the front, which is `z`.
+priv fn thouse(mut t: Tiles, l: Land, k: [f32; 8], id: u32, chalet: bool) {
+    let f = town_floor(l, k)
+    let w = k[3]
+    let d = k[4]
+    let h = k[5]
+    let hue = T_PAINT[k[6].to_u64()]
+    let rise = w * town_steep(chalet)
+    let snow = l.snow(k[0], k[1])
+    let pale = k[6] == 3.0
+    let trim = if pale { santa.v3(0.90, 0.89, 0.86) } else if chalet { santa.v3(0.80, 0.70, 0.52) } else { T_CHALK }
+    let shut = if chalet || rnd(id, 1) < 0.4 { T_PAINT[(id % 3).to_u64() * 2 % 6] } else { santa.v3(-1.0, 0.0, 0.0) }
+    let tall = h > 4.2
+    tbox(mut t, f, santa.v3(0.0, -1.0, 0.0), santa.v3(w + 0.10, 1.05, d + 0.10), valley.M_STONE, T_GREY, LANDMARK)
+    tbox(mut t, f, santa.v3(0.0, h * 0.5, 0.0), santa.v3(w, h * 0.5, d), santa.M_WOOD, hue, LANDMARK)
+    if chalet { tbox(mut t, f, santa.v3(0.0, 1.25, 0.0), santa.v3(w + 0.06, 1.25, d + 0.06), santa.M_PLAIN, T_CHALK, LANDMARK) }
+    t.put(valley.PRISM, f.moved(santa.v3(0.0, h + rise * 0.5, 0.0)), santa.v3(w, rise * 0.5, d), 0.0, santa.M_WOOD, hue, LANDMARK)
+    troof(mut t, f, w, d + if chalet { 1.3f32 } else { 0.45 }, h, rise, T_ROOFS[k[7].to_u64()], snow, LANDMARK)
+    // Boards at the corners, along the eaves and up the gables.
+    let steep = std.f32.atan2(rise, w)
+    for a in [-1.0f32, 1.0] {
+        for b in [-1.0f32, 1.0] {
+            if !chalet { tbox(mut t, f, santa.v3(a * (w - 0.06), h * 0.5, b * (d - 0.06)), santa.v3(0.15, h * 0.5, 0.15), santa.M_PLAIN, trim, SIGHT) }
+            let g = f.moved(santa.v3(a * w * 0.5, h + rise * 0.5 + 0.02, b * (d + if chalet { 1.32f32 } else { 0.47 }))).roll(-a * steep)
+            tbox(mut t, g, santa.ZERO, santa.v3(std.f32.sqrt(w * w + rise * rise) * 0.5 + 0.1, 0.15, 0.05), santa.M_PLAIN, if chalet { T_OAK } else { trim }, SIGHT)
+        }
+        if chalet { tbeam(mut t, f.world(santa.v3(a * w, h - 0.8, d)), f.world(santa.v3(a * w, h + 0.1, d + 1.1)), 0.09, santa.M_WOOD, T_OAK, DETAIL) }
+    }
+    // Windows: two rows if there is room.
+    for floor in 0u32..if tall { 2 } else { 1 } {
+        let y = 1.45 + 2.45 * floor.to_f32()
+        for side in 0u32..4 {
+            let long = side >= 2
+            let g = if side == 0 { f.moved(santa.v3(0.0, y, d)) } else if side == 1 { f.moved(santa.v3(0.0, y, -d)).spin(T_PI) } else if side == 2 { f.moved(santa.v3(w, y, 0.0)).spin(T_SQUARE) } else { f.moved(santa.v3(-w, y, 0.0)).spin(-T_SQUARE) }
+            let gap = if long { d * 0.62 } else { w * 0.58 }
+            let n: u32 = if long { 3 } else if side == 0 && floor == 0 { 2 } else if floor == 1 { 2 } else { 2 }
+            for i in 0..n {
+                let x = if n == 3 { (i.to_f32() - 1.0) * gap } else { (i.to_f32() * 2.0 - 1.0) * gap }
+                twindow(mut t, g.moved(santa.v3(x, 0.0, 0.0)), 0.46, 0.66, rnd(id * 31 + side * 7 + i, floor + 2) > 0.22, trim, shut)
+            }
+        }
+    }
+    // One under the roof, front and back.
+    for s in [0.0f32, T_PI] { twindow(mut t, f.moved(santa.v3(0.0, h + rise * 0.30, if s == 0.0 { d } else { -d })).spin(s), 0.36, 0.48, rnd(id, 9) > 0.3, trim, santa.v3(-1.0, 0.0, 0.0)) }
+    // Door, step, lantern, wreath.
+    let door = f.moved(santa.v3(0.0, 0.0, d))
+    let leaf = T_PAINT[((id * 5 + 2) % 6).to_u64()]
+    tbox(mut t, door, santa.v3(0.0, 1.05, 0.03), santa.v3(0.50, 1.05, 0.06), santa.M_WOOD, leaf, SIGHT)
+    tbox(mut t, door, santa.v3(0.0, 1.10, 0.0), santa.v3(0.64, 1.14, 0.05), santa.M_PLAIN, trim, DETAIL)
+    tbox(mut t, door, santa.v3(0.0, -0.15, 0.55), santa.v3(0.95, 0.13, 0.55), valley.M_STONE, T_GREY, DETAIL)
+    tbox(mut t, door, santa.v3(0.0, -0.40, 0.95), santa.v3(1.15, 0.13, 0.65), valley.M_STONE, T_GREY, DETAIL)
+    tbox(mut t, door, santa.v3(0.86, 1.95, 0.20), santa.v3(0.09, 0.14, 0.09), M_LAMP, T_GLOW, SIGHT)
+    if rnd(id, 4) < 0.5 && !chalet {
+        // A little roof over the door on two posts.
+        troof(mut t, door.moved(santa.v3(0.0, 0.0, 0.75)), 0.95, 0.85, 2.35, 0.75, T_ROOFS[k[7].to_u64()], snow, SIGHT)
+        for a in [-1.0f32, 1.0] { tbox(mut t, door, santa.v3(a * 0.95, 1.1, 1.45), santa.v3(0.07, 1.3, 0.07), santa.M_PLAIN, trim, DETAIL) }
+    } else if !chalet {
+        t.put(santa.RING, door.moved(santa.v3(0.0, 1.45, 0.14)), santa.v3(0.24, 0.24, 0.20), 0.0, M_LEAF, santa.v3(0.05, 0.22, 0.07), DETAIL)
+        tbox(mut t, door, santa.v3(0.0, 1.24, 0.20), santa.v3(0.09, 0.07, 0.03), santa.M_FUR, santa.RED, DETAIL)
+    }
+    if chalet && tall {
+        // The balcony.
+        let g = f.moved(santa.v3(0.0, 2.65, d + 0.55))
+        tbox(mut t, g, santa.ZERO, santa.v3(w * 0.95, 0.07, 0.6), santa.M_WOOD, T_OAK, SIGHT)
+        tbox(mut t, g, santa.v3(0.0, 0.92, 0.55), santa.v3(w * 0.95, 0.06, 0.05), santa.M_WOOD, T_OAK, SIGHT)
+        for i in 0u32..13 { tbox(mut t, g, santa.v3((i.to_f32() / 6.0 - 1.0) * w * 0.93, 0.48, 0.55), santa.v3(0.10, 0.40, 0.025), santa.M_WOOD, T_OAK, DETAIL) }
+        for i in 0u32..5 { tbox(mut t, g, santa.v3((i.to_f32() * 0.5 - 1.0) * w * 0.8, 1.02, 0.55), santa.v3(0.4, 0.05, 0.08), santa.M_SNOW, santa.WHITE, DETAIL) }
+    }
+    if tall && !chalet && rnd(id, 6) < 0.6 {
+        // A dormer to each side.
+        for s in [-1.0f32, 1.0] {
+            let g = f.moved(santa.v3(s * w * 0.62, h, d * 0.18)).spin(s * T_SQUARE)
+            tbox(mut t, g, santa.v3(0.0, rise * 0.32, -0.35), santa.v3(0.85, rise * 0.32, w * 0.30), santa.M_WOOD, hue, LANDMARK)
+            troof(mut t, g.moved(santa.v3(0.0, 0.0, -0.55)), 0.9, w * 0.30 + 0.45, rise * 0.64, 0.8, T_ROOFS[k[7].to_u64()], snow, LANDMARK)
+            t.put(valley.PRISM, g.moved(santa.v3(0.0, rise * 0.64 + 0.4, -0.35)), santa.v3(0.85, 0.4, w * 0.30), 0.0, santa.M_WOOD, hue, SIGHT)
+            twindow(mut t, g.moved(santa.v3(0.0, rise * 0.36, -0.35 + w * 0.30)), 0.42, 0.50, rnd(id, 12) > 0.3, trim, santa.v3(-1.0, 0.0, 0.0))
+        }
+    }
+    let flue = town_flue(k, chalet)
+    let g = f.moved(santa.v3(flue.x, 0.0, flue.z))
+    tbox(mut t, g, santa.v3(0.0, flue.y - 1.4, 0.0), santa.v3(0.36, 1.4, 0.36), santa.M_BRICK, if pale { santa.v3(0.45, 0.16, 0.10) } else { santa.v3(0.52, 0.22, 0.15) }, LANDMARK)
+    tbox(mut t, g, santa.v3(0.0, flue.y, 0.0), santa.v3(0.44, 0.09, 0.44), valley.M_STONE, if snow > 0.35 { santa.WHITE } else { T_GREY }, SIGHT)
+}
+
+/// A barn with a tall door, and white battens on red.
+priv fn tbarn(mut t: Tiles, l: Land, k: [f32; 6], hue: santa.V3) {
+    let f = santa.Frame.at(santa.v3(k[0], town_ground(l, k[0], k[1]) + 0.25, k[1]), k[2])
+    let w = k[3]
+    let d = k[4]
+    let h = k[5]
+    let rise = w * 0.85
+    tbox(mut t, f, santa.v3(0.0, -1.0, 0.0), santa.v3(w + 0.12, 1.3, d + 0.12), valley.M_STONE, T_GREY, LANDMARK)
+    tbox(mut t, f, santa.v3(0.0, h * 0.5, 0.0), santa.v3(w, h * 0.5, d), santa.M_WOOD, hue, LANDMARK)
+    t.put(valley.PRISM, f.moved(santa.v3(0.0, h + rise * 0.5, 0.0)), santa.v3(w, rise * 0.5, d), 0.0, santa.M_WOOD, hue, LANDMARK)
+    troof(mut t, f, w, d + 0.7, h, rise, T_ROOFS[if w > 5.0 { 1u64 } else { 2 }], l.snow(k[0], k[1]), LANDMARK)
+    let steep = std.f32.atan2(rise, w)
+    for s in [0.0f32, T_PI] {
+        let g = f.spin(s).moved(santa.v3(0.0, 0.0, d))
+        for a in [-1.0f32, 1.0] {
+            tbox(mut t, g, santa.v3(a * (w - 0.08), h * 0.5, -0.06), santa.v3(0.17, h * 0.5, 0.17), santa.M_PLAIN, T_CHALK, SIGHT)
+            tbox(mut t, g.moved(santa.v3(a * w * 0.5, h + rise * 0.5 + 0.02, 0.72)).roll(-a * steep), santa.ZERO, santa.v3(std.f32.sqrt(w * w + rise * rise) * 0.5 + 0.1, 0.18, 0.05), santa.M_PLAIN, T_CHALK, SIGHT)
+        }
+        // The door, with its cross.
+        let dw = w * 0.42
+        let dh = h * 0.40
+        let q = g.moved(santa.v3(0.0, dh, 0.0))
+        tbox(mut t, q, santa.ZERO, santa.v3(dw, dh, 0.14), santa.M_WOOD, hue.scale(0.55), SIGHT)
+        for a in [-1.0f32, 1.0] {
+            tbox(mut t, q, santa.v3(a * dw, 0.0, 0.14), santa.v3(0.12, dh + 0.1, 0.12), santa.M_PLAIN, T_CHALK, SIGHT)
+            tbox(mut t, q, santa.v3(0.0, a * dh, 0.14), santa.v3(dw + 0.12, 0.12, 0.12), santa.M_PLAIN, T_CHALK, SIGHT)
+            tbox(mut t, q.moved(santa.v3(a * dw * 0.5, 0.0, 0.14)).roll(a * std.f32.atan2(dh, dw * 0.5)), santa.ZERO, santa.v3(std.f32.sqrt(dw * dw * 0.25 + dh * dh), 0.09, 0.06), santa.M_PLAIN, T_CHALK, DETAIL)
+        }
+        tbox(mut t, q, santa.ZERO, santa.v3(0.10, dh, 0.18), santa.M_PLAIN, T_CHALK, DETAIL)
+        twindow(mut t, g.moved(santa.v3(0.0, h + rise * 0.28, 0.0)), 0.55, 0.65, true, T_CHALK, santa.v3(-1.0, 0.0, 0.0))
+    }
+    for i in 0u32..3 { for s in [-1.0f32, 1.0] { twindow(mut t, f.moved(santa.v3(s * w, h * 0.55, (i.to_f32() - 1.0) * d * 0.6)).spin(s * T_SQUARE), 0.45, 0.45, i != 1, T_CHALK, santa.v3(-1.0, 0.0, 0.0)) } }
+}
+
+/// A white church with a slim spire. Its door is at `z`.
+priv fn tchurch(mut t: Tiles, l: Land, x: f32, z: f32, yaw: f32, big: f32) {
+    let f = santa.Frame.at(santa.v3(x, town_ground(l, x, z) + 0.4, z), yaw)
+    let snow = l.snow(x, z)
+    let w = 4.6 * big
+    let d = 9.0 * big
+    let h = 6.4 * big
+    let rise = w * 1.35
+    let tone = santa.v3(0.90, 0.88, 0.82)
+    let slate = T_ROOFS[0]
+    tbox(mut t, f, santa.v3(0.0, -1.0, 0.0), santa.v3(w + 0.15, 1.2, d + 0.15), valley.M_STONE, T_GREY, LANDMARK)
+    tbox(mut t, f, santa.v3(0.0, h * 0.5, 0.0), santa.v3(w, h * 0.5, d), santa.M_WOOD, tone, LANDMARK)
+    t.put(valley.PRISM, f.moved(santa.v3(0.0, h + rise * 0.5, 0.0)), santa.v3(w, rise * 0.5, d), 0.0, santa.M_WOOD, tone, LANDMARK)
+    troof(mut t, f, w, d + 0.5, h, rise, slate, snow, LANDMARK)
+    for s in [-1.0f32, 1.0] { for i in 0u32..4 {
+        let g = f.moved(santa.v3(s * w, h * 0.52, (i.to_f32() - 1.5) * d * 0.44)).spin(s * T_SQUARE)
+        twindow(mut t, g, 0.5 * big, 1.5 * big, true, T_CHALK, santa.v3(-1.0, 0.0, 0.0))
+        t.put(valley.PRISM, g.moved(santa.v3(0.0, 1.95 * big, 0.0)), santa.v3(0.55 * big, 0.45 * big, 0.10), 0.0, M_LAMP, T_GLOW, SIGHT)
+    } }
+    // The tower.
+    let g = f.moved(santa.v3(0.0, 0.0, d + 1.6 * big))
+    let r = 2.3 * big
+    let top = 15.0 * big
+    tbox(mut t, g, santa.v3(0.0, top * 0.5 - 1.0, 0.0), santa.v3(r, top * 0.5 + 1.0, r), santa.M_WOOD, tone, LANDMARK)
+    for y in [h * 1.15, top] { tbox(mut t, g, santa.v3(0.0, y, 0.0), santa.v3(r + 0.22, 0.18, r + 0.22), santa.M_PLAIN, santa.WHITE, LANDMARK) }
+    for i in 0u32..4 {
+        let q = g.spin(T_SQUARE * i.to_f32())
+        // Belfry, clock, and the little gables at the foot of the spire.
+        tbox(mut t, q, santa.v3(0.0, top - 1.9 * big, r), santa.v3(0.75 * big, 1.2 * big, 0.10), M_LAMP, T_GLOW.scale(0.8), LANDMARK)
+        t.put(valley.PRISM, q.moved(santa.v3(0.0, top + 0.9 * big, r - 0.25)), santa.v3(r * 0.9, 0.9 * big, 0.3), 0.0, santa.M_PLAIN, tone, LANDMARK)
+        t.put(santa.DRUM, q.moved(santa.v3(0.0, top - 4.6 * big, r)).pitch(T_SQUARE), santa.v3(0.95 * big, 0.12, 0.95 * big), 0.0, santa.M_PLAIN, santa.v3(0.10, 0.12, 0.16), SIGHT)
+        for a in [0.5f32, 2.3] { tbox(mut t, q.moved(santa.v3(0.0, top - 4.6 * big, r + 0.16)).roll(a), santa.v3(0.0, 0.32 * big, 0.0), santa.v3(0.05, 0.36 * big, 0.02), M_METAL, santa.GOLD, DETAIL) }
+    }
+    t.put(santa.CONE, g.moved(santa.v3(0.0, top + 7.2 * big, 0.0)), santa.v3(r * 1.02, 7.2 * big, r * 1.02), 0.0, M_TILE, santa.v3(0.10, 0.20, 0.19).mix(santa.WHITE, snow * 0.35), LANDMARK)
+    let tip = g.moved(santa.v3(0.0, top + 14.3 * big, 0.0))
+    t.put(santa.BALL, tip, santa.v3(0.32, 0.32, 0.32).scale(big), 0.0, M_METAL, santa.GOLD, LANDMARK)
+    tbox(mut t, tip, santa.v3(0.0, 0.9 * big, 0.0), santa.v3(0.07, 0.9 * big, 0.07), M_METAL, santa.GOLD, LANDMARK)
+    tbox(mut t, tip, santa.v3(0.0, 1.1 * big, 0.0), santa.v3(0.45 * big, 0.07, 0.07), M_METAL, santa.GOLD, LANDMARK)
+    // The door, and a step.
+    let q = g.moved(santa.v3(0.0, 0.0, r))
+    tbox(mut t, q, santa.v3(0.0, 1.35, 0.0), santa.v3(0.85, 1.35, 0.12), santa.M_WOOD, T_OAK, SIGHT)
+    t.put(valley.PRISM, q.moved(santa.v3(0.0, 3.2, 0.0)), santa.v3(0.95, 0.5, 0.14), 0.0, M_LAMP, T_GLOW, SIGHT)
+    tbox(mut t, q, santa.v3(0.0, -0.2, 0.9), santa.v3(1.6, 0.2, 0.9), valley.M_STONE, T_GREY, SIGHT)
+}
+
+priv fn tlantern(mut t: Tiles, f: santa.Frame) {
+    tbox(mut t, f, santa.v3(0.0, 1.6, 0.0), santa.v3(0.055, 1.7, 0.055), M_IRON, santa.v3(0.03, 0.05, 0.045), SIGHT)
+    tbox(mut t, f, santa.v3(0.0, 0.2, 0.0), santa.v3(0.13, 0.35, 0.13), M_IRON, santa.v3(0.03, 0.05, 0.045), DETAIL)
+    tbox(mut t, f, santa.v3(0.0, 3.55, 0.0), santa.v3(0.16, 0.24, 0.16), M_LAMP, T_GLOW, LANDMARK)
+    t.put(santa.CONE, f.moved(santa.v3(0.0, 3.93, 0.0)), santa.v3(0.30, 0.15, 0.30), 0.0, M_IRON, santa.v3(0.03, 0.05, 0.045), DETAIL)
+    // A bow, for the season.
+    tbox(mut t, f, santa.v3(0.0, 3.0, 0.07), santa.v3(0.16, 0.07, 0.03), santa.M_FUR, santa.RED, DETAIL)
+}
+/// A little lamp on a string: a crate on its corner.
+priv fn tbulb(mut t: Tiles, p: santa.V3, r: f32, i: u32, reach: u32) {
+    let hue = if i % 4 == 0 { santa.v3(1.0, 0.16, 0.08) } else if i % 4 == 1 { santa.v3(1.0, 0.66, 0.18) } else if i % 4 == 2 { santa.v3(0.22, 0.60, 1.0) } else { santa.v3(1.0, 0.80, 0.50) }
+    t.put(T_CRATE, santa.Frame.at(p, 0.8).pitch(0.7).roll(0.7), santa.v3(r, r, r), 0.0, santa.M_GLOW, hue, reach)
+}
+/// A garland from `a` to `b`, sagging.
+priv fn tgarland(mut t: Tiles, a: santa.V3, b: santa.V3, sag: f32) {
+    let n = (a.sub(b).len() / 1.3).to_u32() + 1
+    let was = a
+    for i in 1..=n {
+        let k = i.to_f32() / n.to_f32()
+        let p = a.mix(b, k).add(santa.v3(0.0, -4.0 * sag * k * (1.0 - k), 0.0))
+        tbeam(mut t, was, p, 0.015, santa.M_PLAIN, santa.v3(0.03, 0.06, 0.04), DETAIL)
+        if i < n { tbulb(mut t, p.add(santa.v3(0.0, -0.12, 0.0)), 0.085, 3 + 2 * (i % 2), SIGHT) }
+        was = p
+    }
+}
+/// The great tree on the square.
+priv fn ttree(mut t: Tiles, f: santa.Frame, tall: f32, wide: f32, n: u32) {
+    t.put(valley.PINE, f, santa.v3(wide, tall, wide), 0.0, M_LEAF, santa.v3(0.035, 0.17, 0.07), LANDMARK)
+    for i in 0..n {
+        let k = i.to_f32() / n.to_f32()
+        let a = i.to_f32() * 2.399
+        let r = wide * (0.98 - 0.90 * k)
+        tbulb(mut t, f.world(santa.v3(r * std.f32.cos(a), tall * (0.15 + 0.76 * k), r * std.f32.sin(a))), 0.022 * wide + 0.03, i, LANDMARK)
+    }
+    for i in 0u32..3 { t.put(valley.PRISM, f.moved(santa.v3(0.0, tall * 1.03, 0.0)).roll(santa.TAU * i.to_f32() / 3.0), santa.v3(tall * 0.032, tall * 0.045, 0.10), 0.0, santa.M_GLOW, santa.v3(1.0, 0.72, 0.18), LANDMARK) }
+}
+/// A market stall with a striped awning. The counter is at `z`.
+priv fn tstall(mut t: Tiles, f: santa.Frame, hue: santa.V3, id: u32) {
+    tbox(mut t, f, santa.v3(0.0, 0.5, 0.7), santa.v3(1.45, 0.5, 0.32), santa.M_WOOD, T_OAK.scale(1.4), SIGHT)
+    tbox(mut t, f, santa.v3(0.0, 1.03, 0.75), santa.v3(1.55, 0.04, 0.42), santa.M_WOOD, T_OAK, DETAIL)
+    tbox(mut t, f, santa.v3(0.0, 1.15, -0.85), santa.v3(1.45, 1.15, 0.05), santa.M_WOOD, T_OAK.scale(1.2), SIGHT)
+    for a in [-1.0f32, 1.0] { for b in [-0.85f32, 1.0] { tbox(mut t, f, santa.v3(a * 1.45, 1.2, b), santa.v3(0.06, 1.2, 0.06), santa.M_WOOD, T_OAK, DETAIL) } }
+    let g = f.moved(santa.v3(0.0, 2.62, 0.15)).pitch(-0.24)
+    for i in 0u32..7 {
+        let x = (i.to_f32() - 3.0) * 0.49
+        let c = if i % 2 == 0 { hue } else { santa.WHITE }
+        tbox(mut t, g, santa.v3(x, 0.0, 0.0), santa.v3(0.245, 0.05, 1.45), M_CLOTH, c, SIGHT)
+        tbox(mut t, g, santa.v3(x, -0.17, 1.45), santa.v3(0.245, 0.17, 0.03), M_CLOTH, c, DETAIL)
+    }
+    for i in 0u32..11 {
+        let r = rnd(id * 17 + i, 3)
+        let q = santa.v3(-1.25 + 0.25 * i.to_f32(), 1.07, 0.62 + 0.26 * rnd(id * 17 + i, 5))
+        let c = T_PAINT[(r * 7.0).to_u64()].scale(1.2)
+        if r < 0.5 { t.put(valley.FAR_BALL, f.moved(q.add(santa.v3(0.0, 0.10, 0.0))), santa.v3(0.11, 0.11, 0.11), 0.0, santa.M_PLAIN, c, DETAIL) } else { tbox(mut t, f, q.add(santa.v3(0.0, 0.13, 0.0)), santa.v3(0.10, 0.13, 0.09), santa.M_GIFT, c, DETAIL) }
+    }
+    for i in 0u32..6 { tbulb(mut t, f.world(santa.v3(-1.35 + 0.54 * i.to_f32(), 2.12, 1.52)), 0.06, i, SIGHT) }
+    tbox(mut t, f, santa.v3(0.0, 2.0, 0.2), santa.v3(0.12, 0.14, 0.12), M_LAMP, T_GLOW, SIGHT)
+}
+/// A low stone wall between two places, following the ground.
+priv fn twall(mut t: Tiles, l: Land, ax: f32, az: f32, bx: f32, bz: f32) {
+    let len = std.f32.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az))
+    let n = (len / 4.0).to_u32() + 1
+    let yaw = std.f32.atan2(bx - ax, bz - az)
+    for i in 0..n {
+        let k = (i.to_f32() + 0.5) / n.to_f32()
+        let x = santa.mixf(ax, bx, k)
+        let z = santa.mixf(az, bz, k)
+        let f = santa.Frame.at(santa.v3(x, town_ground(l, x, z), z), yaw)
+        tbox(mut t, f, santa.v3(0.0, 0.2, 0.0), santa.v3(0.26, 0.65, len * 0.5 / n.to_f32() + 0.03), valley.M_STONE, T_WALL.scale(0.8), SIGHT)
+        tbox(mut t, f, santa.v3(0.0, 0.90, 0.0), santa.v3(0.33, 0.07, len * 0.5 / n.to_f32() + 0.03), valley.M_STONE, T_WALL, DETAIL)
+    }
+}
+/// A tree in a garden: a trunk and a round head in autumn colours, or in snow.
+priv fn tgarden(mut t: Tiles, l: Land, x: f32, z: f32, r: f32, hue: santa.V3, apples: bool) {
+    let f = santa.Frame.at(santa.v3(x, town_ground(l, x, z), z), x)
+    t.put(santa.DRUM, f.moved(santa.v3(0.0, r * 0.7, 0.0)), santa.v3(0.09 * r, r * 0.8, 0.09 * r), 0.0, santa.M_WOOD, T_OAK, SIGHT)
+    for i in 0u32..4 {
+        let a = i.to_f32() * 2.1 + z
+        let q = if i == 0 { santa.v3(0.0, r * 2.05, 0.0) } else { santa.v3(std.f32.cos(a) * r * 0.55, r * (1.6 + 0.1 * i.to_f32()), std.f32.sin(a) * r * 0.55) }
+        t.put(valley.FAR_BALL, f.moved(q), santa.v3(r * 0.72, r * 0.62, r * 0.72), 0.0, M_LEAF, hue.scale(0.85 + 0.12 * i.to_f32()), if i < 2 { LANDMARK } else { SIGHT })
+    }
+    if apples { for i in 0u32..14 {
+        let a = i.to_f32() * 2.399
+        let y = 1.0 - 1.7 * (i.to_f32() + 0.5) / 14.0
+        let q = std.f32.sqrt(1.0 - y * y) * r * 1.12
+        tbulb(mut t, f.world(santa.v3(std.f32.cos(a) * q, r * 1.85 + y * r * 0.72, std.f32.sin(a) * q)), 0.09, 0, DETAIL)
+        let last = t.squares[tile_of(f.p)].sets[0].rows[T_CRATE.to_u64()].len()
+        // Apples, not lamps.
+        t.squares[tile_of(f.p)].sets[0].rows[T_CRATE.to_u64()][last - 1] = santa.M_PLAIN
+    } }
+}
+
+/// The village on the neck between the sea and the fjord.
+priv fn tvillage(mut t: Tiles, l: Land) {
+    for i in 0..T_VILLAGE.len() { thouse(mut t, l, T_VILLAGE[i], i.to_u32(), false) }
+    tchurch(mut t, l, -13.0, -634.0, 3.55, 1.0)
+    // The square.
+    let y = town_ground(l, -62.0, -664.0)
+    let f = santa.Frame.at(santa.v3(-62.0, y, -664.0), T_PI)
+    t.put(santa.DRUM, f.moved(santa.v3(0.0, -0.45, 0.0)), santa.v3(19.0, 0.5, 19.0), 0.0, valley.M_STONE, T_WALL.scale(0.85), SIGHT)
+    t.put(santa.DRUM, f.moved(santa.v3(0.0, 0.10, 0.0)), santa.v3(3.4, 0.35, 3.4), 0.0, valley.M_STONE, T_WALL, SIGHT)
+    ttree(mut t, f.moved(santa.v3(0.0, 0.3, 0.0)), 14.0, 4.6, 90)
+    for i in 0u32..7 {
+        let a = 0.7 + 0.80 * i.to_f32()
+        let g = f.spin(a + 0.0).moved(santa.v3(0.0, 0.08, 12.0))
+        // Facing the tree, and nobody in the way of the view from the station.
+        if std.f32.cos(a) < 0.72 { tstall(mut t, g.spin(T_PI), T_PAINT[[0u64, 2, 5, 4, 1, 2, 0][i.to_u64()]], i) }
+    }
+    for i in 0u32..9 {
+        let g = f.moved(santa.v3(std.f32.cos(i.to_f32() * 2.4) * 2.6, 0.45, std.f32.sin(i.to_f32() * 2.4) * 2.6)).spin(i.to_f32())
+        let r = 0.25 + 0.2 * rnd(i, 4)
+        tbox(mut t, g, santa.v3(0.0, r, 0.0), santa.v3(r, r, r * 1.2), santa.M_GIFT, T_PAINT[(i * 2 % 7).to_u64()].scale(1.2), DETAIL)
+    }
+    // Garlands from the tree to the lamp posts round it.
+    let high = f.world(santa.v3(0.0, 9.5, 0.0))
+    for i in 0u64..6 {
+        let p = T_STREET[i]
+        tgarland(mut t, high, santa.v3(p[0], y + 3.8, p[1]), 1.6)
+    }
+    // Walls and gardens.
+    for k in [[-160.0f32, -673.0, -112.0, -680.0], [-12.0, -700.0, 36.0, -707.0], [-150.0, -628.0, -118.0, -627.0], [2.0, -650.0, 4.0, -622.0], [-34.0, -650.0, -30.0, -612.0], [-30.0, -612.0, 0.0, -608.0], [-122.0, -566.0, -64.0, -558.0], [-52.0, -558.0, 0.0, -566.0], [-262.0, -626.0, -196.0, -652.0]] { twall(mut t, l, k[0], k[1], k[2], k[3]) }
+    for i in 0u32..26 {
+        let k = T_VILLAGE[(i * 7 % 35).to_u64()]
+        let g = santa.Frame.at(santa.v3(k[0], 0.0, k[1]), k[2]).world(santa.v3(if i % 2 == 0 { 7.0f32 } else { -7.2 }, 0.0, -1.0 + 6.0 * rnd(i, 3)))
+        if l.line.near(g.x, g.z).1 < 9.5 { continue }
+        let r = 1.2 + 0.7 * rnd(i, 7)
+        if i % 3 == 0 { t.put(valley.PINE, santa.Frame.at(santa.v3(g.x, town_ground(l, g.x, g.z), g.z), i.to_f32()), santa.v3(r * 1.3, r * 4.2, r * 1.3), 0.0, M_LEAF, santa.v3(0.04, 0.16, 0.08), LANDMARK) } else { tgarden(mut t, l, g.x, g.z, r, if i % 3 == 1 { santa.v3(0.80, 0.34, 0.06) } else { santa.v3(0.76, 0.50, 0.08) }, false) }
+    }
+    for i in 0..T_STREET.len() {
+        let p = T_STREET[i]
+        tlantern(mut t, santa.Frame.at(santa.v3(p[0], town_ground(l, p[0], p[1]), p[1]), T_PI))
+    }
+}
+
+/// White, with red bands, on its rock.
+priv fn tlighthouse(mut t: Tiles, l: Land) {
+    let p = LIGHTHOUSE.p
+    let f = santa.Frame.at(santa.v3(p.x, l.height(p.x, p.z), p.z), 0.4)
+    t.put(santa.DRUM, f.moved(santa.v3(0.0, 0.2, 0.0)), santa.v3(5.0, 1.2, 5.0), 0.0, valley.M_STONE, T_WALL, LANDMARK)
+    for i in 0u32..6 {
+        let k = i.to_f32()
+        let r = 3.35 - 0.24 * k
+        let red = i == 2 || i == 4
+        t.put(santa.DRUM, f.moved(santa.v3(0.0, 3.0 + 3.6 * k, 0.0)), santa.v3(r, 1.8, r), 0.0, santa.M_PLAIN, if red { santa.v3(0.70, 0.06, 0.05) } else { santa.v3(0.92, 0.91, 0.87) }, LANDMARK)
+        if i % 2 == 1 || i == 0 { for a in [0.3f32, 3.4] { twindow(mut t, f.moved(santa.v3(0.0, 3.2 + 3.6 * k, 0.0)).spin(a).moved(santa.v3(0.0, 0.0, r)), 0.32, 0.55, true, T_CHALK, santa.v3(-1.0, 0.0, 0.0)) } }
+    }
+    let g = f.moved(santa.v3(0.0, 22.8, 0.0))
+    t.put(santa.DRUM, g, santa.v3(3.0, 0.22, 3.0), 0.0, santa.M_PLAIN, santa.v3(0.10, 0.11, 0.13), LANDMARK)
+    for y in [0.65f32, 1.15] { for i in 0u32..12 { tbox(mut t, g.spin(santa.TAU * i.to_f32() / 12.0), santa.v3(0.0, y, 2.85), santa.v3(0.76, 0.04, 0.04), M_IRON, santa.v3(0.05, 0.05, 0.06), SIGHT) } }
+    for i in 0u32..12 { tbox(mut t, g.spin(santa.TAU * (i.to_f32() + 0.5) / 12.0), santa.v3(0.0, 0.7, 2.9), santa.v3(0.04, 0.5, 0.04), M_IRON, santa.v3(0.05, 0.05, 0.06), SIGHT) }
+    t.put(santa.DRUM, g.moved(santa.v3(0.0, 1.5, 0.0)), santa.v3(1.45, 1.35, 1.45), 0.0, M_LAMP, santa.v3(1.0, 0.84, 0.52), LANDMARK)
+    for i in 0u32..8 { tbox(mut t, g.spin(santa.TAU * i.to_f32() / 8.0), santa.v3(0.0, 1.5, 1.5), santa.v3(0.06, 1.35, 0.06), M_IRON, santa.v3(0.05, 0.05, 0.06), SIGHT) }
+    t.put(santa.CONE, g.moved(santa.v3(0.0, 3.75, 0.0)), santa.v3(2.1, 0.95, 2.1), 0.0, M_PAINT, santa.v3(0.60, 0.05, 0.045), LANDMARK)
+    t.put(santa.BALL, g.moved(santa.v3(0.0, 4.8, 0.0)), santa.v3(0.32, 0.32, 0.32), 0.0, M_METAL, santa.GOLD, LANDMARK)
+    // The keeper's house and his shed.
+    thouse(mut t, l, [p.x - 9.0, p.z + 6.0, 0.3, 3.0, 4.2, 3.4, 3.0, 1.0], 401, false)
+    twall(mut t, l, p.x - 15.0, p.z + 12.0, p.x + 8.0, p.z + 14.0)
+}
+
+priv fn tbale(mut t: Tiles, p: santa.V3, yaw: f32) {
+    let f = santa.Frame.at(p.add(santa.v3(0.0, 0.72, 0.0)), yaw)
+    t.put(santa.DRUM, f.roll(T_SQUARE), santa.v3(0.80, 0.70, 0.80), 0.0, valley.M_THATCH, T_HAY, SIGHT)
+}
+/// Hay hung to dry over a rack of poles.
+priv fn track_(mut t: Tiles, p: santa.V3, yaw: f32, n: u32) {
+    let f = santa.Frame.at(p, yaw)
+    let d = n.to_f32() * 1.1
+    t.put(T_ROOF, f.moved(santa.v3(0.0, 1.25, 0.0)), santa.v3(0.75, 1.05, d), 0.0, valley.M_THATCH, T_HAY.scale(0.92), SIGHT)
+    for i in 0..=n { tbox(mut t, f, santa.v3(0.0, 1.2, (i.to_f32() * 2.0 / n.to_f32() - 1.0) * d), santa.v3(0.05, 1.4, 0.05), santa.M_WOOD, T_OAK, DETAIL) }
+}
+/// A haystack round a pole.
+priv fn tstack(mut t: Tiles, p: santa.V3, r: f32) {
+    let f = santa.Frame.at(p, p.x)
+    t.put(valley.FAR_BALL, f.moved(santa.v3(0.0, r * 0.75, 0.0)), santa.v3(r, r * 1.05, r), 0.0, valley.M_THATCH, T_HAY, SIGHT)
+    t.put(santa.CONE, f.moved(santa.v3(0.0, r * 1.75, 0.0)), santa.v3(r * 0.80, r * 0.65, r * 0.80), 0.0, valley.M_THATCH, T_HAY.scale(1.08), SIGHT)
+    tbox(mut t, f, santa.v3(0.0, r * 2.5, 0.0), santa.v3(0.05, 0.4, 0.05), santa.M_WOOD, T_OAK, DETAIL)
+}
+/// Where the windmill's sails turn: the hub, `z` toward the wind.
+priv fn town_mill(l: Land) -> santa.Frame { santa.Frame.at(santa.v3(884.0, town_ground(l, 884.0, -225.0) + 12.6, -225.0), 1.45).moved(santa.v3(0.0, 0.0, 2.7)) }
+priv fn tfarm(mut t: Tiles, l: Land) {
+    for i in 0..T_LONE.len() { thouse(mut t, l, T_LONE[i], 200 + i.to_u32() * 3, false) }
+    for i in 0..T_BARNS.len() { tbarn(mut t, l, T_BARNS[i], if i % 3 == 2 { T_PAINT[8].scale(1.1) } else { T_PAINT[0] }) }
+    // The silo.
+    let b = santa.Frame.at(santa.v3(926.0, town_ground(l, 926.0, -211.0), -211.0), 0.0)
+    t.put(santa.DRUM, b.moved(santa.v3(0.0, 5.0, 0.0)), santa.v3(2.3, 5.6, 2.3), 0.0, santa.M_WOOD, santa.v3(0.70, 0.62, 0.50), LANDMARK)
+    for i in 0u32..4 { t.put(santa.DRUM, b.moved(santa.v3(0.0, 1.8 + 2.6 * i.to_f32(), 0.0)), santa.v3(2.38, 0.09, 2.38), 0.0, M_IRON, santa.v3(0.12, 0.10, 0.09), SIGHT) }
+    t.put(santa.CONE, b.moved(santa.v3(0.0, 11.7, 0.0)), santa.v3(2.7, 1.15, 2.7), 0.0, M_TILE, T_ROOFS[1], LANDMARK)
+    // The windmill.
+    let hub = town_mill(l)
+    let m = hub.moved(santa.v3(0.0, -12.6, -2.7))
+    for i in 0u32..5 {
+        let k = i.to_f32()
+        for a in [0.0f32, 0.7853982] { let r = 2.75 - 0.27 * k; tbox(mut t, m.spin(a), santa.v3(0.0, 1.05 + 2.2 * k, 0.0), santa.v3(r, 1.12, r), if i == 0 { valley.M_STONE } else { santa.M_WOOD }, if i == 0 { T_WALL } else { santa.v3(0.86, 0.80, 0.68) }, LANDMARK) }
+    }
+    troof(mut t, m, 1.55, 2.3, 11.3, 1.9, T_ROOFS[1], 0.0, LANDMARK)
+    tbox(mut t, m, santa.v3(0.0, 11.7, 0.0), santa.v3(1.4, 0.9, 1.9), santa.M_WOOD, T_PAINT[0], LANDMARK)
+    twindow(mut t, m.moved(santa.v3(0.0, 5.6, 2.2)), 0.4, 0.6, true, T_CHALK, santa.v3(-1.0, 0.0, 0.0))
+    tbox(mut t, m, santa.v3(0.0, 1.1, 2.75), santa.v3(0.6, 1.1, 0.10), santa.M_WOOD, T_PAINT[0], SIGHT)
+    // A cart of hay in the yard.
+    let c = santa.Frame.at(santa.v3(952.0, town_ground(l, 952.0, -170.0), -170.0), 1.1)
+    tbox(mut t, c, santa.v3(0.0, 0.95, 0.0), santa.v3(0.95, 0.10, 1.9), santa.M_WOOD, T_OAK, SIGHT)
+    t.put(valley.FAR_BALL, c.moved(santa.v3(0.0, 1.35, 0.0)), santa.v3(1.05, 0.95, 1.9), 0.0, valley.M_THATCH, T_HAY, SIGHT)
+    for a in [-1.0f32, 1.0] {
+        tbox(mut t, c, santa.v3(a * 0.98, 1.3, 0.0), santa.v3(0.05, 0.28, 1.95), santa.M_WOOD, T_PAINT[2], SIGHT)
+        for z in [-1.2f32, 1.2] { t.put(santa.RING, c.moved(santa.v3(a * 1.12, 0.62, z)).spin(T_SQUARE), santa.v3(0.62, 0.62, 0.30), 0.0, santa.M_WOOD, T_OAK, DETAIL) }
+        tbeam(mut t, c.world(santa.v3(a * 0.4, 0.8, 1.9)), c.world(santa.v3(a * 0.4, 0.45, 4.2)), 0.05, santa.M_WOOD, T_OAK, DETAIL)
+    }
+    // An orchard between the farm and the line.
+    for i in 0u32..15 {
+        let x = 955.0 + 9.0 * (i % 5).to_f32() + 2.0 * rnd(i, 3)
+        let z = -238.0 - 9.0 * (i / 5).to_f32() - 2.0 * rnd(i, 5)
+        if l.line.near(x, z).1 > 12.0 { tgarden(mut t, l, x, z, 1.55 + 0.4 * rnd(i, 8), santa.v3(0.55, 0.48, 0.07).mix(santa.v3(0.80, 0.32, 0.05), rnd(i, 9)), true) }
+    }
+    // Hay over the meadows on both sides of the line.
+    for i in 0u32..95 {
+        let s = 1130.0 + 640.0 * rnd(i, 21)
+        let side: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let q = l.line.frame(s).world(santa.v3(side * (11.0 + 85.0 * rnd(i, 22) * rnd(i, 25)), 0.0, 0.0))
+        if l.line.near(q.x, q.z).1 < 9.0 || !town_clear(q.x, q.z) { continue }
+        let p = santa.v3(q.x, town_ground(l, q.x, q.z) - 0.08, q.z)
+        let r = rnd(i, 23)
+        if r < 0.62 { tbale(mut t, p, 6.0 * rnd(i, 24)) } else if r < 0.82 { track_(mut t, p, 0.6 + 0.4 * rnd(i, 24), 5) } else { tstack(mut t, p, 1.5 + 0.7 * rnd(i, 24)) }
+    }
+    // A fence along the line.
+    for side in [-1.0f32, 1.0] {
+        let gap: f32 = 2.6
+        let was = santa.ZERO
+        for i in 0u32..240 {
+            let s = 1140.0 + gap * i.to_f32()
+            let q = l.line.frame(s).world(santa.v3(side * 8.2, 0.0, 0.0))
+            let p = santa.v3(q.x, l.height(q.x, q.z), q.z)
+            if i > 0 && i % 60 > 1 {
+                for y in [0.50f32, 0.92] { tbeam(mut t, was.add(santa.v3(0.0, y, 0.0)), p.add(santa.v3(0.0, y + 0.03 * rnd(i, 2), 0.0)), 0.045, santa.M_WOOD, santa.v3(0.38, 0.27, 0.18), DETAIL) }
+            }
+            tbox(mut t, santa.Frame.at(p, i.to_f32()), santa.v3(0.0, 0.45, 0.0), santa.v3(0.06, 0.70, 0.06), santa.M_WOOD, santa.v3(0.32, 0.22, 0.15), DETAIL)
+            was = p
+        }
+    }
+}
+/// Whether nobody lives there. For trees and hay.
+pub fn town_clear(x: f32, z: f32) -> bool {
+    for k in T_VILLAGE { if town_by(x, z, k[0], k[1], k[4] + 5.0) { return false } }
+    for k in T_HAMLET { if town_by(x, z, k[0], k[1], k[4] + 5.0) { return false } }
+    for k in T_LONE { if town_by(x, z, k[0], k[1], k[4] + 6.0) { return false } }
+    for k in T_BARNS { if town_by(x, z, k[0], k[1], k[4] + 5.0) { return false } }
+    true
+}
+priv fn town_by(x: f32, z: f32, a: f32, b: f32, r: f32) -> bool { (x - a) * (x - a) + (z - b) * (z - b) < r * r }
+
+// ---- the hamlet on the pass ---------------------------------------------------
+/// The lift: from its house at the bottom to the one at the top.
+priv const T_LIFT_A: [f32; 2] = [186.0, 676.0]
+priv const T_LIFT_B: [f32; 2] = [96.0, 540.0]
+priv const T_PYLONS: u32 = 6
+priv fn town_pylon(l: Land, i: u32) -> santa.V3 {
+    let k = i.to_f32() / (T_PYLONS - 1).to_f32()
+    let x = santa.mixf(T_LIFT_A[0], T_LIFT_B[0], k)
+    let z = santa.mixf(T_LIFT_A[1], T_LIFT_B[1], k)
+    santa.v3(x, l.height(x, z) + if i == 0 || i == T_PYLONS - 1 { 4.2f32 } else { 8.5 }, z)
+}
+priv fn thamlet(mut t: Tiles, l: Land) {
+    for i in 0..T_HAMLET.len() { thouse(mut t, l, T_HAMLET[i], 100 + i.to_u32(), true) }
+    tchurch(mut t, l, 131.0, 712.0, 0.0, 0.62)
+    let q = santa.v3(128.0, town_ground(l, 128.0, 748.0), 748.0)
+    ttree(mut t, santa.Frame.at(q, 0.0), 7.5, 2.7, 44)
+    let way = santa.v3(T_LIFT_B[0] - T_LIFT_A[0], 0.0, T_LIFT_B[1] - T_LIFT_A[1])
+    let yaw = std.f32.atan2(way.x, way.z)
+    for i in 0..T_PYLONS {
+        let p = town_pylon(l, i)
+        let f = santa.Frame.at(p, yaw)
+        tbox(mut t, f, santa.v3(0.0, -4.5, 0.0), santa.v3(0.20, 4.8, 0.20), M_METAL, santa.v3(0.50, 0.12, 0.08), SIGHT)
+        tbox(mut t, f, santa.v3(0.0, 0.12, 0.0), santa.v3(2.1, 0.12, 0.14), M_METAL, santa.v3(0.50, 0.12, 0.08), SIGHT)
+        if i > 0 { for s in [-1.8f32, 1.8] { tbeam(mut t, santa.Frame.at(town_pylon(l, i - 1), yaw).world(santa.v3(s, 0.0, 0.0)), f.world(santa.v3(s, 0.0, 0.0)), 0.035, M_IRON, santa.v3(0.05, 0.05, 0.06), SIGHT) } }
+        if i == 0 || i == T_PYLONS - 1 { t.put(santa.DRUM, f.moved(santa.v3(0.0, 0.05, 0.0)), santa.v3(1.8, 0.10, 1.8), 0.0, M_METAL, santa.v3(0.30, 0.31, 0.33), SIGHT) }
+    }
+    for i in [0u32, T_PYLONS - 1] {
+        let p = town_pylon(l, i)
+        let f = santa.Frame.at(santa.v3(p.x, p.y - 4.2, p.z), yaw + if i == 0 { T_PI } else { 0.0f32 }).moved(santa.v3(0.0, 0.0, 3.4))
+        tbox(mut t, f, santa.v3(0.0, 0.9, 0.0), santa.v3(2.6, 2.4, 1.9), santa.M_WOOD, T_PAINT[4], LANDMARK)
+        troof(mut t, f, 2.6, 2.4, 3.3, 1.5, T_ROOFS[2], 1.0, LANDMARK)
+        for s in [0.0f32, T_PI] { twindow(mut t, f.spin(s).moved(santa.v3(0.0, 1.9, 1.9)), 1.1, 0.6, true, T_CHALK, santa.v3(-1.0, 0.0, 0.0)) }
+    }
+    // Skis against a rack, a sledge, and snow shovelled off the paths.
+    for i in 0u32..12 { tbox(mut t, santa.Frame.at(santa.v3(178.0 + 0.4 * i.to_f32(), town_ground(l, 180.0, 690.0) + 0.9, 690.0), 0.0).pitch(-0.2), santa.ZERO, santa.v3(0.05, 0.95, 0.02), santa.M_PLAIN, T_PAINT[(i / 2 % 7).to_u64()].scale(1.2), DETAIL) }
+}
+
+// ---- the castle ---------------------------------------------------------------
+priv const T_SLATE: santa.V3 = santa.V3 { x: 0.10, y: 0.17, z: 0.33 }
+priv const T_CASTLE: santa.V3 = santa.V3 { x: 0.74, y: 0.69, z: 0.62 }
+/// Towers: x and z from the middle of the yard, radius, height of the wall, height of the hat.
+priv const T_TOWERS: [[f32; 5]; 11] = [
+    [2.0, 4.0, 5.2, 33.0, 15.0], [-7.5, 9.0, 2.6, 27.0, 11.0], [12.0, -3.0, 3.6, 24.0, 12.0], [-22.0, -16.0, 4.0, 14.0, 9.0], [22.0, -17.0, 4.0, 14.0, 9.0]
+    [-24.0, 15.0, 4.2, 17.0, 10.0], [23.0, 17.0, 4.2, 16.0, 10.0], [-11.0, -7.0, 2.8, 21.0, 10.0], [6.6, 0.5, 1.5, 40.0, 8.0], [-24.5, -21.0, 1.6, 17.0, 6.0], [16.5, 6.0, 1.9, 29.0, 9.0]
+]
+priv fn town_keep(l: Land) -> santa.Frame { santa.Frame.at(santa.v3(CASTLE.p.x, l.height(CASTLE.p.x, CASTLE.p.z), CASTLE.p.z), -T_SQUARE) }
+priv fn tcastle(mut t: Tiles, l: Land) {
+    let f = town_keep(l)
+    for i in 0..T_TOWERS.len() {
+        let k = T_TOWERS[i]
+        let g = f.moved(santa.v3(k[0], 0.0, k[1]))
+        let r = k[2]
+        let h = k[3]
+        t.put(santa.DRUM, g.moved(santa.v3(0.0, h * 0.5 - 4.0, 0.0)), santa.v3(r, h * 0.5 + 4.0, r), 0.0, valley.M_STONE, T_CASTLE, LANDMARK)
+        t.put(santa.DRUM, g.moved(santa.v3(0.0, h - 1.2, 0.0)), santa.v3(r * 1.16, 1.3, r * 1.16), 0.0, valley.M_STONE, T_CASTLE.scale(1.1), LANDMARK)
+        t.put(santa.CONE, g.moved(santa.v3(0.0, h + k[4] * 0.5, 0.0)), santa.v3(r * 1.36, k[4] * 0.5, r * 1.36), 0.0, M_TILE, T_SLATE, LANDMARK)
+        t.put(santa.BALL, g.moved(santa.v3(0.0, h + k[4], 0.0)), santa.v3(0.35, 0.45, 0.35), 0.0, M_METAL, santa.GOLD, SIGHT)
+        let rows = (h / 7.0).to_u32()
+        for j in 0..=rows { for a in 0u32..6 {
+            if rnd(i.to_u32() * 40 + j, a + 3) < 0.35 { continue }
+            let q = g.spin(santa.TAU * (a.to_f32() + 0.5 * (j % 2).to_f32()) / 6.0).moved(santa.v3(0.0, h - 1.4 - 6.0 * j.to_f32(), if j == 0 { r * 1.16 } else { r }))
+            tbox(mut t, q, santa.ZERO, santa.v3(0.10 * r + 0.15, 0.80, 0.18), M_LAMP, T_GLOW, LANDMARK)
+        } }
+    }
+    // The palace between the great towers.
+    for k in [[4.0f32, 12.0, 6.0, 9.0, 15.0], [-9.0, -1.0, 5.0, 8.0, 12.0]] {
+        let g = f.moved(santa.v3(k[0], 0.0, k[1]))
+        tbox(mut t, g, santa.v3(0.0, k[4] * 0.5 - 3.0, 0.0), santa.v3(k[2], k[4] * 0.5 + 3.0, k[3]), valley.M_STONE, T_CASTLE.scale(1.05), LANDMARK)
+        t.put(valley.PRISM, g.moved(santa.v3(0.0, k[4] + k[2] * 0.75, 0.0)), santa.v3(k[2], k[2] * 0.75, k[3]), 0.0, valley.M_STONE, T_CASTLE, LANDMARK)
+        troof(mut t, g, k[2], k[3] + 0.3, k[4], k[2] * 1.5, T_SLATE, 0.0, LANDMARK)
+        for s in [-1.0f32, 1.0] { for j in 0u32..3 { for i in 0u32..4 { tbox(mut t, g, santa.v3(s * k[2], 3.0 + 3.6 * j.to_f32(), (i.to_f32() - 1.5) * k[3] * 0.45), santa.v3(0.18, 0.95, 0.55), M_LAMP, T_GLOW, LANDMARK) } } }
+        for s in [-1.0f32, 1.0] { for i in 0u32..3 { tbox(mut t, g, santa.v3((i.to_f32() - 1.0) * k[2] * 0.55, k[4] * 0.72, s * k[3]), santa.v3(0.55, 1.3, 0.18), M_LAMP, T_GLOW, LANDMARK) } }
+    }
+    // Curtain walls with teeth, from corner to corner.
+    let c = [T_TOWERS[3], T_TOWERS[4], T_TOWERS[6], T_TOWERS[5]]
+    for i in 0u64..4 {
+        let a = santa.v3(c[i][0], 0.0, c[i][1])
+        let b = santa.v3(c[(i + 1) % 4][0], 0.0, c[(i + 1) % 4][1])
+        let d = b.sub(a)
+        let g = f.moved(a.mix(b, 0.5)).spin(std.f32.atan2(d.x, d.z))
+        let r = d.len() * 0.5
+        tbox(mut t, g, santa.v3(0.0, 2.0, 0.0), santa.v3(1.1, 7.0, r), valley.M_STONE, T_CASTLE.scale(0.94), LANDMARK)
+        for k in 0..(r / 1.2).to_u32() { tbox(mut t, g, santa.v3(0.0, 9.6, -r + 1.2 + 2.4 * k.to_f32()), santa.v3(1.2, 0.8, 0.62), valley.M_STONE, T_CASTLE, SIGHT) }
+        // The gate looks at the line.
+        if i == 0 {
+            for s in [-1.0f32, 1.0] {
+                t.put(santa.DRUM, g.moved(santa.v3(0.0, 5.0, s * 4.2)), santa.v3(2.0, 9.0, 2.0), 0.0, valley.M_STONE, T_CASTLE, LANDMARK)
+                t.put(santa.CONE, g.moved(santa.v3(0.0, 17.0, s * 4.2)), santa.v3(2.7, 3.0, 2.7), 0.0, M_TILE, T_SLATE, LANDMARK)
+            }
+            tbox(mut t, g, santa.v3(0.0, 3.0, 0.0), santa.v3(1.5, 9.5, 2.6), valley.M_STONE, T_CASTLE.scale(1.05), LANDMARK)
+            for s in [-1.0f32, 1.0] { tbox(mut t, g, santa.v3(s * 1.5, 2.3, 0.0), santa.v3(0.15, 2.6, 1.6), santa.M_WOOD, T_OAK, LANDMARK) }
+            for s in [-1.0f32, 1.0] { tbox(mut t, g, santa.v3(s * 1.5, 8.5, 0.0), santa.v3(0.18, 0.8, 0.6), M_LAMP, T_GLOW, LANDMARK) }
+        }
+    }
+}
+
+// ---- the harbour ----------------------------------------------------------------
+/// Its edge at the root of the jetty: `z` out over the water, y = 0 the water.
+priv const T_QUAY: [f32; 3] = [-356.0, -520.0, -0.571]
+priv fn town_quay() -> santa.Frame { santa.Frame.at(santa.v3(T_QUAY[0], 0.0, T_QUAY[1]), T_QUAY[2]) }
+/// A boathouse on stilts, its gable to the water.
+priv fn tboathouse(mut t: Tiles, f: santa.Frame, w: f32, d: f32, h: f32, hue: santa.V3, id: u32) {
+    let rise = w * 1.05
+    for a in [-1.0f32, 1.0] { for i in 0u32..3 { tbox(mut t, f, santa.v3(a * (w - 0.2), -2.2, (i.to_f32() - 1.0) * (d - 0.2)), santa.v3(0.13, 2.4, 0.13), santa.M_WOOD, T_OAK, SIGHT) } }
+    tbox(mut t, f, santa.v3(0.0, 0.0, 0.5), santa.v3(w + 0.5, 0.12, d + 1.1), santa.M_WOOD, T_OAK.scale(1.7), LANDMARK)
+    tbox(mut t, f, santa.v3(0.0, h * 0.5, 0.0), santa.v3(w, h * 0.5, d), santa.M_WOOD, hue, LANDMARK)
+    t.put(valley.PRISM, f.moved(santa.v3(0.0, h + rise * 0.5, 0.0)), santa.v3(w, rise * 0.5, d), 0.0, santa.M_WOOD, hue, LANDMARK)
+    troof(mut t, f, w, d + 0.4, h, rise, T_ROOFS[(id % 3).to_u64()], 0.0, LANDMARK)
+    for s in [0.0f32, T_PI] {
+        let g = f.spin(s).moved(santa.v3(0.0, 0.0, d))
+        for a in [-1.0f32, 1.0] {
+            tbox(mut t, g, santa.v3(a * (w - 0.06), h * 0.5, -0.06), santa.v3(0.13, h * 0.5, 0.13), santa.M_PLAIN, T_CHALK, SIGHT)
+            tbox(mut t, g.moved(santa.v3(a * w * 0.5, h + rise * 0.5, 0.43)).roll(-a * std.f32.atan2(rise, w)), santa.ZERO, santa.v3(std.f32.sqrt(w * w + rise * rise) * 0.5 + 0.1, 0.13, 0.05), santa.M_PLAIN, T_CHALK, SIGHT)
+            twindow(mut t, g.moved(santa.v3(a * w * 0.62, 1.5, 0.0)), 0.32, 0.46, rnd(id, 3) < 0.7, T_CHALK, santa.v3(-1.0, 0.0, 0.0))
+        }
+        tbox(mut t, g, santa.v3(0.0, 1.05, 0.0), santa.v3(w * 0.34, 1.0, 0.10), santa.M_WOOD, T_CHALK, SIGHT)
+        twindow(mut t, g.moved(santa.v3(0.0, h + rise * 0.3, 0.0)), 0.34, 0.40, true, T_CHALK, santa.v3(-1.0, 0.0, 0.0))
+    }
+    for s in [-1.0f32, 1.0] { for i in [-0.5f32, 0.5] { twindow(mut t, f.moved(santa.v3(s * w, 1.5, i * d)).spin(s * T_SQUARE), 0.38, 0.46, rnd(id, 5) < 0.6, T_CHALK, santa.v3(-1.0, 0.0, 0.0)) } }
+}
+priv fn tharbour(mut t: Tiles, l: Land) {
+    let q = town_quay()
+    // Seven boathouses, and three big ones across the jetty.
+    for i in 0u32..7 { tboathouse(mut t, q.moved(santa.v3(-9.5 - 7.4 * i.to_f32(), 2.5, 1.0 + 1.2 * rnd(i, 1) - 0.05 * (i * i).to_f32())).spin(0.02 * i.to_f32()), 2.7, 4.4, 2.7 + 0.5 * rnd(i, 2), T_PAINT[[0u64, 1, 4, 3, 0, 7, 0][i.to_u64()]], i) }
+    for i in 0u32..3 { tboathouse(mut t, q.moved(santa.v3(13.0 + 11.0 * i.to_f32(), 2.6, 0.0)), 4.0, 6.2, 4.6, T_PAINT[[3u64, 0, 6][i.to_u64()]], 20 + i) }
+    // The jetty, with an arm at its end.
+    for k in 0u32..24 { tbox(mut t, q, santa.v3(0.0, 1.55, -6.0 + 2.2 * k.to_f32()), santa.v3(1.7, 0.09, 1.05), santa.M_WOOD, T_OAK.scale(1.6 + 0.3 * rnd(k, 1)), LANDMARK) }
+    tbox(mut t, q, santa.v3(0.0, 1.55, 46.0), santa.v3(8.0, 0.10, 1.5), santa.M_WOOD, T_OAK.scale(1.7), LANDMARK)
+    for k in 0u32..9 { for a in [-1.0f32, 1.0] { tbox(mut t, q, santa.v3(a * 1.6, -0.4, -4.0 + 6.0 * k.to_f32()), santa.v3(0.15, 2.7, 0.15), santa.M_WOOD, T_OAK, SIGHT) } }
+    for a in [-7.5f32, 7.5] { for z in [44.8f32, 47.2] { tbox(mut t, q, santa.v3(a, -0.4, z), santa.v3(0.15, 2.7, 0.15), santa.M_WOOD, T_OAK, SIGHT) } }
+    for p in [[1.4f32, 8.0], [-1.4, 22.0], [1.4, 36.0], [-7.0, 46.0], [7.0, 46.0]] { tlantern(mut t, q.moved(santa.v3(p[0], 1.6, p[1]))) }
+    // Barrels, crates and fish boxes.
+    for i in 0u32..16 {
+        let g = q.moved(santa.v3(4.0 * rnd(i, 1) + if i % 2 == 0 { 2.6f32 } else { -6.4 }, 2.65, -9.0 + 7.0 * rnd(i, 2))).spin(i.to_f32())
+        if i % 3 == 0 { t.put(santa.DRUM, g.moved(santa.v3(0.0, 0.45, 0.0)), santa.v3(0.32, 0.48, 0.32), 0.0, santa.M_WOOD, T_OAK.scale(1.4), DETAIL) } else { tbox(mut t, g, santa.v3(0.0, 0.3, 0.0), santa.v3(0.45, 0.32, 0.35), santa.M_WOOD, T_PAINT[(i % 8).to_u64()], DETAIL) }
+    }
+    // Flat stones to stand on, down into the water.
+    tbox(mut t, q, santa.v3(-1.0, 0.0, -9.0), santa.v3(36.0, 2.55, 6.5), valley.M_STONE, T_WALL.scale(0.85), LANDMARK)
+}
+
+pub fn town_build(mut t: Tiles, l: Land) {
+    tharbour(mut t, l)
+    tvillage(mut t, l)
+    tlighthouse(mut t, l)
+    tfarm(mut t, l)
+    thamlet(mut t, l)
+    tcastle(mut t, l)
+}
+
+/// Lamps in the streets and windows, in the world.
+pub fn town_lamps(l: Land, r: Ride) -> Vec<Lamp> {
+    let out: Vec<Lamp> = []
+    if r.night < 0.05 { return out }
+    for p in T_STREET {
+        if out.len() >= 8 { break }
+        if !town_by(p[0], p[1], r.eye.x, r.eye.z, 55.0) { continue }
+        out.push(Lamp { p: santa.v3(p[0], town_ground(l, p[0], p[1]) + 3.4, p[1]), reach: 15.0, hue: T_GLOW.scale(2.2 * r.night) })
+    }
+    move out
+}
+
+/// Who sails where: the middle of the round, how wide it is each way, how fast (radians a second), where it starts, which boat (0 sails, 1 fishes), its paint.
+priv const T_SAILING: [[f32; 8]; 11] = [
+    [250.0, -1010.0, 170.0, 45.0, 0.009, 0.5, 0.0, 0.0], [430.0, -1090.0, 210.0, 60.0, -0.007, 2.1, 0.0, 2.0], [60.0, -1120.0, 160.0, 70.0, 0.008, 4.0, 0.0, 5.0], [640.0, -1040.0, 150.0, 60.0, 0.010, 1.2, 1.0, 0.0]
+    [-260.0, -1060.0, 180.0, 60.0, -0.008, 3.0, 0.0, 6.0], [340.0, -940.0, 90.0, 22.0, 0.013, 5.2, 1.0, 2.0], [-420.0, -430.0, 28.0, 60.0, 0.013, 0.0, 0.0, 3.0], [-560.0, -560.0, 40.0, 40.0, -0.014, 2.0, 1.0, 1.0]
+    [150.0, -290.0, 95.0, 30.0, 0.010, 3.6, 0.0, 1.0], [-640.0, -850.0, 90.0, 40.0, 0.011, 1.0, 0.0, 0.0], [880.0, -1000.0, 130.0, 60.0, -0.008, 0.2, 0.0, 2.0]
+]
+/// On an ellipse: where, and which way it is going.
+priv fn town_round(k: [f32; 8], clock: f32) -> santa.Frame {
+    let a = k[5] + k[4] * clock
+    let on: f32 = if k[4] > 0.0 { 1.0 } else { -1.0 }
+    santa.Frame.at(santa.v3(k[0] + k[2] * std.f32.cos(a), 0.0, k[1] + k[3] * std.f32.sin(a)), std.f32.atan2(-std.f32.sin(a) * k[2] * on, std.f32.cos(a) * k[3] * on))
+}
+/// Rocking on the swell.
+priv fn town_rock(f: santa.Frame, clock: f32, id: f32) -> santa.Frame { f.moved(santa.v3(0.0, 0.07 * std.f32.sin(clock * 0.9 + id * 2.0), 0.0)).pitch(0.025 * std.f32.sin(clock * 0.8 + id)).roll(0.045 * std.f32.sin(clock * 1.1 + id * 1.7)) }
+/// A wooden hull of planks: `w` half its width, `d` half its length, `h` from the water to the gunwale. The bow is at `z`.
+priv fn town_hull(mut b: santa.Batch, f: santa.Frame, w: f32, d: f32, h: f32, hue: santa.V3) {
+    let mid = d * 0.25
+    let cut = std.f32.atan2(w, d - mid)
+    let bow = std.f32.sqrt(w * w + (d - mid) * (d - mid)) * 0.5
+    for s in [-1.0f32, 1.0] {
+        for k in 0u32..2 {
+            let y = if k == 0 { h * 0.30 } else { h * 0.92 }
+            let tone = if k == 0 { hue } else { T_CHALK }
+            let tall = if k == 0 { h * 0.60 } else { h * 0.13 }
+            let out: f32 = if k == 0 { 0.0 } else { 0.05 }
+            b.put(T_CRATE, f.moved(santa.v3(s * (w - 0.05 + out), y, (mid - d) * 0.5)).roll(-s * 0.10), santa.v3(0.07, tall, (d + mid) * 0.5), 0.0, M_PAINT, tone)
+            b.put(T_CRATE, f.moved(santa.v3(s * (w * 0.5 + out), y + 0.06 * k.to_f32(), (mid + d) * 0.5)).spin(-s * cut).roll(-s * 0.10), santa.v3(0.07, tall, bow + 0.05), 0.0, M_PAINT, tone)
+        }
+    }
+    b.put(T_CRATE, f.moved(santa.v3(0.0, h * 0.35, -d)), santa.v3(w, h * 0.62, 0.07), 0.0, M_PAINT, hue)
+    b.put(T_CRATE, f.moved(santa.v3(0.0, h * 0.45, (mid - d) * 0.5)), santa.v3(w - 0.08, 0.05, (d + mid) * 0.5), 0.0, santa.M_WOOD, T_OAK.scale(1.6))
+    b.put(T_CRATE, f.moved(santa.v3(0.0, h * 0.45, mid)).spin(0.7853982), santa.v3(w * 0.70, 0.05, w * 0.70), 0.0, santa.M_WOOD, T_OAK.scale(1.6))
+}
+/// A sail: a triangle with one side upright. `reach` is how far its foot goes, forward or back.
+priv fn town_sail(mut b: santa.Batch, f: santa.Frame, tall: f32, reach: f32, hue: santa.V3) {
+    let g = f.spin(-T_SQUARE)
+    let w = reach.abs() * 0.5
+    let lean: f32 = if reach > 0.0 { -1.0 } else { 1.0 }
+    // `x` runs along the boat; the top leans back over the mast.
+    b.put(valley.PRISM, santa.Frame { p: g.world(santa.v3(-lean * w, tall * 0.5, 0.0)), x: g.x, y: g.y.add(g.x.scale(lean * w / (tall * 0.5))), z: g.z }, santa.v3(w, tall * 0.5, 0.03), 0.0, M_CLOTH, hue)
+}
+priv fn town_boat(mut b: santa.Batch, f: santa.Frame, kind: u32, hue: santa.V3, sails: bool) {
+    if kind == 0 {
+        town_hull(mut b, f, 1.2, 4.2, 1.0, hue)
+        b.put(T_CRATE, f.moved(santa.v3(0.0, 5.4, 0.7)), santa.v3(0.07, 5.0, 0.07), 0.0, santa.M_WOOD, T_OAK.scale(1.8))
+        b.put(T_CRATE, f.moved(santa.v3(0.0, 1.55, -1.4)), santa.v3(0.06, 0.06, 2.1), 0.0, santa.M_WOOD, T_OAK.scale(1.8))
+        b.put(T_CRATE, f.moved(santa.v3(0.0, 0.9, 1.0)), santa.v3(0.65, 0.35, 1.0), 0.0, santa.M_WOOD, T_CHALK)
+        if sails {
+            town_sail(mut b, f.moved(santa.v3(0.0, 1.7, 0.6)).spin(0.22), 8.2, -4.1, santa.v3(0.92, 0.88, 0.78))
+            town_sail(mut b, f.moved(santa.v3(0.0, 1.3, 0.85)).spin(0.12), 6.6, 3.2, if hue.x > 0.4 { santa.v3(0.80, 0.24, 0.14) } else { santa.v3(0.92, 0.88, 0.78) })
+        }
+        return
+    }
+    town_hull(mut b, f, 1.6, 4.8, 1.35, hue)
+    b.put(T_CRATE, f.moved(santa.v3(0.0, 1.75, 0.6)), santa.v3(0.95, 1.15, 1.15), 0.0, santa.M_WOOD, T_CHALK)
+    b.put(T_CRATE, f.moved(santa.v3(0.0, 2.97, 0.6)), santa.v3(1.15, 0.08, 1.4), 0.0, M_PAINT, hue)
+    b.put(T_CRATE, f.moved(santa.v3(0.0, 2.25, 0.6)), santa.v3(1.0, 0.30, 0.85), 0.0, M_LAMP, T_GLOW)
+    b.put(T_CRATE, f.moved(santa.v3(0.0, 2.25, 0.6)), santa.v3(0.65, 0.30, 1.20), 0.0, M_LAMP, T_GLOW)
+    b.put(T_CRATE, f.moved(santa.v3(0.0, 3.4, -1.6)), santa.v3(0.07, 2.6, 0.07), 0.0, santa.M_WOOD, T_OAK.scale(1.6))
+    b.put(T_CRATE, f.moved(santa.v3(0.0, 3.3, -2.8)).pitch(-0.75), santa.v3(0.05, 0.05, 1.7), 0.0, santa.M_WOOD, T_OAK.scale(1.6))
+    b.put(T_CRATE, f.moved(santa.v3(0.0, 6.0, -1.6)), santa.v3(0.12, 0.12, 0.12), 0.0, M_LAMP, santa.v3(1.0, 0.85, 0.55))
+}
+/// Two decks, a red funnel, and lights in every window.
+priv const T_FERRY: [f32; 8] = [130.0, -262.0, 125.0, 34.0, 0.0085, 3.4, 0.0, 0.0]
+priv fn town_ferry(mut b: santa.Batch, f: santa.Frame) {
+    town_hull(mut b, f, 3.0, 11.0, 1.8, santa.v3(0.09, 0.16, 0.24))
+    b.put(T_CRATE, f.moved(santa.v3(0.0, 2.2, -1.5)), santa.v3(2.6, 1.2, 7.5), 0.0, santa.M_WOOD, T_CHALK)
+    b.put(T_CRATE, f.moved(santa.v3(0.0, 3.5, -1.5)), santa.v3(3.0, 0.10, 8.3), 0.0, santa.M_WOOD, T_OAK.scale(1.8))
+    b.put(T_CRATE, f.moved(santa.v3(0.0, 4.6, -0.5)), santa.v3(1.9, 1.1, 4.5), 0.0, santa.M_WOOD, T_CHALK)
+    b.put(T_CRATE, f.moved(santa.v3(0.0, 5.8, -0.5)), santa.v3(2.3, 0.10, 5.2), 0.0, M_PAINT, santa.v3(0.60, 0.05, 0.045))
+    for i in 0u32..6 { b.put(T_CRATE, f.moved(santa.v3(0.0, 2.45, -7.3 + 2.3 * i.to_f32())), santa.v3(2.72, 0.42, 0.62), 0.0, M_LAMP, T_GLOW) }
+    for i in 0u32..4 { b.put(T_CRATE, f.moved(santa.v3(0.0, 4.8, -3.9 + 2.2 * i.to_f32())), santa.v3(2.02, 0.42, 0.62), 0.0, M_LAMP, T_GLOW) }
+    b.put(T_CRATE, f.moved(santa.v3(0.0, 4.8, 4.0)), santa.v3(1.5, 0.45, 0.12), 0.0, M_LAMP, T_GLOW)
+    b.put(santa.DRUM, f.moved(santa.v3(0.0, 7.3, -1.2)), santa.v3(0.75, 1.6, 0.75), 0.0, M_PAINT, santa.v3(0.70, 0.06, 0.05))
+    b.put(santa.DRUM, f.moved(santa.v3(0.0, 8.6, -1.2)), santa.v3(0.80, 0.35, 0.80), 0.0, M_PAINT, santa.v3(0.03, 0.03, 0.035))
+    for z in [-8.5f32, 7.0] { b.put(T_CRATE, f.moved(santa.v3(0.0, 5.0, z)), santa.v3(0.06, 3.4, 0.06), 0.0, santa.M_WOOD, T_OAK) }
+    b.put(T_CRATE, f.moved(santa.v3(0.0, 8.5, 7.0)), santa.v3(0.16, 0.16, 0.16), 0.0, M_LAMP, santa.v3(1.0, 0.85, 0.55))
+}
+/// Balloons, far off, going round in half an hour: as `T_SAILING`, with the height in place of the kind.
+priv const T_BALLOONS: [[f32; 8]; 3] = [[420.0, -60.0, 230.0, 200.0, 0.0040, 4.6, 195.0, 0.0], [-480.0, -130.0, 170.0, 200.0, -0.0036, 0.6, 235.0, 2.0], [640.0, 330.0, 190.0, 130.0, 0.0044, 1.0, 290.0, 6.0]]
+priv fn town_balloon(mut b: santa.Batch, f: santa.Frame, far: f32, hue: santa.V3) {
+    let ball: u32 = if far < 260.0 { santa.BALL } else { valley.FAR_BALL }
+    b.put(ball, f, santa.v3(9.0, 9.4, 9.0), 0.0, M_CLOTH, hue)
+    for i in 0u32..4 { b.put(ball, f.spin(0.7853982 * i.to_f32()), santa.v3(9.16, 9.5, 1.9), 0.0, M_CLOTH, santa.v3(0.92, 0.85, 0.68)) }
+    // The skirt narrows to the burner.
+    b.put(santa.CONE, f.moved(santa.v3(0.0, -8.0, 0.0)).roll(T_PI), santa.v3(5.6, 4.6, 5.6), 0.0, M_CLOTH, hue)
+    b.put(T_CRATE, f.moved(santa.v3(0.0, -14.4, 0.0)), santa.v3(1.05, 0.75, 1.05), 0.0, santa.M_WOOD, T_OAK.scale(1.8))
+    b.put(T_CRATE, f.moved(santa.v3(0.0, -13.6, 0.0)), santa.v3(1.15, 0.12, 1.15), 0.0, santa.M_WOOD, T_OAK)
+    if far < 400.0 { for x in [-0.95f32, 0.95] { for z in [-0.95f32, 0.95] { b.limb(f.world(santa.v3(x, -13.6, z)), f.world(santa.v3(x * 2.0, -9.6, z * 2.0)), 0.04, santa.M_WOOD, T_OAK) } } }
+}
+
+/// What moves by itself out there and is not alive: mill wheels, chairlifts, boats, flags.
+pub fn town_moving(mut b: santa.Batch, l: Land, r: Ride) {
+    for i in 0..T_SAILING.len() {
+        let k = T_SAILING[i]
+        let f = town_round(k, r.clock)
+        if town_by(f.p.x, f.p.z, r.eye.x, r.eye.z, 900.0) { town_boat(mut b, town_rock(f, r.clock, i.to_f32()), k[6].to_u32(), T_PAINT[k[7].to_u64()], true) }
+    }
+    if town_by(r.eye.x, r.eye.z, T_FERRY[0], T_FERRY[1], 1000.0) { town_ferry(mut b, town_round(T_FERRY, r.clock)) }
+    // Those tied up in the harbour.
+    if town_by(r.eye.x, r.eye.z, T_QUAY[0], T_QUAY[1], 650.0) {
+        let q = town_quay()
+        for i in 0u32..9 {
+            let k = [[4.2f32, 13.0, 0.0], [-4.0, 11.0, 3.1], [4.4, 25.0, 3.2], [-4.2, 30.0, 0.05], [4.2, 38.0, 0.0], [-13.0, 47.0, 1.5], [14.0, 49.0, -1.4], [-24.0, 22.0, 0.7], [27.0, 27.0, -0.5]][i.to_u64()]
+            town_boat(mut b, town_rock(q.moved(santa.v3(k[0], 0.0, k[1])).spin(k[2]), r.clock, i.to_f32() * 1.3), if i % 3 == 1 || i == 6 { 0 } else { 1 }, T_PAINT[[2u64, 0, 5, 1, 0, 4, 7, 6, 2][i.to_u64()]], false)
+        }
+    }
+    for k in T_BALLOONS {
+        let f = town_round(k, r.clock)
+        let p = santa.v3(f.p.x, k[6] + 6.0 * std.f32.sin(r.clock * 0.05 + k[5]), f.p.z)
+        town_balloon(mut b, santa.Frame.at(p, r.clock * 0.02), p.sub(r.eye).len(), T_PAINT[k[7].to_u64()].scale(1.15))
+    }
+    // The windmill.
+    if town_by(r.eye.x, r.eye.z, 884.0, -225.0, 900.0) {
+        let hub = town_mill(l).roll(r.clock * 0.55)
+        b.put(santa.DRUM, hub.pitch(T_SQUARE), santa.v3(0.35, 0.5, 0.35), 0.0, santa.M_WOOD, T_OAK)
+        for i in 0u32..4 {
+            let g = hub.roll(T_SQUARE * i.to_f32())
+            b.put(T_CRATE, g.moved(santa.v3(0.0, 4.0, 0.0)), santa.v3(0.10, 4.0, 0.08), 0.0, santa.M_WOOD, T_OAK)
+            b.put(T_CRATE, g.moved(santa.v3(0.62, 4.5, 0.0)).spin(0.15), santa.v3(0.55, 3.2, 0.03), 0.0, M_CLOTH, santa.v3(0.88, 0.83, 0.72))
+            for k in 0u32..5 { b.put(T_CRATE, g.moved(santa.v3(0.62, 1.6 + 1.45 * k.to_f32(), 0.03)).spin(0.15), santa.v3(0.60, 0.05, 0.05), 0.0, santa.M_WOOD, T_OAK) }
+        }
+    }
+    // The lift.
+    if town_by(r.eye.x, r.eye.z, 140.0, 620.0, 520.0) {
+        let way = santa.v3(T_LIFT_B[0] - T_LIFT_A[0], 0.0, T_LIFT_B[1] - T_LIFT_A[1])
+        let yaw = std.f32.atan2(way.x, way.z)
+        let p: Vec<santa.V3> = []
+        for i in 0..T_PYLONS { p.push(town_pylon(l, i)) }
+        for i in 0u32..18 {
+            let k = std.f32.fract(i.to_f32() / 18.0 + r.clock * 0.0045) * 2.0
+            let up = k < 1.0
+            let u = std.f32.min(if up { k } else { 2.0 - k }, 0.9999) * (T_PYLONS - 1).to_f32()
+            let q = p[u.to_u64()].mix(p[u.to_u64() + 1], u - std.f32.floor(u))
+            let f = santa.Frame.at(q, if up { yaw } else { yaw + T_PI }).moved(santa.v3(-1.8, 0.0, 0.0)).pitch(0.05 * std.f32.sin(r.clock * 1.1 + i.to_f32()))
+            b.put(T_CRATE, f.moved(santa.v3(0.0, -1.1, 0.0)), santa.v3(0.04, 1.1, 0.04), 0.0, M_IRON, santa.v3(0.05, 0.05, 0.06))
+            b.put(T_CRATE, f.moved(santa.v3(0.0, -2.3, 0.1)), santa.v3(0.65, 0.06, 0.28), 0.0, santa.M_WOOD, T_PAINT[0])
+            b.put(T_CRATE, f.moved(santa.v3(0.0, -1.95, -0.2)).pitch(0.15), santa.v3(0.65, 0.30, 0.04), 0.0, santa.M_WOOD, T_PAINT[0])
+        }
+    }
+    // Flags on the castle.
+    if town_by(r.eye.x, r.eye.z, CASTLE.p.x, CASTLE.p.z, 800.0) {
+        let f = town_keep(l)
+        for i in 0u32..T_TOWERS.len().to_u32() {
+            let k = T_TOWERS[i.to_u64()]
+            if k[2] < 2.0 { continue }
+            town_flag(mut b, f.world(santa.v3(k[0], k[3] + k[4], k[1])), 1.0, if i % 2 == 0 { santa.RED } else { santa.GOLD }, r.clock + i.to_f32())
+        }
+    }
+}
+/// A pennant on a pole, in the wind.
+priv fn town_flag(mut b: santa.Batch, p: santa.V3, big: f32, hue: santa.V3, clock: f32) {
+    b.put(T_CRATE, santa.Frame.at(p.add(santa.v3(0.0, 1.6 * big, 0.0)), 0.0), santa.v3(0.06, 1.6, 0.06).scale(big), 0.0, M_IRON, santa.v3(0.10, 0.09, 0.09))
+    let at = p.add(santa.v3(0.0, 2.6 * big, 0.0))
+    for i in 0u32..4 {
+        let k = i.to_f32()
+        let a = 0.9 + 0.35 * std.f32.sin(clock * 3.1 - k * 1.1) * (0.4 + 0.3 * k)
+        let f = santa.Frame.at(at, a)
+        b.put(T_CRATE, f.moved(santa.v3(0.0, 0.0, 0.32 * big)), santa.v3(0.03, 0.55 - 0.12 * k, 0.33).scale(big), 0.0, M_CLOTH, hue)
+        at = f.world(santa.v3(0.0, 0.0, 0.64 * big))
+    }
+}
+
+/// Smoke from chimneys, in puffs.
+pub fn town_airs(mut b: santa.Batch, l: Land, r: Ride) {
+    let left: u32 = 110
+    for i in 0..T_VILLAGE.len() { if i % 3 != 1 { tsmoke(mut b, l, r, T_VILLAGE[i], false, i.to_u32(), mut left) } }
+    for i in 0..T_HAMLET.len() { tsmoke(mut b, l, r, T_HAMLET[i], true, 50 + i.to_u32(), mut left) }
+    for i in 0..T_LONE.len() { tsmoke(mut b, l, r, T_LONE[i], false, 70 + i.to_u32(), mut left) }
+    // Fires in the balloons, now and then a long breath of flame.
+    for k in T_BALLOONS {
+        let f = town_round(k, r.clock)
+        let p = santa.v3(f.p.x, k[6] + 6.0 * std.f32.sin(r.clock * 0.05 + k[5]), f.p.z)
+        let on = smooth(0.2, 0.8, std.f32.sin(r.clock * 0.4 + k[5] * 3.0))
+        b.put(valley.PUFF, santa.Frame.at(p.add(santa.v3(0.0, -11.5, 0.0)), 0.0), santa.v3(0.5, 1.2, k[5]), on, 1.0, santa.v3(1.6, 0.9, 0.3))
+        if r.night > 0.05 { b.put(valley.PUFF, santa.Frame.at(p.add(santa.v3(0.0, -2.0, 0.0)), 0.0), santa.v3(15.0, 15.0, 0.0), r.night * (0.16 + 0.30 * on), 2.0, santa.v3(1.0, 0.55, 0.22)) }
+    }
+    // The ferry's smoke.
+    if left >= 7 && town_by(r.eye.x, r.eye.z, T_FERRY[0], T_FERRY[1], 700.0) {
+        let p = town_round(T_FERRY, r.clock)
+        for i in 0u32..7 {
+            let t = std.f32.fract(r.clock * 0.06 + i.to_f32() / 7.0)
+            b.put(valley.PUFF, santa.Frame.at(p.world(santa.v3(0.0, 9.3 + 5.0 * t, -1.2 - 13.0 * t)), 0.0), santa.v3(0.7 + 2.6 * t, 0.7 + 2.6 * t, i.to_f32()), 0.4 * smooth(0.0, 0.1, t) * (1.0 - t), 0.0, santa.v3(0.72, 0.70, 0.72).scale(1.0 - 0.7 * r.night))
+        }
+    }
+    // The great light: two long beams, and a glare when one of them looks at you.
+    if r.night > 0.05 && town_by(r.eye.x, r.eye.z, LIGHTHOUSE.p.x, LIGHTHOUSE.p.z, 1500.0) {
+        let c = LIGHTHOUSE.p.add(santa.v3(0.0, 24.3, 0.0))
+        let turn = r.clock * 0.5
+        for s in [0.0f32, T_PI] {
+            let way = santa.v3(std.f32.sin(turn + s), 0.0, std.f32.cos(turn + s))
+            for i in 0u32..15 {
+                let k = i.to_f32()
+                let d = 3.0 + 4.5 * k + 0.55 * k * k
+                let w = 2.4 + 0.10 * d
+                b.put(valley.PUFF, santa.Frame.at(c.add(way.scale(d)), 0.0), santa.v3(w, w, 0.0), 0.13 * r.night * (1.0 - k / 15.0), 2.0, santa.v3(1.0, 0.86, 0.58))
+            }
+        }
+        let to = r.eye.sub(c)
+        let on = std.f32.max(0.0, santa.v3(to.x, 0.0, to.z).unit(santa.UP).dot(santa.v3(std.f32.sin(turn), 0.0, std.f32.cos(turn))).abs())
+        let w = 5.0 + 22.0 * std.f32.pow(on, 60.0)
+        b.put(valley.PUFF, santa.Frame.at(c, 0.0), santa.v3(w, w, 0.0), r.night * (0.35 + 0.6 * std.f32.pow(on, 60.0)), 2.0, santa.v3(1.0, 0.85, 0.55))
+    }
+}
+priv fn tsmoke(mut b: santa.Batch, l: Land, r: Ride, k: [f32; 8], chalet: bool, id: u32, mut left: u32) {
+    let d = std.f32.sqrt((k[0] - r.eye.x) * (k[0] - r.eye.x) + (k[1] - r.eye.z) * (k[1] - r.eye.z))
+    if d > 330.0 || left < 7 { return }
+    let p = town_floor(l, k).world(town_flue(k, chalet))
+    let dim = 1.0 - 0.72 * r.night
+    for i in 0u32..7 {
+        let t = std.f32.fract(r.clock * 0.075 + i.to_f32() / 7.0 + rnd(id, 5))
+        let w = 0.30 + 1.5 * t
+        let at = p.add(santa.v3(2.6 * t * t + 0.3 * std.f32.sin(r.clock * 0.6 + t * 6.0 + id.to_f32()) * t, 0.2 + 6.5 * t, 1.6 * t * t))
+        b.put(valley.PUFF, santa.Frame.at(at, 0.0), santa.v3(w, w, i.to_f32() + id.to_f32()), 0.42 * smooth(0.0, 0.12, t) * (1.0 - smooth(0.35, 1.0, t)) * (1.0 - smooth(230.0, 330.0, d)), 0.0, santa.v3(0.80, 0.78, 0.80).scale(dim))
+    }
+    left -= 7
+}

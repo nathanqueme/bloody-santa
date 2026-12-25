@@ -1,0 +1,88 @@
+/// Tests of the ride itself. Whole laps, quickly.
+namespace rails
+
+test "the line closes, bends gently and keeps its step" {
+    let l = Line.new()
+    assert l.long > 6700.0 && l.long < 7000.0
+    let worst: f32 = 0.0
+    for i in 0u32..1700 {
+        let s = i.to_f32() * 4.0
+        let d = l.at(s + 4.0).sub(l.at(s)).len()
+        assert d > 3.8 && d < 4.2
+        worst = std.f32.max(worst, l.bend(s).abs())
+        let f = l.frame(s)
+        let n = l.near(f.p.x, f.p.z)
+        assert l.off(n.0, s).abs() < 0.6 && n.1 < 0.3
+    }
+    assert worst < 1.0 / 90.0
+    assert l.at(0.0).sub(l.at(l.long)).len() < 0.01
+}
+
+test "a train leaves, goes round, and stops at the village again" {
+    let g = Game.new()
+    g.start()
+    let t: f32 = 0.0
+    loop {
+        g.update(0.1)
+        t += 0.1
+        assert g.ride.v >= 0.0 && g.ride.v < 19.0
+        if t > 60.0 && g.wait > 0.0 || t > 600.0 { break }
+    }
+    assert t > 250.0 && t < 500.0
+    assert g.land.line.off(g.ride.s, HALT).abs() < 2.0
+    // And on again.
+    for k in 0u32..300 { g.update(0.1) }
+    assert g.ride.v > 5.0
+}
+
+test "from every place, at every hour, there is something to see" {
+    let g = Game.new()
+    g.start()
+    for v in 0u32..VIEWS {
+        g.sit(v)
+        for k in 0u32..14 {
+            g.seek(k.to_f32() * 487.0)
+            g.ride.hour = k.to_f32() * 1.7
+            g.update(0.05)
+            g.update(0.05)
+            let r = g.ride
+            assert r.look.sub(r.eye).len() > 0.3
+            assert r.eye.y > -1.0 && r.eye.y < 900.0
+            assert r.view == v
+            for x in g.lens(1.7) { assert x == x && x.abs() < 100000.0 }
+            assert g.tiles.seen(r, 1.7).len() > 0
+        }
+    }
+    g.sit(VIEWS)
+    assert g.ride.view == VIEWS - 1
+}
+
+test "the film stays above ground and changes its mind" {
+    let g = Game.new()
+    let cuts: u32 = 0
+    let last: u32 = 0
+    let r = Ride { since: 100.0, view: FILM, ..g.ride }
+    for k in 0u32..340 {
+        r.s = k.to_f32() * 20.0
+        r.gone = r.s + 500.0
+        r.under = g.land.line.under(r.s)
+        let c = shot(g.land, r, true)
+        if c.within == CARS { assert c.eye.y > g.land.height(c.eye.x, c.eye.z) + 1.0 }
+        if c.id != last { cuts += 1 }
+        last = c.id
+    }
+    assert cuts > 25 && cuts < 80
+}
+
+test "whoever takes hold of the picture gets it" {
+    let g = Game.new()
+    g.start()
+    g.update(0.05)
+    assert g.film
+    g.turn_head(0.2, 0.0)
+    g.update(0.05)
+    assert !g.film && g.ride.view == SEAT
+    g.set_hour(23.0)
+    for k in 0u32..80 { g.update(0.1) }
+    assert (g.ride.hour - 23.0).abs() < 0.1 && g.ride.night > 0.8
+}

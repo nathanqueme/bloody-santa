@@ -1,0 +1,974 @@
+/// The insides of our carriage and of the dining car: golden wood, brass, plush, lamps, and as much window as there can be.
+namespace rails
+
+priv const COSY_GOLD: santa.V3 = santa.V3 { x: 0.60, y: 0.31, z: 0.12 }
+priv const COSY_HONEY: santa.V3 = santa.V3 { x: 0.72, y: 0.42, z: 0.18 }
+priv const COSY_RICH: santa.V3 = santa.V3 { x: 0.33, y: 0.125, z: 0.045 }
+priv const COSY_BRASS: santa.V3 = santa.V3 { x: 0.95, y: 0.64, z: 0.25 }
+priv const COSY_GREEN: santa.V3 = santa.V3 { x: 0.030, y: 0.185, z: 0.085 }
+priv const COSY_WINE: santa.V3 = santa.V3 { x: 0.50, y: 0.030, z: 0.038 }
+priv const COSY_LINEN: santa.V3 = santa.V3 { x: 0.88, y: 0.80, z: 0.66 }
+priv const COSY_FIR: santa.V3 = santa.V3 { x: 0.030, y: 0.17, z: 0.060 }
+priv const COSY_BLUE: santa.V3 = santa.V3 { x: 0.022, y: 0.075, z: 0.26 }
+priv const COSY_CREAM: santa.V3 = santa.V3 { x: 0.84, y: 0.74, z: 0.56 }
+priv const COSY_SHADE: santa.V3 = santa.V3 { x: 1.0, y: 0.62, z: 0.30 }
+priv const COSY_CAKE: santa.V3 = santa.V3 { x: 0.50, y: 0.24, z: 0.085 }
+priv const COSY_COFFEE: santa.V3 = santa.V3 { x: 0.075, y: 0.030, z: 0.013 }
+/// The tops of all tables.
+priv const COSY_TOP: f32 = FLOOR + 0.72
+/// Where the windows of our carriage begin and end, and how much of the car's inside there is.
+priv const COSY_FORE: f32 = 5.65
+priv const COSY_AFT: f32 = -6.85
+priv const COSY_END: f32 = 9.5
+priv const COSY_DINE_END: f32 = 8.5
+/// Where the glass meets the roof, and how high it climbs there.
+priv const COSY_RIDGE: f32 = 0.62
+priv const COSY_CLIMB: f32 = CEILING - GLASS_TOP
+
+// ---- shapes ----------------------------------------------------------------
+/// CABIN_1 a quarter of a round strap, from the wall (x = 1) up and over to the roof (y = 1), as wide as it is told.
+/// CABIN_2 a pleated bell, narrow and closed at the top: a lamp's shade; upside down a fluted cup; two of them a curtain in its tie.
+pub fn cabin_mesh(shape: u32) -> santa.Mesh { if shape == CABIN_1 { cosy_strap() } else { cosy_bell() } }
+priv fn cosy_strap() -> santa.Mesh {
+    let m = santa.Mesh { verts: [], idx: [] }
+    let n: u32 = 15
+    for part in 0u32..4 {
+        for side in [-1.0f32, 1.0] {
+            for i in 0..n {
+                let a = 1.5707964 * i.to_f32() / 14.0
+                let w = santa.v3(std.f32.cos(a), std.f32.sin(a), 0.0)
+                if part == 0 { m.dot(w.scale(0.97).add(santa.v3(0.0, 0.0, side)), w.scale(-1.0)) }
+                if part == 1 { m.dot(w.add(santa.v3(0.0, 0.0, side)), w) }
+                if part > 1 {
+                    let z: f32 = if part == 2 { 1.0 } else { -1.0 }
+                    m.dot(w.scale(if side > 0.0 { 1.0 } else { 0.97 }).add(santa.v3(0.0, 0.0, z)), santa.v3(0.0, 0.0, z))
+                }
+            }
+        }
+        m.grid(part * n * 2, n, 2)
+    }
+    move m
+}
+priv fn cosy_bell() -> santa.Mesh {
+    let m = santa.Mesh { verts: [], idx: [] }
+    let n: u32 = 40
+    let line: [(f32, f32); 8] = [(0.0f32, 1.0f32), (0.44, 1.0), (0.50, 0.94), (0.56, 0.60), (0.66, 0.15), (0.80, -0.40), (0.965, -0.93), (0.97, -1.0)]
+    for j in 0u64..8 {
+        let r = line[j].0
+        let y = line[j].1
+        let before = line[if j < 2 { 1 } else { j - 1 }]
+        let after = line[if j > 6 { 7 } else { j + 1 }]
+        for i in 0..=n {
+            let a = santa.TAU * i.to_f32() / n.to_f32()
+            // Ten pleats, deeper towards the hem.
+            let deep = 0.075 * santa.clamp01((1.0 - y) * 0.7 + 0.25)
+            let k = 1.0 + deep * std.f32.cos(a * 10.0)
+            let turn = -deep * 10.0 * std.f32.sin(a * 10.0) / k
+            let c = std.f32.cos(a)
+            let s = std.f32.sin(a)
+            let slope = (before.0 - after.0) / std.f32.max(before.1 - after.1, 0.05)
+            let out = santa.v3(c + s * turn, -slope, s - c * turn).unit(santa.UP)
+            m.dot(santa.v3(c * r * k, y, s * r * k), if j == 0 { santa.UP } else { out })
+        }
+    }
+    m.grid(0, n + 1, 8)
+    move m
+}
+
+// ---- small helps -----------------------------------------------------------
+priv fn cosy_at(x: f32, y: f32, z: f32) -> santa.Frame { santa.Frame.at(santa.v3(x, y, z), 0.0) }
+/// A plain block of the car: its middle and its half size.
+priv fn cosy_block(mut b: santa.Batch, p: santa.V3, half: santa.V3, bevel: f32, mat: f32, hue: santa.V3) { b.put(valley.FAR_BOX, santa.Frame.at(p, 0.0), half, bevel, mat, hue) }
+priv fn cosy_bit(mut b: santa.Batch, f: santa.Frame, p: santa.V3, half: santa.V3, bevel: f32, mat: f32, hue: santa.V3) { b.put(valley.FAR_BOX, f.moved(p), half, bevel, mat, hue) }
+priv fn cosy_drum(mut b: santa.Batch, f: santa.Frame, p: santa.V3, r: f32, h: f32, mat: f32, hue: santa.V3) { b.put(santa.DRUM, f.moved(p), santa.v3(r, h, r), 0.0, mat, hue) }
+priv fn cosy_dot(mut b: santa.Batch, f: santa.Frame, p: santa.V3, half: santa.V3, mat: f32, hue: santa.V3) { b.put(valley.FAR_BALL, f.moved(p), half, 0.0, mat, hue) }
+priv fn cosy_rod(mut b: santa.Batch, f: santa.Frame, a: santa.V3, c: santa.V3, r: f32, mat: f32, hue: santa.V3) {
+    let p = f.world(a)
+    let q = f.world(c)
+    let d = q.sub(p)
+    b.put(valley.FAR_PILL, santa.Frame.along(p.mix(q, 0.5), d, santa.v3(0.0, 0.0, 1.0)), santa.v3(r, d.len() * 0.5 + r, r), r, mat, hue)
+}
+priv fn cosy_strip(mut b: santa.Batch, side: f32, z: f32, wide: f32, inset: f32, mat: f32, hue: santa.V3) {
+    b.put(CABIN_1, santa.Frame.at(santa.v3(side * COSY_RIDGE, GLASS_TOP, z), if side > 0.0 { 0.0f32 } else { 3.1415927 }), santa.v3(INNER + 0.02 - COSY_RIDGE - inset, COSY_CLIMB + 0.02 - inset, wide), 0.0, mat, hue)
+}
+/// How bright the lamps burn: low by day, full at night and in the tunnels.
+priv fn cosy_glow(r: Ride) -> f32 { 0.22 + 0.78 * std.f32.max(r.night, r.under) }
+
+// ---- things on tables: `f` stands on the table -----------------------------
+priv fn cosy_cup(mut b: santa.Batch, f: santa.Frame, hue: santa.V3, full: bool) {
+    b.put(santa.DRUM, f.moved(santa.v3(0.0, 0.006, 0.0)), santa.v3(0.062, 0.005, 0.062), 0.0, santa.M_CANDY, hue)
+    let g = santa.Frame { p: f.world(santa.v3(0.0, 0.045, 0.0)), x: f.x, y: f.y.scale(-1.0), z: f.z.scale(-1.0) }
+    b.put(CABIN_2, g, santa.v3(0.040, 0.033, 0.040), 0.0, santa.M_CANDY, hue)
+    if full { cosy_drum(mut b, f, santa.v3(0.0, 0.070, 0.0), 0.034, 0.002, valley.M_COFFEE, COSY_COFFEE) }
+    cosy_rod(mut b, f, santa.v3(0.040, 0.060, 0.0), santa.v3(0.052, 0.040, 0.0), 0.005, santa.M_CANDY, hue)
+}
+priv fn cosy_lamp(mut b: santa.Batch, f: santa.Frame, hue: santa.V3, brass: santa.V3) {
+    cosy_drum(mut b, f, santa.v3(0.0, 0.010, 0.0), 0.058, 0.010, M_METAL, brass)
+    cosy_dot(mut b, f, santa.v3(0.0, 0.030, 0.0), santa.v3(0.034, 0.022, 0.034), M_METAL, brass)
+    cosy_rod(mut b, f, santa.v3(0.0, 0.03, 0.0), santa.v3(0.0, 0.18, 0.0), 0.0075, M_METAL, brass)
+    cosy_dot(mut b, f, santa.v3(0.0, 0.115, 0.0), santa.v3(0.015, 0.020, 0.015), M_METAL, brass)
+    b.put(CABIN_2, f.moved(santa.v3(0.0, 0.225, 0.0)), santa.v3(0.098, 0.066, 0.098), 0.0, M_LAMP, hue)
+    cosy_dot(mut b, f, santa.v3(0.0, 0.300, 0.0), santa.v3(0.010, 0.014, 0.010), M_METAL, brass)
+}
+priv fn cosy_book(mut b: santa.Batch, f: santa.Frame, hue: santa.V3) {
+    cosy_bit(mut b, f, santa.v3(0.0, 0.015, 0.0), santa.v3(0.055, 0.0145, 0.080), 0.003, santa.M_PLAIN, hue)
+    cosy_bit(mut b, f, santa.v3(0.004, 0.015, 0.0), santa.v3(0.054, 0.011, 0.082), 0.001, santa.M_PLAIN, COSY_LINEN)
+}
+priv fn cosy_open_book(mut b: santa.Batch, f: santa.Frame) {
+    cosy_bit(mut b, f, santa.v3(0.0, 0.004, 0.0), santa.v3(0.128, 0.004, 0.092), 0.003, santa.M_PLAIN, COSY_BLUE)
+    for s in [1.0f32, -1.0] {
+        let g = f.moved(santa.v3(0.060 * s, 0.015, 0.0)).roll(-0.10 * s)
+        cosy_bit(mut b, g, santa.ZERO, santa.v3(0.060, 0.007, 0.086), 0.004, santa.M_PLAIN, COSY_LINEN)
+        for k in 0u32..6 { cosy_bit(mut b, g, santa.v3(0.004 * s, 0.0072, 0.060 - 0.022 * k.to_f32()), santa.v3(if k == 5 { 0.024f32 } else { 0.044 }, 0.0006, 0.0022), 0.0, santa.M_PLAIN, valley.GREY) }
+    }
+    cosy_bit(mut b, f, santa.v3(0.004, 0.018, -0.03), santa.v3(0.004, 0.001, 0.085), 0.0, M_CLOTH, santa.RED)
+}
+/// A little man of gingerbread, lying on his back, his head towards `z`.
+priv fn cosy_ginger(mut b: santa.Batch, f: santa.Frame, k: f32) {
+    cosy_dot(mut b, f, santa.v3(0.0, 0.006, 0.030).scale(k), santa.v3(0.016, 0.006, 0.016).scale(k), santa.M_PLAIN, COSY_CAKE)
+    cosy_dot(mut b, f, santa.v3(0.0, 0.006, -0.002).scale(k), santa.v3(0.017, 0.006, 0.022).scale(k), santa.M_PLAIN, COSY_CAKE)
+    for s in [1.0f32, -1.0] {
+        cosy_rod(mut b, f, santa.v3(0.010 * s, 0.006, 0.008).scale(k), santa.v3(0.030 * s, 0.006, 0.014).scale(k), 0.0065 * k, santa.M_PLAIN, COSY_CAKE)
+        cosy_rod(mut b, f, santa.v3(0.008 * s, 0.006, -0.016).scale(k), santa.v3(0.017 * s, 0.006, -0.040).scale(k), 0.0075 * k, santa.M_PLAIN, COSY_CAKE)
+    }
+    for z in [0.006f32, -0.008] { cosy_bit(mut b, f, santa.v3(0.0, 0.012, z).scale(k), santa.v3(0.003, 0.002, 0.003).scale(k), 0.001, santa.M_CANDY, santa.WHITE) }
+    cosy_bit(mut b, f, santa.v3(0.0, 0.0115, 0.0245).scale(k), santa.v3(0.008, 0.0012, 0.0014).scale(k), 0.0, santa.M_CANDY, santa.WHITE)
+}
+priv fn cosy_cookies(mut b: santa.Batch, f: santa.Frame, seed: u32) {
+    cosy_drum(mut b, f, santa.v3(0.0, 0.006, 0.0), 0.100, 0.005, santa.M_CANDY, santa.WHITE)
+    cosy_drum(mut b, f, santa.v3(0.0, 0.0115, 0.0), 0.078, 0.001, santa.M_CANDY, COSY_BLUE)
+    cosy_drum(mut b, f, santa.v3(0.0, 0.0125, 0.0), 0.072, 0.001, santa.M_CANDY, santa.WHITE)
+    for k in 0u32..3 {
+        let a = santa.TAU * (k.to_f32() / 3.0 + rnd(seed, 1))
+        cosy_ginger(mut b, f.moved(santa.v3(0.036 * std.f32.cos(a), 0.013 + 0.004 * k.to_f32(), 0.036 * std.f32.sin(a))).spin(a * 1.7), 1.15)
+    }
+}
+priv fn cosy_pot(mut b: santa.Batch, f: santa.Frame, hue: santa.V3, band: santa.V3) {
+    b.put(santa.BALL, f.moved(santa.v3(0.0, 0.062, 0.0)), santa.v3(0.076, 0.062, 0.076), 0.0, santa.M_CANDY, hue)
+    cosy_drum(mut b, f, santa.v3(0.0, 0.006, 0.0), 0.046, 0.006, santa.M_CANDY, hue)
+    cosy_drum(mut b, f, santa.v3(0.0, 0.118, 0.0), 0.036, 0.005, santa.M_CANDY, band)
+    cosy_dot(mut b, f, santa.v3(0.0, 0.133, 0.0), santa.v3(0.012, 0.012, 0.012), santa.M_CANDY, band)
+    cosy_rod(mut b, f, santa.v3(0.060, 0.050, 0.0), santa.v3(0.100, 0.088, 0.0), 0.013, santa.M_CANDY, hue)
+    cosy_rod(mut b, f, santa.v3(0.100, 0.088, 0.0), santa.v3(0.118, 0.112, 0.0), 0.009, santa.M_CANDY, hue)
+    let r = santa.v3(-0.112, 0.070, 0.0)
+    cosy_rod(mut b, f, santa.v3(-0.060, 0.098, 0.0), r.add(santa.v3(0.0, 0.026, 0.0)), 0.0075, santa.M_CANDY, band)
+    cosy_rod(mut b, f, r.add(santa.v3(0.0, 0.026, 0.0)), r.add(santa.v3(0.002, -0.014, 0.0)), 0.0075, santa.M_CANDY, band)
+    cosy_rod(mut b, f, r.add(santa.v3(0.002, -0.014, 0.0)), santa.v3(-0.068, 0.036, 0.0), 0.0075, santa.M_CANDY, band)
+}
+/// A small vase with a few sprigs of holly or some roses.
+priv fn cosy_vase(mut b: santa.Batch, f: santa.Frame, hue: santa.V3, bloom: santa.V3, roses: bool) {
+    cosy_dot(mut b, f, santa.v3(0.0, 0.036, 0.0), santa.v3(0.032, 0.036, 0.032), santa.M_CANDY, hue)
+    cosy_drum(mut b, f, santa.v3(0.0, 0.080, 0.0), 0.014, 0.022, santa.M_CANDY, hue)
+    cosy_drum(mut b, f, santa.v3(0.0, 0.102, 0.0), 0.020, 0.003, santa.M_CANDY, hue)
+    for k in 0u32..5 {
+        let a = santa.TAU * k.to_f32() / 5.0 + 0.4
+        let lean = 0.030 + 0.022 * rnd(k, 5)
+        let top = santa.v3(lean * std.f32.cos(a), 0.150 + 0.045 * rnd(k, 6), lean * std.f32.sin(a))
+        cosy_rod(mut b, f, santa.v3(0.0, 0.095, 0.0), top, 0.0025, M_LEAF, COSY_FIR)
+        if roses {
+            cosy_dot(mut b, f, top, santa.v3(0.021, 0.018, 0.021), santa.M_PLAIN, bloom)
+            cosy_dot(mut b, f, top.add(santa.v3(0.0, 0.010, 0.0)), santa.v3(0.013, 0.013, 0.013), santa.M_PLAIN, bloom.mix(santa.WHITE, 0.3))
+        } else {
+            for j in 0u32..3 {
+                let t = santa.v3(0.0, 0.10, 0.0).mix(top, 0.45 + 0.28 * j.to_f32())
+                let g = santa.Frame.at(f.world(t), a + 2.1 * j.to_f32()).pitch(0.5)
+                cosy_dot(mut b, g, santa.v3(0.0, 0.0, 0.018), santa.v3(0.010, 0.003, 0.019), M_LEAF, COSY_FIR.scale(1.3))
+            }
+            cosy_dot(mut b, f, top, santa.v3(0.009, 0.009, 0.009), santa.M_CANDY, bloom)
+        }
+    }
+}
+priv fn cosy_chess(mut b: santa.Batch, f: santa.Frame) {
+    cosy_bit(mut b, f, santa.v3(0.0, 0.007, 0.0), santa.v3(0.135, 0.007, 0.135), 0.004, M_VARNISH, COSY_RICH)
+    cosy_bit(mut b, f, santa.v3(0.0, 0.0145, 0.0), santa.v3(0.120, 0.0008, 0.120), 0.0, santa.M_PLAIN, COSY_LINEN)
+    for i in 0u32..32 {
+        let z = i / 4
+        let x = i % 4 * 2 + z % 2
+        cosy_bit(mut b, f, santa.v3(x.to_f32() * 0.030 - 0.105, 0.0155, z.to_f32() * 0.030 - 0.105), santa.v3(0.015, 0.0008, 0.015), 0.0, santa.M_PLAIN, COSY_RICH)
+    }
+    for k in 0u32..13 {
+        let white = k % 2 == 0
+        let x = (rnd(k, 21) * 8.0).to_u32().to_f32() * 0.030 - 0.105
+        let z = (if white { 0.0f32 } else { 3.0 } + (rnd(k, 22) * 4.9).to_u32().to_f32()) * 0.030 - 0.105
+        let tall = 0.016 + 0.013 * rnd(k, 23)
+        let hue = if white { COSY_HONEY } else { santa.v3(0.10, 0.03, 0.02) }
+        b.put(santa.CONE, f.moved(santa.v3(x, 0.016 + tall, z)), santa.v3(0.0095, tall, 0.0095), 0.0, M_VARNISH, hue)
+        cosy_dot(mut b, f, santa.v3(x, 0.018 + tall * 2.0, z), santa.v3(0.0065, 0.0065, 0.0065), M_VARNISH, hue)
+    }
+}
+priv fn cosy_oranges(mut b: santa.Batch, f: santa.Frame) {
+    let g = santa.Frame { p: f.world(santa.v3(0.0, 0.030, 0.0)), x: f.x, y: f.y.scale(-1.0), z: f.z.scale(-1.0) }
+    b.put(CABIN_2, g, santa.v3(0.105, 0.030, 0.105), 0.0, santa.M_CANDY, COSY_BLUE)
+    for k in 0u32..5 {
+        let a = santa.TAU * k.to_f32() / 4.0
+        let p = if k == 4 { santa.v3(0.0, 0.100, 0.0) } else { santa.v3(0.048 * std.f32.cos(a), 0.062, 0.048 * std.f32.sin(a)) }
+        cosy_dot(mut b, f, p, santa.v3(0.034, 0.032, 0.034), santa.M_PLAIN, santa.v3(0.92, 0.32, 0.03))
+    }
+}
+/// The line on a sheet of paper: water, the great peak, a red loop and the places one passes.
+priv fn cosy_map(mut b: santa.Batch, f: santa.Frame) {
+    cosy_bit(mut b, f, santa.v3(0.0, 0.0015, 0.0), santa.v3(0.175, 0.0015, 0.135), 0.0, santa.M_PLAIN, santa.v3(0.80, 0.68, 0.46))
+    cosy_bit(mut b, f, santa.v3(0.0, 0.0025, 0.0), santa.v3(0.163, 0.0012, 0.123), 0.0, santa.M_PLAIN, santa.v3(0.88, 0.78, 0.56))
+    let l = Line.new()
+    let k: f32 = 0.000122
+    let on = |p: santa.V3, y: f32| santa.v3(-p.x * k, y, (p.z - 40.0) * k)
+    for w in [(santa.v3(130.0, 0.0, -260.0), santa.v3(210.0, 0.0, 95.0)), (santa.v3(-420.0, 0.0, -430.0), santa.v3(250.0, 0.0, 70.0))] {
+        b.put(santa.DRUM, f.moved(on(w.0, 0.0036)).spin(0.5), santa.v3(w.1.x * k, 0.0004, w.1.z * k), 0.0, santa.M_PLAIN, santa.v3(0.20, 0.46, 0.62))
+    }
+    for i in 0u32..34 {
+        let a = on(l.at(i.to_f32() * l.long / 34.0), 0.0045)
+        let c = on(l.at((i.to_f32() + 0.72) * l.long / 34.0), 0.0045)
+        let d = c.sub(a)
+        cosy_bit(mut b, santa.Frame.along(f.world(a.mix(c, 0.5)), f.x.scale(d.x).add(f.z.scale(d.z)), santa.UP), santa.ZERO, santa.v3(0.0016, d.len() * 0.5, 0.0005), 0.0, santa.M_PLAIN, santa.RED)
+    }
+    for m in [(santa.v3(-80.0, 0.0, 320.0), 0.016f32), (santa.v3(110.0, 0.0, 380.0), 0.011), (santa.v3(-260.0, 0.0, 260.0), 0.010)] {
+        b.put(santa.CONE, f.moved(on(m.0, 0.0035 + m.1 * 0.6)), santa.v3(m.1, m.1 * 0.6, m.1), 0.0, santa.M_PLAIN, santa.v3(0.55, 0.62, 0.72))
+        b.put(santa.CONE, f.moved(on(m.0, 0.0037 + m.1 * 0.95)), santa.v3(m.1 * 0.45, m.1 * 0.28, m.1 * 0.45), 0.0, santa.M_PLAIN, santa.WHITE)
+    }
+    cosy_dot(mut b, f, on(l.at(HALT), 0.005), santa.v3(0.0045, 0.003, 0.0045), santa.M_CANDY, santa.RED)
+}
+/// The mug only Santa has.
+priv fn cosy_mug(mut b: santa.Batch, f: santa.Frame) {
+    b.put(santa.DRUM, f.moved(santa.v3(0.0, 0.048, 0.0)), santa.v3(0.043, 0.046, 0.043), 0.0, santa.M_CANDY, santa.RED)
+    b.put(santa.RING, f.moved(santa.v3(0.0, 0.095, 0.0)).pitch(1.5707964), santa.v3(0.0455, 0.0455, 0.020), 0.0, santa.M_CANDY, santa.WHITE)
+    b.put(santa.RING, f.moved(santa.v3(-0.050, 0.050, 0.012)).spin(0.25), santa.v3(0.026, 0.030, 0.030), 0.0, santa.M_CANDY, santa.RED)
+    cosy_drum(mut b, f, santa.v3(0.0, 0.004, 0.0), 0.040, 0.004, santa.M_CANDY, santa.WHITE)
+    // A white star on it, or as good as one.
+    for k in 0u32..3 { cosy_bit(mut b, f.moved(santa.v3(0.0, 0.052, 0.0)).spin(2.6).moved(santa.v3(0.0, 0.0, 0.0425)).roll(1.0471976 * k.to_f32()), santa.ZERO, santa.v3(0.016, 0.0022, 0.0015), 0.0, santa.M_CANDY, santa.WHITE) }
+}
+priv fn cosy_mug_at() -> santa.V3 { santa.v3(-1.245, COSY_TOP, bay(MY_BAY) + 0.13) }
+
+// ---- things for both cars --------------------------------------------------
+priv fn cosy_bow(mut b: santa.Batch, f: santa.Frame, k: f32, hue: santa.V3) {
+    for s in [1.0f32, -1.0] {
+        cosy_dot(mut b, f.moved(santa.v3(0.042 * s * k, 0.010 * k, 0.0)).roll(0.35 * s), santa.ZERO, santa.v3(0.042, 0.026, 0.018).scale(k), M_CLOTH, hue)
+        cosy_bit(mut b, f.moved(santa.v3(0.020 * s * k, -0.050 * k, 0.0)).roll(0.35 * s), santa.ZERO, santa.v3(0.012, 0.050, 0.004).scale(k), 0.003 * k, M_CLOTH, hue)
+    }
+    cosy_bit(mut b, f, santa.ZERO, santa.v3(0.014, 0.016, 0.018).scale(k), 0.008 * k, M_CLOTH, hue)
+}
+/// Fir and small lights from `a` to `c`, hanging down by `sag`.
+priv fn cosy_swag(mut b: santa.Batch, a: santa.V3, c: santa.V3, sag: f32, fat: f32, n: u32, lights: u32) {
+    for k in 0..n {
+        let p = cosy_hang(a, c, sag, (k.to_f32() - 0.12) / n.to_f32())
+        let q = cosy_hang(a, c, sag, (k.to_f32() + 1.06) / n.to_f32())
+        let d = q.sub(p)
+        b.put(valley.PINE, santa.Frame.along(p, d, santa.UP).spin(1.3 * k.to_f32()), santa.v3(fat, d.len(), fat), 0.0, M_LEAF, COSY_FIR.scale(0.85 + 0.3 * rnd(k, 31)))
+    }
+    for k in 0..lights {
+        let p = cosy_hang(a, c, sag, (k.to_f32() + 0.5) / lights.to_f32())
+        let w = 2.4 * k.to_f32()
+        cosy_dot(mut b, cosy_at(p.x, p.y, p.z), santa.v3(0.55 * fat * std.f32.sin(w), -0.55 * fat, 0.4 * fat * std.f32.cos(w)), santa.v3(0.013, 0.016, 0.013), M_LAMP, santa.v3(1.0, 0.70, 0.34))
+    }
+}
+priv fn cosy_hang(a: santa.V3, c: santa.V3, sag: f32, t: f32) -> santa.V3 {
+    let p = a.mix(c, t)
+    santa.v3(p.x, p.y - sag * 4.0 * t * (1.0 - t), p.z)
+}
+/// One half of a pair of curtains at the post at `z`, gathered to it; the window is on the `way` side.
+priv fn cosy_curtain(mut b: santa.Batch, side: f32, z: f32, way: f32, hue: santa.V3, tie: santa.V3) {
+    let x = side * 1.375
+    let tied: f32 = 2.24
+    let top: f32 = 3.03
+    // The upper half stands on its head, wide at the rail, and leans over to the tie.
+    let lean = santa.Frame { p: santa.v3(x, (top + tied) * 0.5, z + way * 0.115), x: santa.v3(1.0, 0.0, 0.0), y: santa.v3(0.0, -1.0, -way * 0.13), z: santa.v3(0.0, 0.0, -1.0) }
+    b.put(CABIN_2, lean, santa.v3(0.050, (top - tied) * 0.5 + 0.01, 0.135), 0.0, M_CLOTH, hue)
+    b.put(CABIN_2, cosy_at(x, 2.055, z + way * 0.072), santa.v3(0.050, 0.195, 0.085), 0.0, M_CLOTH, hue)
+    cosy_block(mut b, santa.v3(x, tied, z + way * 0.062), santa.v3(0.036, 0.020, 0.054), 0.016, M_CLOTH, tie)
+    cosy_block(mut b, santa.v3(side * 1.425, tied, z), santa.v3(0.025, 0.010, 0.010), 0.004, M_METAL, COSY_BRASS)
+}
+/// A present, tied with a ribbon.
+priv fn cosy_gift(mut b: santa.Batch, f: santa.Frame, half: santa.V3, hue: santa.V3, band: santa.V3) {
+    b.put(santa.BOX, f.moved(santa.v3(0.0, half.y, 0.0)), half, 0.012, santa.M_PLAIN, hue)
+    cosy_bit(mut b, f, santa.v3(0.0, half.y, 0.0), santa.v3(half.x * 0.14, half.y + 0.004, half.z + 0.004), 0.003, santa.M_CANDY, band)
+    cosy_bit(mut b, f, santa.v3(0.0, half.y, 0.0), santa.v3(half.x + 0.004, half.y + 0.003, half.z * 0.14), 0.003, santa.M_CANDY, band)
+    cosy_bow(mut b, f.moved(santa.v3(0.0, half.y * 2.0 + 0.022, 0.0)).spin(0.6), half.x * 5.0, band)
+}
+priv fn cosy_case(mut b: santa.Batch, f: santa.Frame, half: santa.V3, hue: santa.V3) {
+    b.put(santa.BOX, f.moved(santa.v3(0.0, half.y, 0.0)), half, 0.035, M_PLUSH, hue)
+    for s in [1.0f32, -1.0] {
+        cosy_bit(mut b, f, santa.v3(half.x * 0.62 * s, half.y, 0.0), santa.v3(0.018, half.y + 0.005, half.z + 0.005), 0.004, M_VARNISH, COSY_RICH)
+        cosy_bit(mut b, f, santa.v3(half.x * 0.62 * s, half.y * 1.2, half.z + 0.008), santa.v3(0.012, 0.016, 0.006), 0.002, M_METAL, COSY_BRASS)
+    }
+    b.put(santa.RING, f.moved(santa.v3(0.0, half.y * 2.0 + 0.005, 0.0)), santa.v3(0.055, 0.034, 0.034), 0.0, M_VARNISH, COSY_RICH)
+}
+priv fn cosy_picture(mut b: santa.Batch, f: santa.Frame, w: f32, h: f32, seed: u32) {
+    cosy_bit(mut b, f, santa.ZERO, santa.v3(w, h, 0.014), 0.008, M_METAL, COSY_BRASS)
+    let skies: [santa.V3; 3] = [santa.v3(0.92, 0.52, 0.30), santa.v3(0.34, 0.58, 0.80), santa.v3(0.10, 0.14, 0.36)]
+    cosy_bit(mut b, f, santa.v3(0.0, 0.0, 0.010), santa.v3(w - 0.022, h - 0.022, 0.006), 0.0, santa.M_PLAIN, skies[(seed % 3).to_u64()])
+    for k in 0u32..3 {
+        let x = (rnd(seed, k) - 0.5) * w * 1.0
+        let t = h * (0.50 + 0.30 * rnd(seed, k + 5))
+        b.put(valley.PRISM, f.moved(santa.v3(x, -h + 0.022 + t, 0.0165)), santa.v3(w * 0.42, t, 0.002 + 0.0006 * k.to_f32()), 0.0, santa.M_PLAIN, [santa.v3(0.30, 0.38, 0.52), santa.v3(0.55, 0.62, 0.74), santa.v3(0.16, 0.30, 0.28)][k.to_u64()])
+    }
+    cosy_bit(mut b, f, santa.v3(0.0, -h * 0.70, 0.017), santa.v3(w - 0.022, h * 0.24, 0.0035), 0.0, santa.M_PLAIN, [santa.v3(0.75, 0.80, 0.90), santa.v3(0.10, 0.36, 0.42), santa.v3(0.55, 0.40, 0.12)][(seed % 3).to_u64()])
+}
+/// The wall at an end of a car, `way` where the inside is: a door with a window in it, and panels beside.
+priv fn cosy_end(mut b: santa.Batch, z: f32, way: f32, wall: santa.V3, wall_mat: f32, wood: santa.V3, trim: santa.V3) {
+    for s in [1.0f32, -1.0] {
+        cosy_block(mut b, santa.v3(0.935 * s, (FLOOR + GLASS_TOP) * 0.5, z), santa.v3(0.515, (GLASS_TOP - FLOOR) * 0.5, 0.03), 0.004, wall_mat, wall)
+        cosy_block(mut b, santa.v3(0.94 * s, FLOOR + 0.42, z + way * 0.034), santa.v3(0.36, 0.28, 0.014), 0.012, M_VARNISH, wood)
+        cosy_block(mut b, santa.v3(0.94 * s, FLOOR + 0.82, z + way * 0.04), santa.v3(0.52, 0.022, 0.022), 0.010, M_VARNISH, COSY_RICH)
+        cosy_block(mut b, santa.v3(0.385 * s, FLOOR + 1.02, z + way * 0.03), santa.v3(0.045, 1.02, 0.045), 0.014, M_VARNISH, COSY_RICH)
+        // The door's own frame round its window.
+        cosy_block(mut b, santa.v3(0.29 * s, FLOOR + 1.0, z), santa.v3(0.055, 1.0, 0.024), 0.008, M_VARNISH, wood)
+        for k in 0u32..6 {
+            let t = (k.to_f32() + 1.0) / 6.0
+            let x = COSY_RIDGE + (INNER - COSY_RIDGE) * std.f32.sqrt(std.f32.max(0.0, 1.0 - t * t))
+            cosy_block(mut b, santa.v3(x * 0.5 * s, GLASS_TOP + COSY_CLIMB * (t - 0.5 / 6.0), z), santa.v3(x * 0.5, COSY_CLIMB / 12.0 + 0.001, 0.03), 0.0, wall_mat, wall)
+        }
+    }
+    cosy_block(mut b, santa.v3(0.0, FLOOR + 0.40, z), santa.v3(0.25, 0.40, 0.022), 0.006, M_VARNISH, wood)
+    cosy_block(mut b, santa.v3(0.0, FLOOR + 0.42, z + way * 0.022), santa.v3(0.17, 0.27, 0.012), 0.010, M_VARNISH, COSY_HONEY)
+    cosy_block(mut b, santa.v3(0.0, FLOOR + 1.93, z), santa.v3(0.25, 0.07, 0.022), 0.006, M_VARNISH, wood)
+    cosy_block(mut b, santa.v3(0.0, FLOOR + 2.03, z), santa.v3(0.45, 0.05, 0.05), 0.012, M_VARNISH, COSY_RICH)
+    cosy_block(mut b, santa.v3(0.0, FLOOR + 2.085, z + way * 0.03), santa.v3(0.47, 0.010, 0.05), 0.005, M_METAL, trim)
+    cosy_block(mut b, santa.v3(-0.27, FLOOR + 0.98, z + way * 0.05), santa.v3(0.012, 0.05, 0.012), 0.008, M_METAL, trim)
+    cosy_block(mut b, santa.v3(0.0, FLOOR + 0.05, z + way * 0.026), santa.v3(0.24, 0.05, 0.004), 0.002, M_METAL, trim)
+}
+/// A wreath with a bow.
+priv fn cosy_wreath(mut b: santa.Batch, f: santa.Frame, r: f32) {
+    for k in 0u32..7 {
+        let a = santa.TAU * k.to_f32() / 7.0
+        let p = f.world(santa.v3(r * std.f32.cos(a), r * std.f32.sin(a), 0.0))
+        let q = f.world(santa.v3(r * std.f32.cos(a + 1.15), r * std.f32.sin(a + 1.15), 0.0))
+        b.put(valley.PINE, santa.Frame.along(p, q.sub(p), f.z), santa.v3(r * 0.34, q.sub(p).len(), r * 0.34), 0.0, M_LEAF, COSY_FIR.scale(0.9 + 0.3 * rnd(k, 3)))
+        cosy_dot(mut b, f, santa.v3(r * std.f32.cos(a + 0.5), r * std.f32.sin(a + 0.5), r * 0.26), santa.v3(0.09, 0.09, 0.09).scale(r), santa.M_CANDY, santa.RED)
+    }
+    cosy_bow(mut b, f.moved(santa.v3(0.0, -r, r * 0.34)), r * 5.5, santa.RED)
+}
+
+// ---- our carriage ----------------------------------------------------------
+priv fn cosy_shell(mut b: santa.Batch) {
+    // Floor, and a runner down the middle.
+    b.put(santa.BOX, cosy_at(0.0, FLOOR - 0.03, 0.0), santa.v3(INNER, 0.03, COSY_END + 0.05), 0.005, M_VARNISH, COSY_RICH.scale(1.25))
+    for x in [-1.15f32, -0.72, 0.72, 1.15] { cosy_block(mut b, santa.v3(x, FLOOR + 0.0005, 0.0), santa.v3(0.004, 0.001, COSY_END), 0.0, M_VARNISH, COSY_RICH.scale(0.5)) }
+    b.put(santa.BOX, cosy_at(0.0, FLOOR + 0.006, 0.0), santa.v3(0.255, 0.008, 9.1), 0.004, M_CLOTH, COSY_WINE)
+    for s in [1.0f32, -1.0] {
+        cosy_block(mut b, santa.v3(0.205 * s, FLOOR + 0.0145, 0.0), santa.v3(0.010, 0.0008, 9.05), 0.0, M_CLOTH, santa.GOLD)
+        cosy_block(mut b, santa.v3(0.178 * s, FLOOR + 0.0145, 0.0), santa.v3(0.003, 0.0008, 9.05), 0.0, M_CLOTH, santa.GOLD)
+    }
+    for k in 0u32..23 {
+        let f = cosy_at(0.0, FLOOR + 0.0145, -8.8 + 0.8 * k.to_f32()).spin(0.7853982)
+        cosy_bit(mut b, f, santa.ZERO, santa.v3(0.055, 0.0008, 0.055), 0.0, M_CLOTH, if k % 2 == 0 { COSY_GREEN } else { santa.GOLD })
+        cosy_bit(mut b, f, santa.v3(0.0, 0.001, 0.0), santa.v3(0.030, 0.0008, 0.030), 0.0, M_CLOTH, COSY_LINEN)
+    }
+    for s in [1.0f32, -1.0] {
+        // The wall under the windows, its rails, its sill.
+        cosy_block(mut b, santa.v3(1.448 * s, (FLOOR + SILL) * 0.5 - 0.01, 0.0), santa.v3(0.022, (SILL - FLOOR) * 0.5 - 0.01, COSY_END), 0.002, M_VARNISH, COSY_GOLD)
+        cosy_block(mut b, santa.v3(1.418 * s, FLOOR + 0.07, 0.0), santa.v3(0.016, 0.07, COSY_END), 0.008, M_VARNISH, COSY_RICH)
+        cosy_block(mut b, santa.v3(1.415 * s, SILL - 0.016, 0.0), santa.v3(0.052, 0.016, COSY_END), 0.010, M_VARNISH, COSY_RICH)
+        cosy_block(mut b, santa.v3(1.370 * s, SILL - 0.040, 0.0), santa.v3(0.006, 0.006, COSY_END), 0.004, M_METAL, COSY_BRASS)
+        // The beam where glass meets roof, with its line of brass.
+        cosy_block(mut b, santa.v3(0.60 * s, CEILING - 0.012, (COSY_FORE + COSY_AFT) * 0.5), santa.v3(0.035, 0.030, (COSY_FORE - COSY_AFT) * 0.5), 0.010, M_VARNISH, COSY_RICH)
+        cosy_block(mut b, santa.v3(0.558 * s, CEILING - 0.030, 0.0), santa.v3(0.006, 0.006, COSY_END), 0.003, M_METAL, COSY_BRASS)
+        // A thin rail where the straight glass begins to curve.
+        cosy_block(mut b, santa.v3(1.440 * s, GLASS_TOP + 0.004, (COSY_FORE + COSY_AFT) * 0.5), santa.v3(0.010, 0.0075, (COSY_FORE - COSY_AFT) * 0.5), 0.005, M_METAL, COSY_BRASS)
+        for k in 0u32..=5 { cosy_rib(mut b, s, COSY_FORE - 2.5 * k.to_f32(), k == 0 || k == 5) }
+        // Beyond the windows the car is all wood.
+        for part in [(COSY_FORE, COSY_END), (-COSY_END, COSY_AFT)] {
+            let mid = (part.0 + part.1) * 0.5
+            let half = (part.1 - part.0) * 0.5
+            cosy_block(mut b, santa.v3(1.448 * s, (SILL + GLASS_TOP) * 0.5, mid), santa.v3(0.022, (GLASS_TOP - SILL) * 0.5 + 0.01, half), 0.002, M_VARNISH, COSY_HONEY)
+            cosy_strip(mut b, s, mid, half, 0.0, M_VARNISH, COSY_HONEY)
+            cosy_block(mut b, santa.v3(1.425 * s, GLASS_TOP, mid), santa.v3(0.018, 0.028, half), 0.010, M_VARNISH, COSY_RICH)
+            for k in 0u32..3 {
+                let z = mid + (k.to_f32() - 1.0) * half * 0.64
+                cosy_inlay(mut b, s, z, half * 0.27, (SILL + GLASS_TOP) * 0.5, 0.47)
+                cosy_strip(mut b, s, mid + (k.to_f32() - 1.0) * half * 0.95, 0.030, 0.012, M_VARNISH, COSY_RICH)
+            }
+        }
+        for k in 0..BAYS { cosy_inlay(mut b, s, bay(k), 0.42, FLOOR + 0.40, 0.20) }
+    }
+    // The roof between: planks, and a panel to every bay.
+    b.put(santa.BOX, cosy_at(0.0, CEILING + 0.03, 0.0), santa.v3(COSY_RIDGE, 0.030, COSY_END), 0.004, M_VARNISH, COSY_HONEY)
+    for x in [-0.36f32, -0.12, 0.12, 0.36] { cosy_block(mut b, santa.v3(x, CEILING, 0.0), santa.v3(0.004, 0.002, COSY_END), 0.0, M_VARNISH, COSY_RICH) }
+    for k in 0u32..8 {
+        let z = COSY_FORE + 2.5 - 2.5 * k.to_f32()
+        cosy_block(mut b, santa.v3(0.0, CEILING - 0.018, z), santa.v3(0.60, 0.030, 0.050), 0.012, M_VARNISH, COSY_RICH)
+        cosy_block(mut b, santa.v3(0.0, CEILING - 0.050, z), santa.v3(0.58, 0.003, 0.012), 0.001, M_METAL, COSY_BRASS)
+    }
+    cosy_end(mut b, COSY_END, -1.0, COSY_HONEY, M_VARNISH, COSY_GOLD, COSY_BRASS)
+    cosy_end(mut b, -COSY_END, 1.0, COSY_HONEY, M_VARNISH, COSY_GOLD, COSY_BRASS)
+}
+/// A dark raised panel in a light frame, with a gold line round it.
+priv fn cosy_inlay(mut b: santa.Batch, s: f32, z: f32, wide: f32, y: f32, tall: f32) {
+    cosy_block(mut b, santa.v3(1.426 * s, y, z), santa.v3(0.006, tall, wide), 0.003, M_METAL, COSY_BRASS)
+    cosy_block(mut b, santa.v3(1.424 * s, y, z), santa.v3(0.012, tall - 0.012, wide - 0.012), 0.008, M_VARNISH, COSY_RICH)
+    cosy_block(mut b, santa.v3(1.420 * s, y, z), santa.v3(0.014, tall - 0.055, wide - 0.055), 0.010, M_VARNISH, COSY_GOLD)
+}
+priv fn cosy_rib(mut b: santa.Batch, s: f32, z: f32, thick: bool) {
+    let w: f32 = if thick { 0.075 } else { 0.036 }
+    cosy_block(mut b, santa.v3(1.440 * s, (SILL + GLASS_TOP) * 0.5, z), santa.v3(0.030, (GLASS_TOP - SILL) * 0.5 + 0.01, w), 0.010, M_VARNISH, COSY_GOLD)
+    cosy_block(mut b, santa.v3(1.409 * s, (SILL + GLASS_TOP) * 0.5, z), santa.v3(0.004, (GLASS_TOP - SILL) * 0.5, 0.007), 0.002, M_METAL, COSY_BRASS)
+    cosy_strip(mut b, s, z, w, 0.016, M_VARNISH, COSY_GOLD)
+    cosy_strip(mut b, s, z, 0.007, 0.036, M_METAL, COSY_BRASS)
+    let y = CEILING - 0.075
+    cosy_bow(mut b, santa.Frame.at(santa.v3(0.53 * s, y, z), 3.1415927), 0.9, santa.RED)
+}
+priv fn cosy_seats(mut b: santa.Batch, k: u32) {
+    for back in [false, true] {
+        let turn: f32 = if back { 3.1415927 } else { 0.0 }
+        for s in [1.0f32, -1.0] {
+            let f = santa.Frame.at(santa.v3(0.85 * s, FLOOR, bay(k) + if back { 0.86f32 } else { -0.86 }), turn)
+            // Which way the aisle is, in the bench's own terms.
+            let a: f32 = if back { s } else { -s }
+            cosy_bit(mut b, f, santa.v3(0.0, 0.17, 0.0), santa.v3(0.535, 0.13, 0.21), 0.010, M_VARNISH, COSY_GOLD)
+            cosy_bit(mut b, f, santa.v3(0.0, 0.285, 0.005), santa.v3(0.545, 0.018, 0.225), 0.010, M_VARNISH, COSY_RICH)
+            cosy_bit(mut b, f, santa.v3(0.0, 0.62, -0.355), santa.v3(0.545, 0.60, 0.022), 0.012, M_VARNISH, COSY_GOLD)
+            cosy_bit(mut b, f, santa.v3(0.0, 1.225, -0.355), santa.v3(0.555, 0.018, 0.034), 0.012, M_VARNISH, COSY_RICH)
+            // The end by the aisle: a curved cheek, an arm, a brass handle on top.
+            cosy_bit(mut b, f, santa.v3(0.555 * a, 0.33, -0.05), santa.v3(0.016, 0.33, 0.27), 0.010, M_VARNISH, COSY_GOLD)
+            cosy_bit(mut b, f, santa.v3(0.555 * a, 0.80, -0.27), santa.v3(0.016, 0.42, 0.095), 0.014, M_VARNISH, COSY_GOLD)
+            b.put(santa.BOX, f.moved(santa.v3(0.550 * a, 0.675, -0.02)), santa.v3(0.030, 0.022, 0.25), 0.020, M_VARNISH, COSY_RICH)
+            b.put(santa.RING, f.moved(santa.v3(0.550 * a, 1.245, -0.30)).spin(1.5707964), santa.v3(0.050, 0.044, 0.030), 0.0, M_METAL, COSY_BRASS)
+        }
+        for p in 0u32..4 {
+            let f = seat(k, back, p)
+            b.put(santa.BOX, f.moved(santa.v3(0.0, -0.075, -0.01)), santa.v3(0.226, 0.075, 0.235), 0.045, M_PLUSH, COSY_GREEN)
+            let g = f.moved(santa.v3(0.0, 0.0, -0.255)).pitch(0.10)
+            b.put(santa.BOX, g.moved(santa.v3(0.0, 0.29, 0.0)), santa.v3(0.226, 0.29, 0.060), 0.045, M_PLUSH, COSY_GREEN)
+            b.put(santa.BOX, g.moved(santa.v3(0.0, 0.640, 0.020)), santa.v3(0.205, 0.085, 0.060), 0.050, M_PLUSH, COSY_GREEN)
+            // A little cloth, so that no hair oil gets on the plush.
+            cosy_bit(mut b, g, santa.v3(0.0, 0.655, 0.081), santa.v3(0.135, 0.078, 0.004), 0.003, M_CLOTH, COSY_LINEN)
+            cosy_bit(mut b, g, santa.v3(0.0, 0.728, 0.020), santa.v3(0.135, 0.004, 0.056), 0.003, M_CLOTH, COSY_LINEN)
+            for j in 0u32..5 { cosy_dot(mut b, g, santa.v3(-0.108 + 0.054 * j.to_f32(), 0.572, 0.080), santa.v3(0.024, 0.016, 0.004), M_CLOTH, COSY_LINEN) }
+        }
+    }
+}
+priv fn cosy_table(mut b: santa.Batch, s: f32, z: f32) {
+    b.put(santa.BOX, cosy_at(0.985 * s, COSY_TOP - 0.016, z), santa.v3(0.440, 0.016, 0.330), 0.014, M_VARNISH, COSY_GOLD)
+    cosy_block(mut b, santa.v3(0.985 * s, COSY_TOP - 0.050, z), santa.v3(0.400, 0.024, 0.285), 0.006, M_VARNISH, COSY_RICH)
+    // Two lines of dark wood let into the top.
+    for e in [1.0f32, -1.0] {
+        cosy_block(mut b, santa.v3(0.985 * s, COSY_TOP, z + 0.285 * e), santa.v3(0.395, 0.0008, 0.006), 0.0, M_VARNISH, COSY_RICH)
+        cosy_block(mut b, santa.v3((0.985 + 0.389 * e) * s, COSY_TOP, z), santa.v3(0.006, 0.0008, 0.285), 0.0, M_VARNISH, COSY_RICH)
+        let f = cosy_at(0.63 * s, FLOOR, z + 0.235 * e)
+        cosy_rod(mut b, f, santa.v3(0.0, 0.03, 0.0), santa.v3(0.0, 0.66, 0.0), 0.017, M_VARNISH, COSY_RICH)
+        cosy_dot(mut b, f, santa.v3(0.0, 0.48, 0.0), santa.v3(0.031, 0.085, 0.031), M_VARNISH, COSY_RICH)
+        cosy_dot(mut b, f, santa.v3(0.0, 0.20, 0.0), santa.v3(0.027, 0.060, 0.027), M_VARNISH, COSY_RICH)
+        cosy_dot(mut b, f, santa.v3(0.0, 0.345, 0.0), santa.v3(0.030, 0.012, 0.030), M_METAL, COSY_BRASS)
+    }
+    cosy_rod(mut b, cosy_at(0.63 * s, FLOOR + 0.13, z), santa.v3(0.0, 0.0, -0.235), santa.v3(0.0, 0.0, 0.235), 0.013, M_VARNISH, COSY_RICH)
+}
+/// What lies on them. The player's is laid by hand, the others by turns.
+priv fn cosy_laid(mut b: santa.Batch, k: u32, s: f32) {
+    let z = bay(k)
+    let put = |x: f32, dz: f32, yaw: f32| santa.Frame.at(santa.v3(x * s, COSY_TOP, z + dz), yaw)
+    if k == MY_BAY && s < 0.0 {
+        cosy_lamp(mut b, put(1.03, 0.235, 0.0), COSY_SHADE, COSY_BRASS)
+        cosy_mug(mut b, santa.Frame.at(cosy_mug_at(), 0.0))
+        cosy_map(mut b, put(1.13, -0.13, 0.12))
+        cosy_open_book(mut b, put(0.76, -0.06, 0.25))
+        cosy_vase(mut b, put(0.83, 0.225, 0.0), santa.WHITE, santa.RED, false)
+        cosy_ginger(mut b, put(1.245, 0.02, 0.6), 1.1)
+        cosy_rod(mut b, put(0.945, -0.09, 0.0), santa.v3(0.0, 0.008, 0.07), santa.v3(0.03, 0.008, -0.07), 0.0045, santa.M_CANDY, santa.RED)
+        return
+    }
+    let way: f32 = if (k + if s > 0.0 { 1 } else { 0 }) % 2 == 0 { 1.0 } else { -1.0 }
+    cosy_lamp(mut b, put(1.27, 0.20 * way, 0.0), COSY_SHADE, COSY_BRASS)
+    match (k * 2 + if s > 0.0 { 1 } else { 0 }) % 5 {
+        0 => {
+            cosy_cookies(mut b, put(0.96, 0.0, 0.0), k)
+            cosy_cup(mut b, put(0.78, 0.16, 0.8), santa.WHITE, true)
+            cosy_cup(mut b, put(0.80, -0.17, 2.6), santa.WHITE, true)
+        }
+        1 => {
+            cosy_chess(mut b, put(0.92, 0.0, 0.0))
+            cosy_cup(mut b, put(1.20, -0.16 * way, 0.8), COSY_LINEN, true)
+        }
+        2 => {
+            cosy_pot(mut b, put(0.98, 0.0, 0.7), santa.WHITE, COSY_BLUE)
+            cosy_cup(mut b, put(0.76, 0.14, 0.8), santa.WHITE, true)
+            cosy_cup(mut b, put(0.82, -0.18, 2.6), santa.WHITE, true)
+        }
+        3 => {
+            cosy_book(mut b, put(0.85, 0.05, 0.3), COSY_WINE)
+            cosy_book(mut b, put(0.85, 0.05, 0.6).moved(santa.v3(0.0, 0.03, 0.0)), COSY_BLUE)
+            cosy_oranges(mut b, put(1.05, -0.06, 0.0))
+        }
+        _ => {
+            cosy_vase(mut b, put(1.02, 0.02, 0.0), COSY_BLUE, santa.RED, false)
+            cosy_gift(mut b, put(0.80, 0.10, 0.4), santa.v3(0.06, 0.035, 0.05), santa.RED, santa.WHITE)
+            cosy_cup(mut b, put(0.80, -0.17, 1.1), santa.RED, true)
+        }
+    }
+}
+/// Where the stove stands: its feet.
+priv fn cosy_stove_at() -> santa.Frame { santa.Frame.at(santa.v3(-0.96, FLOOR, 7.75), 3.1415927 + 0.35) }
+priv fn cosy_stove(mut b: santa.Batch) {
+    let f = cosy_stove_at()
+    let iron = santa.v3(0.045, 0.045, 0.052)
+    // Blue and white tiles behind it, a plate of brass under it.
+    for i in 0u32..7 { for j in 0u32..8 {
+        let p = santa.v3(-1.415, FLOOR + 0.16 + 0.205 * j.to_f32(), 7.75 + (i.to_f32() - 3.0) * 0.205)
+        cosy_block(mut b, p, santa.v3(0.012, 0.100, 0.100), 0.006, santa.M_CANDY, if (i + j) % 2 == 0 { santa.WHITE } else { santa.v3(0.10, 0.26, 0.52) })
+    } }
+    cosy_block(mut b, santa.v3(-0.95, FLOOR + 0.006, 7.75), santa.v3(0.46, 0.008, 0.58), 0.004, M_METAL, COSY_BRASS)
+    b.put(santa.BOX, f.moved(santa.v3(0.0, 0.50, 0.0)), santa.v3(0.27, 0.30, 0.23), 0.045, M_IRON, iron)
+    b.put(santa.BOX, f.moved(santa.v3(0.0, 0.815, 0.0)), santa.v3(0.31, 0.022, 0.27), 0.018, M_IRON, iron)
+    cosy_bit(mut b, f, santa.v3(0.0, 0.19, 0.0), santa.v3(0.30, 0.022, 0.26), 0.012, M_IRON, iron)
+    for x in [0.22f32, -0.22] { for z in [0.18f32, -0.18] { cosy_rod(mut b, f, santa.v3(x, 0.17, z), santa.v3(x * 1.18, 0.03, z * 1.18), 0.024, M_METAL, COSY_BRASS) } }
+    // The door's frame, its bars, its knob, a rail for wet mittens.
+    for s in [1.0f32, -1.0] {
+        cosy_bit(mut b, f, santa.v3(0.175 * s, 0.52, 0.238), santa.v3(0.022, 0.175, 0.016), 0.008, M_METAL, COSY_BRASS)
+        cosy_bit(mut b, f, santa.v3(0.0, 0.52 + 0.160 * s, 0.238), santa.v3(0.195, 0.020, 0.016), 0.008, M_METAL, COSY_BRASS)
+        cosy_bit(mut b, f, santa.v3(0.058 * s, 0.52, 0.242), santa.v3(0.006, 0.15, 0.006), 0.003, M_IRON, iron)
+        cosy_rod(mut b, f, santa.v3(0.25 * s, 0.77, 0.22), santa.v3(0.25 * s, 0.77, 0.31), 0.008, M_METAL, COSY_BRASS)
+    }
+    cosy_rod(mut b, f, santa.v3(-0.27, 0.77, 0.31), santa.v3(0.27, 0.77, 0.31), 0.010, M_METAL, COSY_BRASS)
+    for m in [(-0.12f32, santa.RED), (0.02, santa.RED)] {
+        cosy_dot(mut b, f, santa.v3(m.0, 0.695, 0.320), santa.v3(0.038, 0.060, 0.018), M_CLOTH, m.1)
+        cosy_bit(mut b, f, santa.v3(m.0, 0.755, 0.320), santa.v3(0.034, 0.018, 0.018), 0.012, M_CLOTH, santa.WHITE)
+    }
+    cosy_dot(mut b, f, santa.v3(0.21, 0.52, 0.262), santa.v3(0.018, 0.018, 0.018), M_METAL, COSY_BRASS)
+    // The pipe, up through the roof.
+    cosy_drum(mut b, f, santa.v3(0.0, 1.60, -0.08), 0.062, 0.78, M_IRON, iron)
+    for y in [0.88f32, 1.55, 2.30] { cosy_drum(mut b, f, santa.v3(0.0, y, -0.08), 0.074, 0.022, M_METAL, COSY_BRASS) }
+    cosy_pot(mut b, santa.Frame.at(f.world(santa.v3(0.13, 0.838, 0.05)), 2.4), santa.v3(0.10, 0.30, 0.55), santa.WHITE)
+    // Wood for the night.
+    let w = santa.Frame.at(santa.v3(-0.98, FLOOR + 0.01, 8.72), 0.2)
+    for k in 0u32..9 {
+        let y = [0u32, 0, 0, 0, 1, 1, 1, 2, 2][k.to_u64()].to_f32()
+        let x = [-0.18f32, -0.06, 0.06, 0.18, -0.12, 0.0, 0.12, -0.06, 0.06][k.to_u64()]
+        let g = w.moved(santa.v3(x, 0.062 + 0.105 * y, 0.02 * rnd(k, 8))).pitch(1.5707964)
+        b.put(santa.DRUM, g, santa.v3(0.056, 0.20, 0.056), 0.0, santa.M_WOOD, valley.LARCH.scale(0.7 + 0.5 * rnd(k, 9)))
+    }
+    for s in [1.0f32, -1.0] { cosy_bit(mut b, w, santa.v3(0.255 * s, 0.17, 0.0), santa.v3(0.012, 0.17, 0.10), 0.006, M_METAL, COSY_BRASS) }
+}
+priv fn cosy_kiosk(mut b: santa.Batch) {
+    let mid: f32 = 7.35
+    b.put(santa.BOX, cosy_at(1.02, FLOOR + 0.46, mid), santa.v3(0.37, 0.46, 0.98), 0.015, M_VARNISH, COSY_GOLD)
+    b.put(santa.BOX, cosy_at(1.00, FLOOR + 0.945, mid), santa.v3(0.43, 0.025, 1.04), 0.020, santa.M_CANDY, santa.v3(0.80, 0.76, 0.70))
+    cosy_block(mut b, santa.v3(1.02, FLOOR + 0.05, mid), santa.v3(0.385, 0.05, 0.995), 0.010, M_VARNISH, COSY_RICH)
+    for k in 0u32..4 {
+        let z = mid + (k.to_f32() - 1.5) * 0.48
+        cosy_block(mut b, santa.v3(0.648, FLOOR + 0.50, z), santa.v3(0.010, 0.33, 0.205), 0.004, M_METAL, COSY_BRASS)
+        cosy_block(mut b, santa.v3(0.646, FLOOR + 0.50, z), santa.v3(0.014, 0.318, 0.193), 0.008, M_VARNISH, COSY_GREEN)
+    }
+    for k in 0u32..2 {
+        let z = mid + (k.to_f32() - 0.5) * 0.42
+        cosy_block(mut b, santa.v3(1.02 + (k.to_f32() - 0.5) * 0.36, FLOOR + 0.50, mid - 0.982), santa.v3(0.150, 0.318, 0.012), 0.008, M_VARNISH, COSY_GREEN)
+        cosy_drum(mut b, cosy_at(1.02, FLOOR + 0.97, z + 0.55), santa.v3(0.0, 0.10, 0.0), 0.040, 0.10, santa.M_CANDY, [santa.RED, COSY_GREEN][k.to_u64()])
+        cosy_drum(mut b, cosy_at(1.02, FLOOR + 0.97, z + 0.55), santa.v3(0.0, 0.208, 0.0), 0.034, 0.010, M_METAL, COSY_BRASS)
+    }
+    let top = cosy_at(0.0, FLOOR + 0.97, mid)
+    // An urn of brass that has made coffee since the line was opened.
+    let u = top.moved(santa.v3(1.12, 0.0, 0.10))
+    cosy_drum(mut b, u, santa.v3(0.0, 0.03, 0.0), 0.14, 0.03, M_IRON, valley.DARK)
+    b.put(santa.DRUM, u.moved(santa.v3(0.0, 0.25, 0.0)), santa.v3(0.125, 0.20, 0.125), 0.0, M_METAL, COSY_BRASS)
+    b.put(santa.BALL, u.moved(santa.v3(0.0, 0.45, 0.0)), santa.v3(0.125, 0.085, 0.125), 0.0, M_METAL, COSY_BRASS)
+    cosy_dot(mut b, u, santa.v3(0.0, 0.555, 0.0), santa.v3(0.026, 0.032, 0.026), santa.M_CANDY, santa.RED)
+    for y in [0.10f32, 0.41] { cosy_drum(mut b, u, santa.v3(0.0, y, 0.0), 0.133, 0.012, M_METAL, santa.v3(0.80, 0.42, 0.24)) }
+    cosy_rod(mut b, u, santa.v3(-0.12, 0.16, 0.0), santa.v3(-0.18, 0.15, 0.0), 0.014, M_METAL, COSY_BRASS)
+    cosy_rod(mut b, u, santa.v3(-0.165, 0.17, 0.0), santa.v3(-0.165, 0.21, 0.0), 0.009, santa.M_CANDY, santa.RED)
+    // Cakes under no glass: nobody here steals.
+    for k in 0u32..2 {
+        let f = top.moved(santa.v3(0.88, 0.0, -0.74 + 0.34 * k.to_f32()))
+        let up = 0.10 + 0.06 * k.to_f32()
+        cosy_drum(mut b, f, santa.v3(0.0, up * 0.5, 0.0), 0.016, up * 0.5, santa.M_CANDY, santa.WHITE)
+        cosy_drum(mut b, f, santa.v3(0.0, 0.006, 0.0), 0.055, 0.006, santa.M_CANDY, santa.WHITE)
+        cosy_drum(mut b, f, santa.v3(0.0, up, 0.0), 0.135, 0.006, santa.M_CANDY, santa.WHITE)
+        for i in 0u32..6 {
+            let a = santa.TAU * i.to_f32() / 6.0
+            let g = f.moved(santa.v3(0.085 * std.f32.cos(a), up + 0.006, 0.085 * std.f32.sin(a))).spin(a)
+            if k == 0 { cosy_muffin(mut b, g, i) } else { cosy_bun(mut b, g) }
+        }
+    }
+    for i in 0u32..4 { cosy_cup(mut b, top.moved(santa.v3(0.78, 0.0, 0.20 + 0.16 * i.to_f32())).spin(i.to_f32()), if i % 2 == 0 { santa.WHITE } else { santa.RED }, false) }
+    // A shelf on the wall, with hooks and cups and tins.
+    for y in [0.52f32, 0.86] {
+        cosy_bit(mut b, top, santa.v3(1.33, y, 0.0), santa.v3(0.10, 0.012, 0.86), 0.006, M_VARNISH, COSY_RICH)
+        cosy_bit(mut b, top, santa.v3(1.235, y + 0.035, 0.0), santa.v3(0.004, 0.004, 0.86), 0.002, M_METAL, COSY_BRASS)
+        for i in 0u32..8 {
+            let g = top.moved(santa.v3(1.33, y + 0.012, -0.72 + 0.205 * i.to_f32()))
+            let hue = [santa.RED, santa.WHITE, COSY_GREEN, COSY_BLUE, santa.GOLD][((i * 3 + (y * 10.0).to_u32()) % 5).to_u64()]
+            if (i + (y * 10.0).to_u32()) % 3 == 0 { cosy_pot(mut b, g.spin(1.6), hue, santa.WHITE) } else if i % 2 == 0 { cosy_drum(mut b, g, santa.v3(0.0, 0.065, 0.0), 0.045, 0.065, santa.M_CANDY, hue) } else { cosy_cup(mut b, g, hue, false) }
+        }
+    }
+}
+priv fn cosy_muffin(mut b: santa.Batch, f: santa.Frame, k: u32) {
+    let g = santa.Frame { p: f.world(santa.v3(0.0, 0.018, 0.0)), x: f.x, y: f.y.scale(-1.0), z: f.z.scale(-1.0) }
+    cosy_drum(mut b, f, santa.v3(0.0, 0.018, 0.0), 0.024, 0.018, santa.M_CANDY, if k % 2 == 0 { santa.RED } else { COSY_GREEN })
+    cosy_dot(mut b, g, santa.v3(0.0, -0.024, 0.0), santa.v3(0.031, 0.022, 0.031), santa.M_PLAIN, if k % 2 == 0 { santa.WHITE } else { COSY_CAKE })
+    cosy_dot(mut b, g, santa.v3(0.0, -0.046, 0.0), santa.v3(0.008, 0.008, 0.008), santa.M_CANDY, santa.RED)
+}
+priv fn cosy_bun(mut b: santa.Batch, f: santa.Frame) {
+    for k in 0u32..3 {
+        let x = (k.to_f32() - 1.0) * 0.022
+        cosy_dot(mut b, f, santa.v3(x, 0.017, 0.010 * x.abs() / 0.022), santa.v3(0.017, 0.017 + 0.004 * (1.0 - x.abs() / 0.022), 0.020), santa.M_PLAIN, santa.v3(0.66, 0.34, 0.10))
+    }
+}
+/// The back of the carriage: books, luggage, skis, presents.
+priv fn cosy_nook(mut b: santa.Batch) {
+    let f = santa.Frame.at(santa.v3(1.26, FLOOR, -7.78), -1.5707964)
+    cosy_bit(mut b, f, santa.v3(0.0, 0.62, -0.13), santa.v3(0.50, 0.62, 0.012), 0.004, M_VARNISH, COSY_RICH)
+    for s in [1.0f32, -1.0] { cosy_bit(mut b, f, santa.v3(0.50 * s, 0.62, 0.0), santa.v3(0.020, 0.62, 0.15), 0.008, M_VARNISH, COSY_GOLD) }
+    for j in 0u32..5 { cosy_bit(mut b, f, santa.v3(0.0, 0.06 + 0.29 * j.to_f32(), 0.0), santa.v3(0.50, 0.012, 0.145), 0.005, M_VARNISH, if j == 4 { COSY_RICH } else { COSY_GOLD }) }
+    let hues: [santa.V3; 7] = [COSY_WINE, COSY_BLUE, COSY_GREEN, santa.GOLD, santa.v3(0.55, 0.20, 0.06), COSY_LINEN, santa.v3(0.10, 0.34, 0.42)]
+    for j in 0u32..4 {
+        let x: f32 = -0.465
+        for i in 0u32..13 {
+            let w = 0.013 + 0.011 * rnd(i, j + 40)
+            let h = 0.090 + 0.035 * rnd(i, j + 50)
+            if x + w > 0.40 { break }
+            let lean: f32 = if i == 12 { 0.18 } else { 0.0 }
+            let g = f.moved(santa.v3(x + w, 0.072 + 0.29 * j.to_f32() + h, 0.02)).roll(lean)
+            let hue = hues[(rnd(i, j + 60) * 6.99).to_u64()]
+            cosy_bit(mut b, g, santa.ZERO, santa.v3(w, h, 0.095), 0.004, santa.M_PLAIN, hue)
+            cosy_bit(mut b, g, santa.v3(0.0, h * 0.55, 0.0), santa.v3(w + 0.0006, 0.006, 0.0956), 0.0, M_METAL, COSY_BRASS)
+            x += w * 2.0 + 0.002
+        }
+    }
+    let top = f.moved(santa.v3(0.0, 1.232, 0.0))
+    b.put(santa.BALL, top.moved(santa.v3(-0.30, 0.150, 0.0)), santa.v3(0.095, 0.095, 0.095), 0.0, santa.M_CANDY, santa.v3(0.10, 0.36, 0.52))
+    b.put(santa.RING, top.moved(santa.v3(-0.30, 0.150, 0.0)).roll(0.4), santa.v3(0.118, 0.118, 0.040), 0.0, M_METAL, COSY_BRASS)
+    cosy_drum(mut b, top, santa.v3(-0.30, 0.020, 0.0), 0.060, 0.018, M_VARNISH, COSY_RICH)
+    cosy_vase(mut b, top.moved(santa.v3(0.0, 0.0, 0.02)), santa.WHITE, santa.RED, false)
+    cosy_lamp(mut b, top.moved(santa.v3(0.32, 0.0, 0.0)), COSY_SHADE, COSY_BRASS)
+    // The cat's own stool.
+    let c = cosy_cat_at()
+    b.put(santa.BOX, c.moved(santa.v3(0.0, -0.06, 0.0)), santa.v3(0.23, 0.06, 0.21), 0.055, M_PLUSH, COSY_WINE)
+    cosy_bit(mut b, c, santa.v3(0.0, -0.135, 0.0), santa.v3(0.21, 0.025, 0.19), 0.010, M_VARNISH, COSY_RICH)
+    for x in [0.16f32, -0.16] { for z in [0.14f32, -0.14] { cosy_rod(mut b, c, santa.v3(x, -0.15, z), santa.v3(x * 1.15, 0.015 - (c.p.y - FLOOR), z * 1.15), 0.018, M_VARNISH, COSY_RICH) } }
+    // Luggage on the other side, and what would not fit under the tree.
+    cosy_case(mut b, santa.Frame.at(santa.v3(-1.13, FLOOR, -7.35), 1.62), santa.v3(0.34, 0.22, 0.13), santa.v3(0.46, 0.22, 0.08))
+    cosy_case(mut b, santa.Frame.at(santa.v3(-1.17, FLOOR + 0.44, -7.38), 1.52), santa.v3(0.27, 0.14, 0.12), COSY_BLUE.scale(1.6))
+    cosy_gift(mut b, santa.Frame.at(santa.v3(-1.17, FLOOR + 0.73, -7.36), 1.2), santa.v3(0.13, 0.08, 0.10), santa.RED, santa.WHITE)
+    cosy_gift(mut b, santa.Frame.at(santa.v3(-1.16, FLOOR, -8.05), 0.2), santa.v3(0.20, 0.17, 0.20), COSY_GREEN.scale(1.4), santa.RED)
+    cosy_gift(mut b, santa.Frame.at(santa.v3(-1.15, FLOOR + 0.345, -8.05), 0.6), santa.v3(0.13, 0.09, 0.13), santa.v3(0.80, 0.62, 0.30), santa.RED)
+    cosy_gift(mut b, santa.Frame.at(santa.v3(-0.80, FLOOR, -7.82), 0.5), santa.v3(0.10, 0.09, 0.10), santa.WHITE, COSY_GREEN)
+    for k in 0u32..4 {
+        let z = -8.62 - 0.10 * k.to_f32()
+        let g = cosy_at(-1.30, FLOOR + 0.90, z).roll(-0.07)
+        let hue = if k < 2 { santa.RED } else { santa.v3(0.12, 0.36, 0.60) }
+        cosy_bit(mut b, g, santa.ZERO, santa.v3(0.008, 0.88, 0.038), 0.007, santa.M_CANDY, hue)
+        cosy_bit(mut b, g.moved(santa.v3(0.028, 0.93, 0.0)).roll(-0.42), santa.ZERO, santa.v3(0.008, 0.075, 0.037), 0.007, santa.M_CANDY, hue)
+        cosy_bit(mut b, g, santa.v3(0.016, -0.05, 0.0), santa.v3(0.014, 0.10, 0.030), 0.006, M_IRON, valley.DARK)
+    }
+    cosy_picture(mut b, santa.Frame.at(santa.v3(-1.395, 2.62, -7.60), 1.5707964), 0.30, 0.22, 4)
+    cosy_picture(mut b, santa.Frame.at(santa.v3(-1.395, 2.62, 6.25), 1.5707964), 0.24, 0.19, 7)
+}
+priv fn cosy_ours(mut b: santa.Batch) {
+    cosy_shell(mut b)
+    for k in 0..BAYS {
+        cosy_seats(mut b, k)
+        for s in [1.0f32, -1.0] {
+            cosy_table(mut b, s, bay(k))
+            cosy_laid(mut b, k, s)
+            for e in [1.0f32, -1.0] { cosy_curtain(mut b, s, bay(k) + 1.25 * e, -e, COSY_WINE, santa.GOLD) }
+            cosy_swag(mut b, santa.v3(0.52 * s, CEILING - 0.075, bay(k) + 1.25), santa.v3(0.52 * s, CEILING - 0.075, bay(k) - 1.25), 0.085, 0.062, 4, 6)
+        }
+    }
+    // A thick garland over the two ways into the ends.
+    for z in [COSY_FORE, COSY_AFT] {
+        for s in [1.0f32, -1.0] { cosy_swag(mut b, santa.v3(0.50 * s, CEILING - 0.10, z), santa.v3(1.36 * s, GLASS_TOP - 0.02, z), 0.02, 0.085, 3, 5) }
+        cosy_swag(mut b, santa.v3(0.50, CEILING - 0.10, z), santa.v3(-0.50, CEILING - 0.10, z), 0.07, 0.085, 3, 5)
+    }
+    cosy_stove(mut b)
+    cosy_kiosk(mut b)
+    cosy_nook(mut b)
+    cosy_wreath(mut b, santa.Frame.at(santa.v3(0.0, FLOOR + 2.24, COSY_END - 0.09), 3.1415927), 0.13)
+    cosy_wreath(mut b, santa.Frame.at(santa.v3(0.0, FLOOR + 2.24, -COSY_END + 0.09), 0.0), 0.13)
+}
+
+// ---- the dining car --------------------------------------------------------
+/// The windows of the dining car: middle and half their width.
+priv const COSY_PANES: [(f32, f32); 7] = [(5.3, 0.75), (3.2, 0.75), (1.2, 0.75), (-0.8, 0.75), (-2.8, 0.75), (-4.8, 0.75), (-6.8, 0.75)]
+priv const COSY_LOW: f32 = 1.95
+priv fn cosy_dining(mut b: santa.Batch) {
+    let e = COSY_DINE_END
+    b.put(santa.BOX, cosy_at(0.0, FLOOR - 0.03, 0.0), santa.v3(INNER, 0.03, e + 0.05), 0.005, M_VARNISH, COSY_RICH)
+    b.put(santa.BOX, cosy_at(0.0, FLOOR + 0.006, 0.0), santa.v3(0.42, 0.008, e - 0.2), 0.004, M_CLOTH, COSY_BLUE)
+    for s in [1.0f32, -1.0] {
+        cosy_block(mut b, santa.v3(0.36 * s, FLOOR + 0.0145, 0.0), santa.v3(0.012, 0.0008, e - 0.25), 0.0, M_CLOTH, santa.GOLD)
+        cosy_block(mut b, santa.v3(1.448 * s, (FLOOR + COSY_LOW) * 0.5, 0.0), santa.v3(0.022, (COSY_LOW - FLOOR) * 0.5, e), 0.002, santa.M_PLAIN, COSY_CREAM)
+        cosy_block(mut b, santa.v3(1.420 * s, FLOOR + 0.07, 0.0), santa.v3(0.016, 0.07, e), 0.008, M_VARNISH, COSY_RICH)
+        cosy_block(mut b, santa.v3(1.410 * s, COSY_LOW - 0.014, 0.0), santa.v3(0.045, 0.014, e), 0.010, M_VARNISH, COSY_RICH)
+        cosy_block(mut b, santa.v3(1.420 * s, GLASS_TOP + 0.02, 0.0), santa.v3(0.026, 0.020, e), 0.010, M_METAL, COSY_BRASS)
+        // Between the windows, cream pillars with a gold line and a small light.
+        let from = e
+        for k in 0u64..=7 {
+            let to: f32 = if k < 7 { COSY_PANES[k].0 + COSY_PANES[k].1 } else { -e }
+            let mid = (from + to) * 0.5
+            let half = (from - to) * 0.5
+            cosy_block(mut b, santa.v3(1.448 * s, (COSY_LOW + GLASS_TOP) * 0.5, mid), santa.v3(0.022, (GLASS_TOP - COSY_LOW) * 0.5 + 0.005, half), 0.002, santa.M_PLAIN, COSY_CREAM)
+            if half > 0.12 {
+                cosy_block(mut b, santa.v3(1.424 * s, (COSY_LOW + GLASS_TOP) * 0.5, mid), santa.v3(0.005, 0.46, half - 0.075), 0.003, M_METAL, COSY_BRASS)
+                cosy_block(mut b, santa.v3(1.423 * s, (COSY_LOW + GLASS_TOP) * 0.5, mid), santa.v3(0.007, 0.45, half - 0.085), 0.003, santa.M_PLAIN, COSY_CREAM)
+            }
+            if k > 0 && k < 7 {
+                let f = santa.Frame.at(santa.v3(1.40 * s, 2.52, mid), if s > 0.0 { -1.5707964f32 } else { 1.5707964 })
+                cosy_dot(mut b, f, santa.ZERO, santa.v3(0.030, 0.045, 0.012), M_METAL, COSY_BRASS)
+                cosy_rod(mut b, f, santa.v3(0.0, -0.01, 0.0), santa.v3(0.0, 0.03, 0.055), 0.006, M_METAL, COSY_BRASS)
+                b.put(CABIN_2, f.moved(santa.v3(0.0, 0.080, 0.060)), santa.v3(0.052, 0.042, 0.052), 0.0, M_LAMP, COSY_SHADE)
+            }
+            cosy_strip(mut b, s, mid, 0.030, 0.014, M_METAL, COSY_BRASS)
+            if k < 7 {
+                let w = COSY_PANES[k]
+                from = w.0 - w.1
+                for d in [1.0f32, -1.0] { cosy_curtain(mut b, s, w.0 + (w.1 + 0.02) * d, -d, COSY_BLUE, santa.GOLD) }
+                cosy_block(mut b, santa.v3(1.425 * s, FLOOR + 0.42, w.0), santa.v3(0.006, 0.24, 0.66), 0.003, M_METAL, COSY_BRASS)
+                cosy_block(mut b, santa.v3(1.424 * s, FLOOR + 0.42, w.0), santa.v3(0.009, 0.23, 0.65), 0.004, santa.M_PLAIN, COSY_CREAM)
+            }
+        }
+        cosy_strip(mut b, s, 0.0, e, 0.0, santa.M_PLAIN, COSY_CREAM)
+        cosy_block(mut b, santa.v3(0.60 * s, CEILING - 0.006, 0.0), santa.v3(0.024, 0.020, e), 0.010, M_METAL, COSY_BRASS)
+        for z in TABLES { cosy_supper(mut b, s, z) }
+    }
+    b.put(santa.BOX, cosy_at(0.0, CEILING + 0.03, 0.0), santa.v3(COSY_RIDGE, 0.030, e), 0.004, santa.M_PLAIN, santa.v3(0.86, 0.79, 0.65))
+    for k in 0u32..7 {
+        let z = 6.3 - 2.0 * k.to_f32()
+        cosy_block(mut b, santa.v3(0.0, CEILING - 0.006, z - 0.1), santa.v3(0.58, 0.012, 0.030), 0.006, M_METAL, COSY_BRASS)
+        cosy_block(mut b, santa.v3(0.0, CEILING - 0.002, z - 1.1), santa.v3(0.40, 0.008, 0.72), 0.004, M_METAL, COSY_BRASS)
+        cosy_block(mut b, santa.v3(0.0, CEILING - 0.004, z - 1.1), santa.v3(0.385, 0.010, 0.705), 0.004, santa.M_PLAIN, santa.v3(0.30, 0.46, 0.62))
+    }
+    for s in [1.0f32, -1.0] { for k in 0u32..6 { cosy_swag(mut b, santa.v3(0.60 * s, CEILING - 0.05, 4.2 - 2.0 * k.to_f32()), santa.v3(0.60 * s, CEILING - 0.05, 2.2 - 2.0 * k.to_f32()), 0.09, 0.055, 3, 4) } }
+    cosy_end(mut b, e, -1.0, COSY_CREAM, santa.M_PLAIN, COSY_GOLD, COSY_BRASS)
+    cosy_end(mut b, -e, 1.0, COSY_CREAM, santa.M_PLAIN, COSY_GOLD, COSY_BRASS)
+    cosy_bar(mut b)
+}
+/// A table for two, on side `s`.
+priv fn cosy_supper(mut b: santa.Batch, s: f32, z: f32) {
+    let x = 0.98 * s
+    let f = cosy_at(x, COSY_TOP, z)
+    cosy_drum(mut b, f, santa.v3(0.0, -0.40, 0.0), 0.030, 0.32, M_METAL, COSY_BRASS)
+    cosy_drum(mut b, f, santa.v3(0.0, -0.705, 0.0), 0.170, 0.014, M_METAL, COSY_BRASS)
+    b.put(santa.BOX, f.moved(santa.v3(0.0, -0.014, 0.0)), santa.v3(0.430, 0.014, 0.335), 0.012, M_CLOTH, santa.WHITE)
+    // The cloth hangs down all round, a corner of blue across it.
+    for e in [1.0f32, -1.0] {
+        cosy_bit(mut b, f.moved(santa.v3(0.0, -0.11, 0.338 * e)).pitch(-0.06 * e), santa.ZERO, santa.v3(0.430, 0.105, 0.005), 0.004, M_CLOTH, santa.WHITE)
+        cosy_bit(mut b, f.moved(santa.v3(0.0, -0.196, 0.344 * e)).pitch(-0.06 * e), santa.ZERO, santa.v3(0.430, 0.007, 0.005), 0.002, M_CLOTH, santa.GOLD)
+    }
+    cosy_bit(mut b, f, santa.v3(-0.432 * s, -0.11, 0.0), santa.v3(0.005, 0.105, 0.335), 0.004, M_CLOTH, santa.WHITE)
+    cosy_bit(mut b, f, santa.v3(-0.434 * s, -0.196, 0.0), santa.v3(0.005, 0.007, 0.335), 0.002, M_CLOTH, santa.GOLD)
+    cosy_bit(mut b, f, santa.v3(0.0, 0.0008, 0.0), santa.v3(0.425, 0.0010, 0.095), 0.0, M_CLOTH, COSY_BLUE.scale(1.3))
+    cosy_lamp(mut b, f.moved(santa.v3(0.30 * s, 0.0, 0.0)), COSY_SHADE, COSY_BRASS)
+    cosy_vase(mut b, f.moved(santa.v3(0.12 * s, 0.0, 0.02)), COSY_BLUE, if s > 0.0 { santa.RED } else { santa.v3(0.90, 0.50, 0.45) }, true)
+    let seed = ((z + 8.0) * 5.0).to_u32()
+    for e in [1.0f32, -1.0] {
+        let g = f.moved(santa.v3(-0.08 * s, 0.0, 0.205 * e))
+        cosy_drum(mut b, g, santa.v3(0.0, 0.006, 0.0), 0.112, 0.005, santa.M_CANDY, santa.GOLD)
+        cosy_drum(mut b, g, santa.v3(0.0, 0.008, 0.0), 0.106, 0.005, santa.M_CANDY, santa.WHITE)
+        cosy_drum(mut b, g, santa.v3(0.0, 0.0132, 0.0), 0.070, 0.0008, santa.M_CANDY, COSY_LINEN)
+        for k in [-1.0f32, 1.0] { cosy_bit(mut b, g, santa.v3(0.132 * k, 0.004, 0.0), santa.v3(0.006, 0.0025, 0.080), 0.002, M_METAL, santa.v3(0.85, 0.83, 0.80)) }
+        if (seed + if e > 0.0 { 1 } else { 0 }) % 3 == 0 {
+            cosy_pudding(mut b, g.moved(santa.v3(0.0, 0.014, 0.0)))
+        } else if (seed + if e > 0.0 { 1 } else { 0 }) % 3 == 1 {
+            // A napkin like a sail.
+            b.put(santa.CONE, g.moved(santa.v3(0.0, 0.066, 0.0)), santa.v3(0.045, 0.055, 0.032), 0.0, M_CLOTH, COSY_BLUE.scale(1.8))
+        } else {
+            cosy_ginger(mut b, g.moved(santa.v3(0.02, 0.013, 0.0)).spin(0.5), 1.0)
+            cosy_ginger(mut b, g.moved(santa.v3(-0.03, 0.013, 0.01)).spin(-0.4), 0.8)
+        }
+        let w = f.moved(santa.v3(-0.27 * s, 0.0, 0.12 * e))
+        cosy_drum(mut b, w, santa.v3(0.0, 0.003, 0.0), 0.030, 0.003, M_METAL, santa.v3(0.88, 0.86, 0.80))
+        cosy_drum(mut b, w, santa.v3(0.0, 0.040, 0.0), 0.004, 0.036, M_METAL, santa.v3(0.88, 0.86, 0.80))
+        cosy_dot(mut b, w, santa.v3(0.0, 0.102, 0.0), santa.v3(0.030, 0.034, 0.030), santa.M_CANDY, if e > 0.0 { COSY_WINE } else { santa.v3(0.85, 0.60, 0.25) })
+        // Its chair, a soft one, with its back to its neighbour's.
+        let c = santa.Frame.at(santa.v3(x, FLOOR + 0.46, z + 0.62 * e), if e > 0.0 { 3.1415927f32 } else { 0.0 })
+        b.put(santa.BOX, c.moved(santa.v3(0.0, -0.060, 0.0)), santa.v3(0.235, 0.060, 0.205), 0.045, M_PLUSH, COSY_BLUE)
+        let h = c.moved(santa.v3(0.0, 0.0, -0.215)).pitch(0.12)
+        b.put(santa.BOX, h.moved(santa.v3(0.0, 0.27, 0.0)), santa.v3(0.225, 0.30, 0.046), 0.042, M_PLUSH, COSY_BLUE)
+        b.put(santa.DRUM, h.moved(santa.v3(0.0, 0.55, 0.0)).pitch(1.5707964), santa.v3(0.225, 0.040, 0.12), 0.0, M_PLUSH, COSY_BLUE)
+        cosy_bit(mut b, h, santa.v3(0.0, 0.30, -0.050), santa.v3(0.232, 0.33, 0.012), 0.010, M_VARNISH, COSY_RICH)
+        cosy_bit(mut b, c, santa.v3(0.0, -0.135, 0.0), santa.v3(0.225, 0.020, 0.20), 0.008, M_VARNISH, COSY_RICH)
+        for i in [0.19f32, -0.19] { for j in [0.165f32, -0.185] { cosy_bit(mut b, c, santa.v3(i, -0.30, j), santa.v3(0.014, 0.16, 0.014), 0.005, M_VARNISH, COSY_RICH) } }
+    }
+}
+priv fn cosy_pudding(mut b: santa.Batch, f: santa.Frame) {
+    cosy_dot(mut b, f, santa.v3(0.0, 0.030, 0.0), santa.v3(0.045, 0.036, 0.045), santa.M_PLAIN, santa.v3(0.20, 0.08, 0.035))
+    cosy_dot(mut b, f, santa.v3(0.0, 0.048, 0.0), santa.v3(0.036, 0.022, 0.036), santa.M_CANDY, santa.WHITE)
+    cosy_dot(mut b, f, santa.v3(0.0, 0.074, 0.0), santa.v3(0.009, 0.009, 0.009), santa.M_CANDY, santa.RED)
+}
+/// The bar at the front end: bottles before a mirror, a coffee machine, the cake.
+priv fn cosy_bar(mut b: santa.Batch) {
+    let z: f32 = 5.35
+    for s in [1.0f32, -1.0] {
+        // Two counters, and the way through between them.
+        b.put(santa.BOX, cosy_at(0.96 * s, FLOOR + 0.50, z), santa.v3(0.48, 0.50, 0.24), 0.02, M_VARNISH, COSY_GOLD)
+        b.put(santa.BOX, cosy_at(0.94 * s, FLOOR + 1.02, z), santa.v3(0.52, 0.025, 0.30), 0.020, santa.M_CANDY, santa.v3(0.10, 0.12, 0.17))
+        for k in 0u32..3 {
+            let x = (0.96 + (k.to_f32() - 1.0) * 0.30) * s
+            cosy_block(mut b, santa.v3(x, FLOOR + 0.52, z - 0.243), santa.v3(0.125, 0.36, 0.008), 0.004, M_METAL, COSY_BRASS)
+            cosy_block(mut b, santa.v3(x, FLOOR + 0.52, z - 0.246), santa.v3(0.113, 0.348, 0.011), 0.006, M_VARNISH, COSY_BLUE.scale(1.3))
+        }
+        cosy_rod(mut b, cosy_at(0.94 * s, FLOOR + 0.16, z - 0.32), santa.v3(-0.46, 0.0, 0.0), santa.v3(0.46, 0.0, 0.0), 0.014, M_METAL, COSY_BRASS)
+        // Shelves on the end wall, a mirror behind them.
+        let w = cosy_at(0.93 * s, FLOOR, COSY_DINE_END - 0.05)
+        cosy_bit(mut b, w, santa.v3(0.0, 1.50, 0.0), santa.v3(0.45, 0.42, 0.010), 0.004, M_METAL, COSY_BRASS)
+        cosy_bit(mut b, w, santa.v3(0.0, 1.50, -0.006), santa.v3(0.425, 0.395, 0.010), 0.002, M_METAL, santa.v3(0.72, 0.80, 0.86))
+        cosy_bit(mut b, w, santa.v3(0.0, 0.48, -0.17), santa.v3(0.46, 0.48, 0.18), 0.012, M_VARNISH, COSY_GOLD)
+        cosy_bit(mut b, w, santa.v3(0.0, 0.98, -0.18), santa.v3(0.48, 0.020, 0.20), 0.012, santa.M_CANDY, santa.v3(0.10, 0.12, 0.17))
+        for j in 0u32..3 {
+            let y = 1.0 + 0.32 * j.to_f32()
+            if j > 0 { cosy_bit(mut b, w, santa.v3(0.0, y - 0.012, -0.10), santa.v3(0.45, 0.010, 0.080), 0.005, M_VARNISH, COSY_RICH) }
+            for i in 0u32..7 { cosy_bottle(mut b, w.moved(santa.v3(-0.36 + 0.12 * i.to_f32(), y, -0.11 - 0.02 * rnd(i, j))), i + j * 7 + if s > 0.0 { 30 } else { 0 }) }
+        }
+    }
+    let top = cosy_at(0.0, FLOOR + 1.045, z)
+    // The machine: a chest of steel with an eagle's worth of brass on top.
+    let m = top.moved(santa.v3(-0.98, 0.0, 0.03))
+    let steel = santa.v3(0.80, 0.80, 0.82)
+    b.put(santa.BOX, m.moved(santa.v3(0.0, 0.23, 0.03)), santa.v3(0.30, 0.14, 0.15), 0.04, M_METAL, steel)
+    cosy_bit(mut b, m, santa.v3(0.0, 0.03, 0.0), santa.v3(0.30, 0.03, 0.19), 0.012, M_METAL, steel)
+    cosy_bit(mut b, m, santa.v3(0.0, 0.14, 0.10), santa.v3(0.27, 0.12, 0.08), 0.010, M_PAINT, santa.RED)
+    b.put(santa.BALL, m.moved(santa.v3(0.0, 0.40, 0.03)), santa.v3(0.10, 0.09, 0.10), 0.0, M_METAL, COSY_BRASS)
+    cosy_dot(mut b, m, santa.v3(0.0, 0.50, 0.03), santa.v3(0.022, 0.030, 0.022), M_METAL, COSY_BRASS)
+    for x in [0.13f32, -0.13] {
+        cosy_drum(mut b, m, santa.v3(x, 0.150, -0.13), 0.034, 0.022, M_METAL, COSY_BRASS)
+        cosy_rod(mut b, m, santa.v3(x, 0.145, -0.15), santa.v3(x, 0.135, -0.25), 0.010, M_VARNISH, COSY_RICH)
+        cosy_cup(mut b, m.moved(santa.v3(x, 0.058, -0.13)).spin(x * 9.0), santa.WHITE, true)
+    }
+    for i in 0u32..4 { cosy_cup(mut b, m.moved(santa.v3(-0.21 + 0.14 * i.to_f32(), 0.37, 0.08 * if i % 2 == 0 { 1.0f32 } else { -0.4 })).spin(i.to_f32()), santa.WHITE, false) }
+    // The cake, three floors of it.
+    let c = top.moved(santa.v3(0.88, 0.0, -0.02))
+    cosy_drum(mut b, c, santa.v3(0.0, 0.035, 0.0), 0.030, 0.035, santa.M_CANDY, santa.WHITE)
+    cosy_drum(mut b, c, santa.v3(0.0, 0.074, 0.0), 0.190, 0.006, santa.M_CANDY, santa.GOLD)
+    for k in 0u32..3 {
+        let r = 0.155 - 0.045 * k.to_f32()
+        let y = 0.125 + 0.088 * k.to_f32()
+        cosy_drum(mut b, c, santa.v3(0.0, y, 0.0), r, 0.044, santa.M_CANDY, [santa.WHITE, santa.v3(0.95, 0.62, 0.62), santa.WHITE][k.to_u64()])
+        let n = 10 - 2 * k
+        for i in 0..n {
+            let a = santa.TAU * i.to_f32() / n.to_f32()
+            cosy_dot(mut b, c, santa.v3(r * std.f32.cos(a), y + 0.044, r * std.f32.sin(a)), santa.v3(0.020, 0.013, 0.020), santa.M_CANDY, if i % 2 == 0 { santa.RED } else { santa.WHITE })
+        }
+    }
+    cosy_dot(mut b, c, santa.v3(0.0, 0.370, 0.0), santa.v3(0.026, 0.026, 0.026), santa.M_CANDY, santa.RED)
+    for i in 0u32..4 { cosy_cup(mut b, top.moved(santa.v3(1.20, 0.0, -0.18 + 0.12 * i.to_f32())).spin(i.to_f32()), santa.WHITE, false) }
+}
+priv fn cosy_bottle(mut b: santa.Batch, f: santa.Frame, k: u32) {
+    let hue = [santa.v3(0.03, 0.22, 0.10), santa.v3(0.45, 0.14, 0.03), santa.v3(0.10, 0.28, 0.45), COSY_WINE, santa.v3(0.80, 0.55, 0.16)][(rnd(k, 71) * 4.99).to_u64()]
+    let h = 0.065 + 0.030 * rnd(k, 72)
+    let r = 0.028 + 0.010 * rnd(k, 73)
+    cosy_drum(mut b, f, santa.v3(0.0, h, 0.0), r, h, santa.M_CANDY, hue)
+    cosy_dot(mut b, f, santa.v3(0.0, h * 2.0, 0.0), santa.v3(r, 0.026, r), santa.M_CANDY, hue)
+    cosy_drum(mut b, f, santa.v3(0.0, h * 2.0 + 0.045, 0.0), 0.010, 0.030, santa.M_CANDY, hue)
+    cosy_drum(mut b, f, santa.v3(0.0, h * 2.0 + 0.080, 0.0), 0.012, 0.008, M_METAL, COSY_BRASS)
+    cosy_drum(mut b, f, santa.v3(0.0, h, 0.0), r + 0.001, h * 0.45, santa.M_PLAIN, COSY_LINEN)
+}
+
+// ---- what everybody calls --------------------------------------------------
+pub fn cabin_still(c: u32, mut b: santa.Batch) {
+    if c == OURS { cosy_ours(mut b) }
+    if c == DINER { cosy_dining(mut b) }
+}
+pub fn cabin_glass(c: u32, mut b: santa.Batch) {
+    let clear = santa.v3(1.0, 0.0, 0.0)
+    if c == OURS {
+        for s in [1.0f32, -1.0] { for k in 0..BAYS {
+            cosy_block(mut b, santa.v3(1.462 * s, (SILL + GLASS_TOP) * 0.5, bay(k)), santa.v3(0.003, (GLASS_TOP - SILL) * 0.5, 1.22), 0.0, M_GLASS, clear)
+            cosy_strip(mut b, s, bay(k), 1.22, -0.004, M_GLASS, clear)
+        } }
+    }
+    if c == DINER {
+        for s in [1.0f32, -1.0] { for w in COSY_PANES { cosy_block(mut b, santa.v3(1.462 * s, (COSY_LOW + GLASS_TOP) * 0.5, w.0), santa.v3(0.003, (GLASS_TOP - COSY_LOW) * 0.5, w.1), 0.0, M_GLASS, clear) } }
+    }
+    if c == OURS || c == DINER {
+        let e: f32 = if c == OURS { COSY_END } else { COSY_DINE_END }
+        for z in [e, -e] { cosy_block(mut b, santa.v3(0.0, FLOOR + 1.33, z), santa.v3(0.24, 0.54, 0.003), 0.0, M_GLASS, clear) }
+    }
+}
+/// How far a hanging thing at `z` in car `c` swings: about `z` with the bends, about `x` with the brakes.
+priv fn cosy_swing(l: Line, r: Ride, c: u32, z: f32, i: u32) -> (f32, f32) {
+    let k = std.f32.min(1.0, r.v / 18.0)
+    let g = r.gone - z
+    let out = std.f32.clamp(-l.bend(r.s + OFFSET[c.to_u64()] + z) * r.v * r.v / 9.8, -0.22, 0.22)
+    (out + 0.030 * k * std.f32.sin(r.clock * 3.1 + i.to_f32() * 1.7) + 0.014 * k * std.f32.sin(g * 1.9), std.f32.clamp(-r.pull / 9.8, -0.2, 0.2) + 0.020 * k * std.f32.sin(r.clock * 2.7 + i.to_f32() * 2.3))
+}
+priv fn cosy_pendant(mut b: santa.Batch, at: santa.V3, a: (f32, f32), hue: santa.V3) {
+    let f = santa.Frame.at(at, 0.0).roll(a.0).pitch(a.1)
+    cosy_rod(mut b, f, santa.v3(0.0, 0.0, 0.0), santa.v3(0.0, -0.13, 0.0), 0.006, M_METAL, COSY_BRASS)
+    b.put(CABIN_2, f.moved(santa.v3(0.0, -0.195, 0.0)), santa.v3(0.105, 0.060, 0.105), 0.0, M_LAMP, hue)
+    cosy_dot(mut b, f, santa.v3(0.0, -0.250, 0.0), santa.v3(0.034, 0.034, 0.034), M_LAMP, santa.v3(1.0, 0.80, 0.52))
+}
+priv fn cosy_tassel(mut b: santa.Batch, at: santa.V3, a: (f32, f32)) {
+    let f = santa.Frame.at(at, 0.0).roll(a.0 * 1.6).pitch(a.1 * 1.6)
+    b.put(santa.CONE, f.moved(santa.v3(0.0, -0.060, 0.0)), santa.v3(0.018, 0.040, 0.018), 0.0, M_CLOTH, santa.GOLD)
+}
+priv fn cosy_cat_at() -> santa.Frame { santa.Frame.at(santa.v3(0.80, FLOOR + 0.42, -7.02), -2.35) }
+/// Asleep since the village before last. He breathes; now and then an ear or the tip of his tail remembers something.
+priv fn cosy_cat(mut b: santa.Batch, clock: f32) {
+    let f = cosy_cat_at()
+    let fur = santa.v3(0.80, 0.36, 0.10)
+    let pale = santa.v3(0.92, 0.80, 0.64)
+    let air = 1.0 + 0.030 * std.f32.sin(clock * 1.5)
+    let ear = 0.30 * smooth(0.90, 1.0, std.f32.sin(clock * 0.61)) * std.f32.sin(clock * 23.0)
+    let tip = 0.014 * smooth(0.3, 1.0, std.f32.sin(clock * 0.37)) * std.f32.sin(clock * 3.0)
+    b.put(santa.BALL, f.moved(santa.v3(0.0, 0.072 * air, -0.02)), santa.v3(0.165, 0.082 * air, 0.130), 0.0, santa.M_FUR, fur)
+    b.put(santa.BALL, f.moved(santa.v3(-0.085, 0.072 * air, -0.03)), santa.v3(0.090, 0.086 * air, 0.110), 0.0, santa.M_FUR, fur)
+    for k in 0u32..3 { cosy_dot(mut b, f, santa.v3(-0.10 + 0.075 * k.to_f32(), 0.128 * air - 0.004 * k.to_f32(), -0.03), santa.v3(0.013, 0.030, 0.075), santa.M_FUR, fur.scale(0.62)) }
+    let h = f.moved(santa.v3(0.125, 0.070, 0.075)).spin(0.35).roll(-0.12)
+    b.put(santa.BALL, h, santa.v3(0.072, 0.060, 0.062), 0.0, santa.M_FUR, fur)
+    cosy_dot(mut b, h, santa.v3(0.0, -0.018, 0.045), santa.v3(0.032, 0.022, 0.024), santa.M_FUR, pale)
+    cosy_dot(mut b, h, santa.v3(0.0, -0.004, 0.066), santa.v3(0.007, 0.005, 0.005), santa.M_PLAIN, santa.v3(0.85, 0.35, 0.36))
+    for s in [1.0f32, -1.0] {
+        b.put(santa.CONE, h.moved(santa.v3(0.042 * s, 0.060, 0.0)).roll((-0.30 + if s > 0.0 { ear } else { 0.0 }) * s), santa.v3(0.022, 0.026, 0.014), 0.0, santa.M_FUR, fur)
+        for k in 0u32..2 {
+            let x = (0.021 + 0.014 * k.to_f32()) * s
+            cosy_rod(mut b, h, santa.v3(x, 0.006 - 0.005 * (1.0 - k.to_f32()), 0.0585 - 0.004 * k.to_f32()), santa.v3(x + 0.010 * s, 0.006 - 0.005 * k.to_f32(), 0.0585 - 0.007 * (k.to_f32() + 0.5)), 0.0022, santa.M_PLAIN, valley.DARK)
+        }
+    }
+    let was = santa.v3(-0.160, 0.030, -0.02)
+    for k in 1u32..=6 {
+        let a = 3.14 - 0.40 * k.to_f32()
+        let p = santa.v3(0.185 * std.f32.cos(a), 0.026 + if k == 6 { tip.abs() } else { 0.0 }, 0.010 + 0.150 * std.f32.sin(a) + if k == 6 { tip } else { 0.0 })
+        cosy_rod(mut b, f, was, p, 0.021, santa.M_FUR, if k == 6 { pale } else { fur })
+        was = p
+    }
+}
+pub fn cabin_moving(c: u32, mut b: santa.Batch, l: Line, r: Ride) {
+    if c == OURS {
+        for k in 0..BAYS {
+            let a = cosy_swing(l, r, c, bay(k), k)
+            cosy_pendant(mut b, santa.v3(0.0, CEILING, bay(k)), a, COSY_SHADE)
+            for s in [1.0f32, -1.0] { for e in [1.0f32, -1.0] { cosy_tassel(mut b, santa.v3(1.330 * s, 2.232, bay(k) + 1.155 * e), a) } }
+        }
+        for z in [7.6f32, -8.2] { cosy_pendant(mut b, santa.v3(0.0, CEILING, z), cosy_swing(l, r, c, z, 9), COSY_SHADE) }
+        // The coffee keeps level when nothing else does.
+        let a = cosy_swing(l, r, c, bay(MY_BAY), 3)
+        b.put(santa.DRUM, santa.Frame.at(cosy_mug_at().add(santa.v3(0.0, 0.084, 0.0)), 0.0).roll(a.0 * 0.7).pitch(a.1 * 0.7), santa.v3(0.037, 0.0015, 0.037), 0.0, valley.M_COFFEE, COSY_COFFEE)
+        let f = cosy_stove_at()
+        let fire = cosy_fire(r.clock)
+        cosy_bit(mut b, f, santa.v3(0.0, 0.52, 0.222), santa.v3(0.165, 0.150, 0.010), 0.0, M_EMBER, santa.v3(1.0, 0.42, 0.10).scale(fire))
+        cosy_cat(mut b, r.clock)
+    }
+    if c == DINER {
+        for k in 0u32..5 {
+            let z = 2.2 - 2.0 * k.to_f32()
+            cosy_pendant(mut b, santa.v3(0.0, CEILING, z), cosy_swing(l, r, c, z, k), COSY_SHADE)
+        }
+    }
+}
+priv fn cosy_fire(t: f32) -> f32 { 0.92 + 0.10 * std.f32.sin(t * 9.0) * std.f32.sin(t * 5.3) + 0.06 * std.f32.sin(t * 17.0) }
+/// Steam from a cup, in the world: `f` is the car's frame.
+pub fn cabin_airs(mut b: santa.Batch, f: santa.Frame, c: u32, r: Ride) {
+    if c != OURS || r.within != OURS { return }
+    cosy_steam(mut b, f, cosy_mug_at().add(santa.v3(0.0, 0.095, 0.0)), 0.18, 0.030, r.clock, 5)
+    cosy_steam(mut b, f, cosy_stove_at().world(santa.v3(0.06, 0.98, 0.10)), 0.40, 0.060, r.clock, 5)
+}
+priv fn cosy_steam(mut b: santa.Batch, f: santa.Frame, p: santa.V3, tall: f32, wide: f32, clock: f32, n: u32) {
+    for k in 0..n {
+        let t = std.f32.rem_euclid(clock * 0.30 + k.to_f32() / n.to_f32(), 1.0)
+        let q = p.add(santa.v3(0.10 * tall * std.f32.sin(t * 5.0 + k.to_f32()), t * tall, 0.10 * tall * std.f32.cos(t * 4.0 + 2.0 * k.to_f32())))
+        let w = wide * (0.5 + 1.1 * t)
+        b.put(valley.PUFF, santa.Frame.at(f.world(q), 0.0), santa.v3(w, w * 1.7, k.to_f32() + 0.3), 0.30 * smooth(0.0, 0.2, t) * (1.0 - t), 0.0, santa.v3(1.0, 0.96, 0.90))
+    }
+}
+pub fn cabin_lamps(c: u32, r: Ride) -> Vec<Lamp> {
+    let k = cosy_glow(r)
+    let warm = santa.v3(1.0, 0.60, 0.28)
+    if c == OURS {
+        let out: Vec<Lamp> = [Lamp { p: santa.v3(-1.03, COSY_TOP + 0.24, bay(MY_BAY) + 0.235), reach: 2.4, hue: warm.scale(0.75 * k) }]
+        for z in [bay(1), bay(3), COSY_AFT - 0.4] { out.push(Lamp { p: santa.v3(0.0, CEILING - 0.42, z), reach: 5.0, hue: warm.scale(1.5 * k) }) }
+        out.push(Lamp { p: santa.v3(0.2, CEILING - 0.42, 7.2), reach: 4.6, hue: warm.scale(1.3 * k) })
+        out.push(Lamp { p: cosy_stove_at().world(santa.v3(0.0, 0.50, 0.42)), reach: 3.4, hue: santa.v3(1.0, 0.36, 0.08).scale(1.6 * cosy_fire(r.clock) * (0.35 + 0.65 * k)) })
+        return out
+    }
+    if c == DINER {
+        let out: Vec<Lamp> = []
+        for z in [5.0f32, 1.4, -2.2, -5.8] { out.push(Lamp { p: santa.v3(0.0, CEILING - 0.42, z), reach: 5.0, hue: warm.scale(1.6 * k) }) }
+        return out
+    }
+    []
+}
