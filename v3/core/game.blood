@@ -21,10 +21,12 @@ pub struct Strike {
     pub soon: f32
     pub hold: f32
 }
-/// Where the player looks from: his seat, his opera glasses, or right over the keys.
+/// Where we look from: behind Santa in his seat, wherever the film takes us, through opera glasses, or right over the keys.
 pub const FROM_SEAT: u32 = 0
-pub const GLASSES: u32 = 1
-pub const KEYS: u32 = 2
+pub const FILM: u32 = 1
+pub const GLASSES: u32 = 2
+pub const KEYS: u32 = 3
+pub const VIEWS: u32 = 4
 
 pub struct Game {
     pub tune: Tune
@@ -45,6 +47,14 @@ pub struct Game {
     pub half: f32
     /// Set by `peek`: a camera of its own, for looking at one thing.
     pub fixed: bool
+    /// The beginning and the end are filmed, unless the player would rather look for himself.
+    pub show: bool
+    /// It is a film just now, and which shot; 0 when it is not.
+    pub film: bool
+    cut: u32
+    /// Who plays, and since when.
+    pub who: u32
+    pub swapped: f32
     /// The player claps: pressed now, and how much of it shows.
     pub clapping: bool
     pub hands: f32
@@ -63,10 +73,10 @@ pub fn Game.new() -> Game {
     let me = eyes()
     Game {
         tune: Tune.new(), hall: Hall.new(), grand: piano(), man: Pianist.new(), at: 30.0, clock: 0.0, going: false, mood: Mood {}, view: FROM_SEAT, yaw: 0.0, nod: 0.0
-        eye: me, look: me.add(santa.v3(0.0, 0.0, 1.0)), half: 0.55, fixed: false, clapping: false, hands: 0.0, cues: [], strikes: [], loops: [0.0; 3], next: 0, beat: 0.0, cough: 9.0, sorry: 0.0, thanked: false
+        eye: me, look: me.add(santa.v3(0.0, 0.0, 1.0)), half: 0.55, fixed: false, show: true, film: false, cut: 0, who: DEER, swapped: -9.0, clapping: false, hands: 0.0, cues: [], strikes: [], loops: [0.0; 3], next: 0, beat: 0.0, cough: 9.0, sorry: 0.0, thanked: false
     }
 }
-/// The player's own eyes.
+/// The player's own eyes: Santa's.
 pub fn eyes() -> santa.V3 {
     let .Some(f) = seat(MY_ROW, MY_SEAT) else { return santa.v3(1.2, 1.9, -3.2) }
     f.world(santa.v3(0.0, EYES, 0.05))
@@ -78,6 +88,15 @@ pub fn Game.start(mut g: Game) {
     g.yaw = 0.0
     g.nod = 0.0
     g.thanked = false
+    g.show = true
+    g.cut = 0
+}
+/// Somebody else sits down to play, in the middle of a bar if need be.
+pub fn Game.swap(mut g: Game, who: u32) {
+    if who >= PLAYERS || who == g.who { return }
+    g.who = who
+    g.swapped = g.clock
+    g.cues.push(Cue { id: S_BENCH, gain: 0.5, rate: 1.3 })
 }
 pub fn Game.seek(mut g: Game, at: f32) {
     g.at = at
@@ -85,18 +104,24 @@ pub fn Game.seek(mut g: Game, at: f32) {
     g.strikes.clear()
 }
 /// Straight to the music.
-pub fn Game.skip(mut g: Game) { if g.at < -3.2 { g.seek(-3.2) } }
+pub fn Game.skip(mut g: Game) { if g.at < -3.2 { g.seek(-2.6) } }
 pub fn Game.closer(mut g: Game) {
-    g.view = (g.view + 1) % 3
+    // Out of the opening film first, to where he would be anyway.
+    if g.film && g.view != FILM { g.show = false } else { g.view = (g.view + 1) % VIEWS }
     g.yaw = 0.0
     g.nod = 0.0
     g.cues.push(Cue { id: S_SWITCH, gain: 0.25, rate: 1.0 })
 }
 pub fn Game.turn_head(mut g: Game, a: f32, b: f32) {
+    if g.film {
+        // Whoever takes hold of the picture gets it.
+        g.show = false
+        g.view = FROM_SEAT
+    }
     let k = g.half / 0.50
-    let most: f32 = if g.view == FROM_SEAT { 3.0 } else if g.view == GLASSES { 0.9 } else { 0.5 }
+    let most: f32 = if g.view == FROM_SEAT { 3.1 } else { 0.7 }
     g.yaw = std.f32.clamp(g.yaw + a * k, -most, most)
-    g.nod = std.f32.clamp(g.nod + b * k, if g.view == FROM_SEAT { -0.9 } else { -0.4 }, if g.view == FROM_SEAT { 1.35 } else { 0.5 })
+    g.nod = std.f32.clamp(g.nod + b * k, if g.view == FROM_SEAT { -0.55 } else { -0.4 }, if g.view == FROM_SEAT { 0.9 } else { 0.5 })
 }
 
 /// What the pianist does at this moment of the evening.
@@ -151,7 +176,6 @@ pub fn Game.update(mut g: Game, dt: f32) {
     if g.going { g.play() }
     g.camera(dt)
 }
-pub fn Game.beat_(g: Game) -> f32 { g.beat }
 /// The small sounds of a full house.
 priv fn Game.noises(mut g: Game, at: f32, dt: f32) {
     let was = at - dt
@@ -194,33 +218,50 @@ priv fn Game.camera(mut g: Game, dt: f32) {
         g.half = 0.62
         return
     }
-    // He gets up with everybody else.
-    let me = eyes().add(santa.v3(0.0, 0.48 * g.mood.stand, 0.0))
+    // Santa's head; he gets up with everybody else.
+    let me = eyes().add(santa.v3(0.0, 0.06 + 0.30 * g.mood.stand, 0.0))
     let there = g.man.focus(g.tune, g.at)
-    let who = if turn(g.at, g.clock).sat > 0.5 { there.add(santa.v3(0.20, 0.26, 0.0)) } else { santa.v3(2.2, 1.6, 2.2) }
+    g.film = g.view == FILM || g.show && filmed(g.at)
+    if g.film {
+        let s = shot(g.at, there, me)
+        let new = g.cut != s.id + 1
+        // Between two cuts it glides, however the hands jump.
+        let k = if new { 1.0 } else { santa.ease(3.0, dt) }
+        g.eye = g.eye.mix(s.eye, k)
+        g.look = g.look.mix(s.look, k)
+        g.half = s.half
+        g.cut = s.id + 1
+        return
+    }
+    let jump = g.cut != 0
+    g.cut = 0
     let from = me
-    let to = santa.v3(0.75, 1.72, 2.6)
-    let half: f32 = 0.47
+    let to = santa.v3(1.0, 1.25, 2.6)
+    let half: f32 = 0.50
     if g.view == GLASSES {
-        to = who
-        half = 0.104
-        // He leans over for a better look.
-        from = me.add(santa.v3(0.15, 0.16, 0.25))
+        from = me.add(santa.v3(0.5, 0.35, 0.8))
+        to = santa.v3(1.75, 1.32, 2.5)
+        half = 0.165
     } else if g.view == KEYS {
         // Over his right shoulder, where no seat is.
-        from = there.add(santa.v3(0.10, 0.44, -0.50))
-        to = there.add(santa.v3(0.02, 0.0, 0.03))
-        half = 0.40
+        from = there.add(santa.v3(0.06, 0.58, -0.70))
+        to = there.add(santa.v3(0.05, 0.0, 0.04))
+        half = 0.42
     }
-    let w = aim(from, to)
+    let w = aim(if g.view == FROM_SEAT { me.add(santa.v3(0.0, 0.62, 0.0)) } else { from }, to)
     let breath = if g.view == GLASSES { 0.0022 * std.f32.sin(g.clock * 1.3) } else { 0.0 }
     let yaw = w.0 + g.yaw + breath
-    let nod = std.f32.clamp(w.1 + g.nod + breath * 0.7, -1.45, 1.45)
+    let nod = std.f32.clamp(w.1 + g.nod + breath * 0.7, -1.2, 1.2)
     let way = santa.v3(std.f32.sin(yaw) * std.f32.cos(nod), std.f32.sin(nod), std.f32.cos(yaw) * std.f32.cos(nod))
+    if g.view == FROM_SEAT {
+        // Behind him and over his hat, wherever he is looked at from.
+        from = me.add(santa.v3(0.0, 0.66, 0.0)).sub(santa.v3(way.x, 0.0, way.z).unit(santa.v3(0.0, 0.0, 1.0)).scale(2.25)).sub(santa.v3(0.0, way.y * 1.3, 0.0))
+        from.y = std.f32.max(from.y, row_floor(1.0) + 1.0)
+    }
     let far = g.eye.sub(from).len()
-    let k = santa.ease(if far > 4.0 { 1.6 } else if g.view == KEYS { 3.0 } else { 7.0 }, dt)
+    let k = if jump { 1.0 } else { santa.ease(if far > 3.0 { 2.2 } else if g.view == KEYS { 3.0 } else { 8.0 }, dt) }
     let now = g.look.sub(g.eye).unit(way)
     g.eye = g.eye.mix(from, k)
-    g.look = g.eye.add(now.mix(way, santa.ease(if g.view == GLASSES { 5.0 } else { 9.0 }, dt)).unit(way))
-    g.half += (half - g.half) * santa.ease(5.0, dt)
+    g.look = g.eye.add(now.mix(way, if jump { 1.0 } else { santa.ease(if g.view == GLASSES { 5.0 } else { 9.0 }, dt) }).unit(way))
+    g.half += (half - g.half) * (if jump { 1.0 } else { santa.ease(5.0, dt) })
 }

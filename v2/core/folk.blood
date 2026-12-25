@@ -79,14 +79,20 @@ pub const COMET: Look = Look { coat: santa.V3 { x: 0.82, y: 0.50, z: 0.37 }, arm
 pub const REFEREE: Look = Look { coat: santa.V3 { x: 0.88, y: 0.88, z: 0.88 }, arms: santa.V3 { x: 0.04, y: 0.04, z: 0.05 }, legs: santa.V3 { x: 0.03, y: 0.03, z: 0.04 }, feet: santa.V3 { x: 0.02, y: 0.02, z: 0.02 }, hat: santa.V3 { x: 0.20, y: 0.10, z: 0.05 }, skin: santa.V3 { x: 0.86, y: 0.54, z: 0.41 }, head: 3 }
 
 /// `k` is their size: limbs are as thick as they are long.
-pub fn draw_folk(mut b: santa.Batch, p: Vec<santa.V3>, face: santa.V3, w: Look, k: f32) {
-    let spine = p[1].sub(p[0]).unit(santa.UP)
-    let hip = santa.Frame.along(p[0], spine, face)
-    let chest = santa.Frame.along(p[1], spine, face)
+pub fn folk_trunk(mut b: santa.Batch, hip: santa.Frame, chest: santa.Frame, w: Look, k: f32) {
     let bulk: f32 = if w.head == 1 || w.head == 2 { k * 1.18 } else { k }
     b.ball(hip, santa.v3(0.0, 0.06 * k, 0.0), santa.v3(0.23, 0.24, 0.19).scale(bulk), santa.M_FUR, if w.head == 1 { w.legs } else { w.coat })
     b.ball(chest, santa.v3(0.0, -0.06 * k, 0.0), santa.v3(0.27, 0.34, 0.20).scale(bulk), santa.M_FUR, w.coat)
-    let h = santa.Frame.along(p[2], p[2].sub(p[1]), face)
+    if w.head == 0 {
+        b.put(santa.RING, chest.moved(santa.v3(0.0, 0.26, 0.01).scale(k)).pitch(1.5707964), santa.v3(0.17, 0.17, 0.26).scale(k), 0.0, santa.M_FUR, w.hat)
+        b.limb(chest.world(santa.v3(0.10, 0.24, 0.17).scale(k)), chest.world(santa.v3(0.13, -0.08, 0.22).scale(k)), 0.045 * k, santa.M_FUR, w.hat)
+    } else if w.head == 1 {
+        b.put(santa.DRUM, hip.moved(santa.v3(0.0, 0.20, 0.0).scale(k)), santa.v3(0.27, 0.045, 0.23).scale(k), 0.0, santa.M_GOLD, santa.GOLD)
+    } else if w.head == 2 {
+        b.put(santa.DRUM, hip.moved(santa.v3(0.0, 0.12, 0.0).scale(k)), santa.v3(0.29, 0.10, 0.25).scale(k), 0.0, santa.M_PLAIN, w.hat)
+    }
+}
+pub fn folk_head(mut b: santa.Batch, h: santa.Frame, w: Look, k: f32) {
     b.ball(h, santa.ZERO, santa.v3(0.165, 0.19, 0.175).scale(k), santa.M_PLAIN, w.skin)
     b.ball(h, santa.v3(0.0, -0.03, 0.17).scale(k), santa.v3(0.03, 0.035, 0.04).scale(k), santa.M_PLAIN, if w.head == 2 { DARK } else { santa.v3(0.80, 0.34, 0.26) })
     for s in [-1.0f32, 1.0] { b.ball(h, santa.v3(s * 0.062, 0.03, 0.152).scale(k), santa.v3(0.020, 0.028, 0.02).scale(k), santa.M_PLAIN, DARK) }
@@ -94,20 +100,24 @@ pub fn draw_folk(mut b: santa.Batch, p: Vec<santa.V3>, face: santa.V3, w: Look, 
         b.ball(h, santa.v3(0.0, 0.075, -0.012).scale(k), santa.v3(0.182, 0.165, 0.19).scale(k), santa.M_FUR, w.hat)
         b.put(santa.RING, h.moved(santa.v3(0.0, 0.085, 0.0).scale(k)).pitch(1.5707964), santa.v3(0.195, 0.20, 0.13).scale(k), 0.0, santa.M_FUR, w.hat.scale(1.25))
         b.ball(h, santa.v3(0.0, 0.265, -0.02).scale(k), santa.v3(0.065, 0.065, 0.065).scale(k), santa.M_SNOW, santa.WHITE)
-        b.put(santa.RING, chest.moved(santa.v3(0.0, 0.26, 0.01).scale(k)).pitch(1.5707964), santa.v3(0.17, 0.17, 0.26).scale(k), 0.0, santa.M_FUR, w.hat)
-        b.limb(chest.world(santa.v3(0.10, 0.24, 0.17).scale(k)), chest.world(santa.v3(0.13, -0.08, 0.22).scale(k)), 0.045 * k, santa.M_FUR, w.hat)
     } else if w.head == 1 {
         b.ball(h, santa.v3(0.0, 0.02, -0.02).scale(k), santa.v3(0.178, 0.195, 0.178).scale(k), santa.M_PLAIN, w.hat)
         for s in [-1.0f32, 1.0] { b.put(santa.CONE, h.moved(santa.v3(s * 0.13, 0.20, 0.0).scale(k)).roll(-s * 0.5), santa.v3(0.04, 0.10, 0.04).scale(k), 0.0, santa.M_GOLD, santa.GOLD) }
-        b.put(santa.DRUM, hip.moved(santa.v3(0.0, 0.20, 0.0).scale(k)), santa.v3(0.27, 0.045, 0.23).scale(k), 0.0, santa.M_GOLD, santa.GOLD)
     } else if w.head == 2 {
         b.ball(h, santa.v3(0.0, 0.06, -0.04).scale(k), santa.v3(0.23, 0.24, 0.20).scale(k), santa.M_FUR, w.coat)
         b.ball(h, santa.v3(0.0, -0.15, 0.08).scale(k), santa.v3(0.17, 0.13, 0.13).scale(k), santa.M_FUR, w.coat)
         for s in [-1.0f32, 1.0] { b.put(santa.CONE, h.moved(santa.v3(s * 0.20, 0.22, 0.0).scale(k)).roll(-s * 0.8), santa.v3(0.045, 0.12, 0.045).scale(k), 0.0, santa.M_PLAIN, santa.v3(0.75, 0.70, 0.58)) }
-        b.put(santa.DRUM, hip.moved(santa.v3(0.0, 0.12, 0.0).scale(k)), santa.v3(0.29, 0.10, 0.25).scale(k), 0.0, santa.M_PLAIN, w.hat)
     } else {
         b.ball(h, santa.v3(0.0, 0.06, -0.03).scale(k), santa.v3(0.175, 0.16, 0.175).scale(k), santa.M_FUR, w.hat)
     }
+}
+pub fn draw_folk(mut b: santa.Batch, p: Vec<santa.V3>, face: santa.V3, w: Look, k: f32) {
+    let spine = p[1].sub(p[0]).unit(santa.UP)
+    let hip = santa.Frame.along(p[0], spine, face)
+    let chest = santa.Frame.along(p[1], spine, face)
+    let bulk: f32 = if w.head == 1 || w.head == 2 { k * 1.18 } else { k }
+    folk_trunk(mut b, hip, chest, w, k)
+    folk_head(mut b, santa.Frame.along(p[2], p[2].sub(p[1]), face), w, k)
     for q in [(3u64, 0.24f32), (5, -0.24)] {
         b.limb(chest.world(santa.v3(q.1, 0.13, 0.0).scale(k)), p[q.0], 0.075 * bulk, santa.M_FUR, w.arms)
         b.limb(p[q.0], p[q.0 + 1], 0.066 * bulk, santa.M_FUR, w.arms)

@@ -45,7 +45,7 @@ pub fn look(h: u64, turn: f32, nod: f32) {
     w.game.turn_head(turn, nod)
     std.hot.box_put<World>(h, move w)
 }
-/// 0: from the beginning, in his seat. 1: skip to the music. 2: closer, or back. 3: start clapping. 4: stop.
+/// 0: from the beginning, in his seat. 1: skip to the music. 2: closer, or back. 3: start clapping. 4: stop. 10 and on: who plays.
 @export("op_tell")
 pub fn tell(h: u64, what: u32) {
     let .Some(w) = std.hot.try_box_take<World>(h) else { return }
@@ -57,7 +57,8 @@ pub fn tell(h: u64, what: u32) {
         1 => w.game.skip()
         2 => w.game.closer()
         3 => w.game.clapping = true
-        _ => w.game.clapping = false
+        4 => w.game.clapping = false
+        _ => w.game.swap(what - 10)
     }
     std.hot.box_put<World>(h, move w)
 }
@@ -91,7 +92,7 @@ pub fn frame(h: u64, dt: f32, aspect: f32) needs { Page } {
     w.game.airs(mut w.batch)
     send(4, w.batch)
     Page.draw(w.game.lens(aspect))
-    Page.hud([w.game.at, opera.LENGTH, w.game.view.to_f32(), w.game.mood.clap, w.game.mood.glare, w.game.mood.house, if w.game.thanked { 1.0f32 } else { 0.0 }])
+    Page.hud([w.game.at, opera.LENGTH, w.game.view.to_f32(), w.game.mood.clap, w.game.mood.glare, w.game.mood.house, if w.game.thanked { 1.0f32 } else { 0.0 }, if w.game.film { 1.0 } else { 0.0 }, w.game.who.to_f32()])
     std.hot.box_put<World>(h, move w)
 }
 

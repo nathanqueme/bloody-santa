@@ -86,6 +86,26 @@ test "clapping in the middle of the music gets a look" {
     assert g.mood.glare < 0.01
 }
 
+test "the film never leaves the hall, and stands still for nobody" {
+    let g = Game.new()
+    g.going = true
+    g.start()
+    for k in 0u32..190 {
+        let t = -24.0 + 2.1 * k.to_f32()
+        if t > LENGTH + 29.0 { break }
+        let s = shot(t, g.man.focus(g.tune, t), eyes())
+        assert s.eye.y > 1.0 && s.eye.y < 10.0
+        assert s.eye.x.abs() < RADIUS && s.eye.z < 5.0 && s.eye.z > BEND - RADIUS
+        assert s.look.sub(s.eye).len() > 0.4
+    }
+    assert g.show
+    g.update(0.05)
+    assert g.film
+    g.turn_head(0.1, 0.0)
+    g.update(0.05)
+    assert !g.film
+}
+
 test "he walks in, sits down, and stays sitting while he plays" {
     assert turn(-14.0, 0.0).come < 0.01
     assert turn(-5.9, 0.0).bow > 0.9
@@ -102,7 +122,8 @@ test "the player can look all round, from every place, and nothing breaks" {
     g.start()
     g.skip()
     let b = santa.Batch.of(SHAPES)
-    for v in 0u32..3 {
+    for v in 0u32..VIEWS {
+        g.swap(v + 1)
         for k in 0u32..12 {
             g.turn_head(0.5, if k % 2 == 0 { 0.6 } else { -0.8 })
             run(mut g, 0.5)

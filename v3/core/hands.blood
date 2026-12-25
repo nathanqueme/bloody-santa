@@ -471,75 +471,42 @@ priv fn Pianist.tip(p: Pianist, list: u64, down: Vec<f32>, t: f32, rest: santa.V
 }
 
 // ---- what he looks like ----------------------------------------------------
-priv const SKIN: santa.V3 = santa.V3 { x: 0.60, y: 0.335, z: 0.225 }
-priv const BLUSH: santa.V3 = santa.V3 { x: 0.62, y: 0.215, z: 0.145 }
-priv const NAIL: santa.V3 = santa.V3 { x: 0.80, y: 0.50, z: 0.41 }
-priv const LINEN: santa.V3 = santa.V3 { x: 0.92, y: 0.90, z: 0.86 }
-priv const NIGHT: santa.V3 = santa.V3 { x: 0.013, y: 0.026, z: 0.095 }
-priv const SILK: santa.V3 = santa.V3 { x: 0.30, y: 0.018, z: 0.028 }
-priv const DUSK: santa.V3 = santa.V3 { x: 0.030, y: 0.030, z: 0.042 }
-priv const SILVER: santa.V3 = santa.V3 { x: 0.62, y: 0.61, z: 0.62 }
-priv const PLAIN: f32 = santa.M_PLAIN
 
-/// A bone with flesh on it: the thicker end runs out into the thinner.
-priv fn bone(mut b: santa.Batch, a: santa.V3, c: santa.V3, r0: f32, r1: f32, hue: santa.V3) {
-    b.limb(a, c, r1, M_SKIN, hue)
-    let l = c.sub(a).len()
-    b.put(santa.BALL, santa.Frame.along(a.mix(c, 0.22), c.sub(a), santa.UP), santa.v3(r0, l * 0.42 + r0 * 0.6, r0), 0.0, M_SKIN, hue)
-}
 /// A place in a hand, turned as `g` is.
 priv fn on(f: santa.Frame, g: santa.Frame, x: f32, y: f32, z: f32) -> santa.Frame { santa.Frame { p: f.world(santa.v3(x, y, z)), x: g.x, y: g.y, z: g.z } }
-/// A hand. `h.f` may be mirrored: points go through it, solids do not.
-pub fn draw_hand(mut b: santa.Batch, h: Hand, elbow: santa.V3, far: f32) {
-    let f = h.f
-    let near = far < 3.5
-    let s = way_of(h.hand)
-    // The same frame, right-handed.
-    let g = santa.Frame { p: f.p, x: f.x.scale(s), y: f.y, z: f.z }
-    // The palm: a rounded slab, and the bones of the hand fanning out over it.
-    b.put(santa.BOX, on(f, g, 0.001, -0.003, 0.058), santa.v3(0.0325, 0.0125, 0.034), 0.0122, M_SKIN, SKIN)
-    b.put(santa.BALL, on(f, g, 0.0, -0.001, 0.018), santa.v3(0.0285, 0.0165, 0.036), 0.0, M_SKIN, SKIN)
-    for i in 1u64..5 {
-        let r = ROOTS[i]
-        b.limb(on(f, g, r.x * 0.52, 0.0015, 0.014).p, on(f, g, r.x, r.y - 0.0035, r.z).p, 0.0112, M_SKIN, SKIN)
-        // Knuckles, and the web between two fingers.
-        b.put(santa.BALL, on(f, g, r.x, r.y - 0.0008, r.z), santa.v3(0.0100, 0.0096, 0.0112), 0.0, M_SKIN, SKIN.mix(BLUSH, 0.35))
-        if i > 1 {
-            let q = ROOTS[i - 1]
-            b.limb(on(f, g, q.x, q.y - 0.010, q.z + 0.006).p, on(f, g, r.x, r.y - 0.010, r.z + 0.006).p, 0.0068, M_SKIN, SKIN)
-        }
+/// What covers a hand: the back of it, the ends of the fingers, and the cuff.
+priv fn glove(kind: u32) -> (santa.V3, santa.V3, f32) {
+    match kind {
+        0 => (santa.v3(santa.FUR.x * SHADE.x, santa.FUR.y * SHADE.y, santa.FUR.z * SHADE.z).scale(1.35), santa.BOOT.scale(2.0), santa.M_PLAIN)
+        1 => (santa.RED, santa.RED, santa.M_FUR)
+        2 => (valley.dressed(3).hat, valley.dressed(3).hat, santa.M_FUR)
+        3 => (valley.YETI.coat, valley.YETI.feet, santa.M_PLAIN)
+        _ => (santa.GREEN, santa.GREEN, santa.M_FUR)
     }
-    // The heel of the hand, the ball of the thumb, and the skin from it to the first finger.
-    let thumb = h.finger(0)
-    b.put(santa.BALL, on(f, g, 0.024, -0.008, 0.038), santa.v3(0.0125, 0.0135, 0.036), 0.0, M_SKIN, SKIN)
-    b.put(santa.BALL, santa.Frame.along(f.world(thumb[0].mix(thumb[1], 0.45)), f.world(thumb[1]).sub(f.world(thumb[0])), f.y), santa.v3(0.0158, 0.034, 0.0148), 0.0, M_SKIN, SKIN)
-    b.limb(f.world(thumb[0].mix(thumb[1], 0.72)), on(f, g, -0.022, -0.004, 0.070).p, 0.0088, M_SKIN, SKIN)
-    b.limb(f.world(thumb[0].mix(thumb[1], 0.42)), on(f, g, -0.018, -0.004, 0.052).p, 0.0118, M_SKIN, SKIN)
+}
+/// A soft round paw with five short round fingers. `h.f` may be mirrored: points go through it, solids do not.
+pub fn draw_hand(mut b: santa.Batch, h: Hand, elbow: santa.V3, kind: u32) {
+    let f = h.f
+    let s = way_of(h.hand)
+    let g = santa.Frame { p: f.p, x: f.x.scale(s), y: f.y, z: f.z }
+    let c = glove(kind)
+    b.put(santa.BALL, on(f, g, 0.001, 0.004, 0.046), santa.v3(0.047, 0.027, 0.056), 0.0, santa.M_FUR, c.0)
     for i in 0u64..5 {
         let j = h.finger(i)
-        let q: [santa.V3; 4] = [f.world(j[0]), f.world(j[1]), f.world(j[2]), f.world(j[3])]
-        let r = THICK[i]
-        let tint = SKIN.mix(BLUSH, 0.30)
-        bone(mut b, q[0], q[1], r * 1.18, r * 1.04, SKIN)
-        bone(mut b, q[1], q[2], r * 1.07, r * 0.98, SKIN)
-        b.limb(q[2], q[3], r * 0.97, M_SKIN, SKIN.mix(BLUSH, 0.12))
-        if !near { continue }
-        // Joints, the pad, the nail.
-        for k in 1u64..3 {
-            b.put(santa.BALL, santa.Frame.along(q[k], q[k + 1].sub(q[k - 1]), f.y), santa.v3(r * 1.05, r * 1.30, r * 1.05), 0.0, M_SKIN, tint)
-        }
-        let back = if i == 0 { f.y.scale(0.75).add(f.x.scale(-0.65)) } else { f.y.scale(0.8).add(f.z.scale(0.6)) }
-        let e = santa.Frame.along(q[3], q[3].sub(q[2]), back)
-        b.put(santa.BALL, e.moved(santa.v3(0.0, -r * 0.10, -r * 0.10)), santa.v3(r * 0.99, r * 1.25, r * 0.98), 0.0, M_SKIN, tint)
-        b.put(santa.BOX, e.moved(santa.v3(0.0, r * 0.10, r * 0.76)).pitch(-0.10), santa.v3(r * 0.66, r * 0.78, r * 0.20), r * 0.19, M_IVORY, NAIL)
+        // As fat as a key is wide, and round all over.
+        let r: f32 = if i == 0 { 0.0125 } else if i == 4 { 0.0105 } else { 0.0115 }
+        let fat = r - THICK[i]
+        let tip = f.world(j[3]).add(santa.UP.scale(fat))
+        let mid = f.world(j[1].mix(j[2], 0.45))
+        let root = f.world(santa.v3(j[0].x * 0.9, j[0].y - 0.003, j[0].z - 0.012))
+        b.limb(root, mid, r * 1.08, santa.M_FUR, c.0)
+        b.limb(mid, tip, r * 1.02, santa.M_FUR, c.0)
+        b.put(santa.BALL, santa.Frame.along(tip, tip.sub(mid), f.y), santa.v3(r * 1.12, r * 1.25, r * 1.12), 0.0, c.2, c.1)
     }
-    // The wrist, the cuff with its gold link.
-    let c = santa.Frame.along(f.p, elbow.sub(f.p), f.y)
-    b.put(santa.PILL, c.moved(santa.v3(0.0, 0.010, -0.002)), santa.v3(0.0245, 0.055, 0.0185), 0.0185, M_SKIN, SKIN)
-    b.put(santa.DRUM, c.moved(santa.v3(0.0, 0.048, 0.0)), santa.v3(0.0345, 0.016, 0.0300), 0.0, PLAIN, LINEN)
-    b.put(santa.RING, c.moved(santa.v3(0.0, 0.033, 0.0)).pitch(1.5707964), santa.v3(0.0365, 0.0320, 0.018), 0.0, PLAIN, LINEN)
-    b.ball(c, santa.v3(0.0, 0.046, 0.031), santa.v3(0.0045, 0.0045, 0.004), santa.M_GOLD, GILT)
+    let e = santa.Frame.along(f.p, elbow.sub(f.p), f.y)
+    b.put(santa.BALL, e.moved(santa.v3(0.0, 0.018, 0.0)), santa.v3(0.050, 0.026, 0.046), 0.0, santa.M_SNOW, santa.WHITE)
 }
+
 /// Two bones from `a` to `c`: where the joint between them is.
 priv fn hinge(a: santa.V3, c: santa.V3, l0: f32, l1: f32, pole: santa.V3) -> santa.V3 {
     let d = c.sub(a)
@@ -660,156 +627,51 @@ priv fn Body.idle(o: Body, hand: u32) -> Hand {
     Hand { hand, f: blend(hand, blend(hand, side, bent, o.bow), knee, o.sat), tips }
 }
 
-/// Draws him. `far` is how far away the eye is.
-pub fn Pianist.draw(p: Pianist, mut b: santa.Batch, tune: Tune, t: Turn, far: f32) {
+/// Draws whoever plays tonight. `kind` is one of the first `PLAYERS` of the cast.
+pub fn Pianist.draw(p: Pianist, mut b: santa.Batch, tune: Tune, t: Turn, kind: u32) {
     let o = p.body(t)
-    let was = p.body(Turn { at: t.at - 0.14, ..t })
     let keys = p.hands(tune.keys(t.at), t.at)
-    draw_legs(mut b, o, tune.pedal(t.at))
-    draw_coat(mut b, o, was)
-    draw_head(mut b, o, was, t, far)
+    let q = build(kind)
+    let small = kind == ELF || kind == KID
+    // Shorter legs than the body was made for: the hips are lower while he walks, and higher on the bench.
+    let tall = 0.80 * q.k + 0.12
+    let less = 0.895 - tall
+    let hips = santa.Frame { p: o.hips.p.sub(santa.UP.scale(less * (1.0 - o.sat))).add(santa.UP.scale((q.lift - 0.085 + if small { 0.05f32 } else { 0.0 }) * o.sat)).sub(o.hips.z.scale(if kind == SANTA || kind == DEER { 0.05 * o.sat } else { 0.0 })), ..o.hips }
+    let chest = santa.Frame { p: hips.p.add(o.chest.y.mix(o.hips.y, 0.4).unit(santa.UP).scale(q.torso * q.k)), ..o.chest }
+    let head = santa.Frame { p: chest.p.add(chest.y.mix(santa.UP, 0.5).unit(santa.UP).scale(q.neck * q.k * 1.04)).add(chest.z.scale(if kind == DEER { 0.09 } else { 0.02 })), ..o.head }
+    // On the beat the head goes along.
+    let d = Doll { kind, dress: if kind == KID { 3 } else { 0 }, red_nose: true, level: 0, hips, chest, head, elbows: [santa.ZERO; 2], hands: [santa.ZERO; 2], knees: [santa.ZERO; 2], feet: [santa.ZERO; 2], plays: true }
+    let wide = q.shoulder.x * q.k
     for hand in 0u32..2 {
+        let i = hand.to_u64()
         let s = way_of(hand)
         let h = o.idle(hand)
+        // At his side means beside his belly, whatever its size; and no lower than his arms are long.
+        let out = santa.v3((wide + 0.10 - 0.175) * s * (1.0 - o.sat) * (1.0 - 0.4 * o.bow), 0.0, 0.0)
+        h.f.p = h.f.p.add(o.hips.x.scale(out.x)).sub(santa.UP.scale(less * (1.0 - o.sat))).add(o.hips.z.scale(if hand == 1 { o.bow * (if kind == SANTA { 0.14f32 } else { 0.06 }) } else { 0.0 }))
         if o.play > 0.0 {
-            let q = keys[hand.to_u64()]
-            let f = blend(hand, h.f, q.f, o.play)
+            let k = keys[i]
+            let f = blend(hand, h.f, k.f, o.play)
             f.p = f.p.add(santa.v3(0.0, 0.40 * o.play * (1.0 - o.play), 0.0))
-            for i in 0u64..5 { h.tips[i] = h.tips[i].mix(q.tips[i], o.play) }
+            for n in 0u64..5 { h.tips[n] = h.tips[n].mix(k.tips[n], o.play) }
             h.f = f
         }
-        // The shoulder gives when the hand is far away.
-        let root = o.chest.world(santa.v3(0.175 * s, 0.135, 0.0))
-        let d = h.f.p.sub(root)
-        root = root.add(d.unit(santa.UP).scale(std.f32.max(0.0, d.len() - 0.565)))
-        let pole = o.hips.x.scale(s * (0.35 + 0.35 * o.play)).sub(o.hips.z.scale(0.55)).sub(santa.UP.scale(0.75))
-        let elbow = hinge(root, h.f.p, 0.300, 0.270, pole)
-        draw_hand(mut b, h, elbow, far)
-        let cuff = h.f.p.mix(elbow, 0.38)
-        b.ball(santa.Frame.along(root, elbow.sub(root), o.hips.z), santa.v3(0.0, 0.02, 0.0), santa.v3(0.064, 0.095, 0.064), M_VELVET, NIGHT)
-        b.limb(root, elbow, 0.052, M_VELVET, NIGHT)
-        b.limb(elbow, cuff, 0.0405, M_VELVET, NIGHT)
-        b.put(santa.BALL, santa.Frame.along(elbow.mix(cuff, 0.22), cuff.sub(elbow), santa.UP), santa.v3(0.052, 0.105, 0.052), 0.0, M_VELVET, NIGHT)
-        // A turned-back cuff of dark red silk.
-        let e = santa.Frame.along(h.f.p.mix(elbow, 0.245), elbow.sub(h.f.p), h.f.y)
-        b.put(santa.DRUM, e, santa.v3(0.0455, 0.020, 0.0430), 0.0, M_VELVET, SILK)
-        for k in [-0.010f32, 0.010] { b.ball(e, santa.v3(0.030 * s, k, 0.034), santa.v3(0.005, 0.005, 0.004), santa.M_GOLD, GILT) }
+        let root = chest.world(santa.v3(q.shoulder.x * s, q.shoulder.y, q.shoulder.z).scale(q.k))
+        let far = h.f.p.sub(root).len()
+        let long = std.f32.max(0.255, far * 0.515)
+        let elbow = hinge(root, h.f.p, long, long, o.hips.x.scale(s * (0.55 + 0.35 * o.play)).sub(o.hips.z.scale(0.35)).sub(santa.UP.scale(0.75)))
+        d.elbows[i] = elbow
+        d.hands[i] = h.f.p.mix(elbow, 0.10)
+        draw_hand(mut b, h, elbow, kind)
+        // Feet: on the pedal if they reach it, and swinging in the air if not.
+        let hip = hips.world(santa.v3(q.hip * q.k * s, -0.03, 0.0))
+        let foot = if hand == 0 { o.left } else { o.right }
+        let step = santa.v3(santa.mixf(hip.x, foot.x, tall / 0.895), foot.y, santa.mixf(hip.z, foot.z, tall / 0.895))
+        let hang = hip.add(hips.z.scale(0.27 + 0.05 * std.f32.sin(t.clock * 2.6 + 1.5 * s))).sub(santa.UP.scale(0.30)).add(hips.x.scale(0.01 * s))
+        d.feet[i] = step.mix(if small { hang } else { foot }, o.sat)
+        let leg = std.f32.max(0.20, d.feet[i].sub(hip).len() * 0.53)
+        d.knees[i] = hinge(hip, d.feet[i], leg, leg, hips.z.add(santa.UP.scale(0.55 * o.sat)))
     }
-}
-priv fn draw_legs(mut b: santa.Batch, o: Body, pedal: f32) {
-    for q in [(1.0f32, o.left), (-1.0, o.right)] {
-        let hip = o.hips.world(santa.v3(0.090 * q.0, -0.01, 0.01))
-        let knee = hinge(hip, q.1, 0.44, 0.43, o.hips.z.add(santa.UP.scale(0.55 * o.sat)).add(o.hips.x.scale(q.0 * 0.10)))
-        b.limb(hip, knee, 0.073, M_WOOL, DUSK)
-        b.limb(knee, q.1, 0.052, M_WOOL, DUSK)
-        // The right heel stays on the floor and the toes on the pedal.
-        let toe = santa.Frame.along(q.1, santa.UP, o.hips.z).pitch(if q.0 < 0.0 { o.sat * (0.36 - 0.12 * pedal) } else { 0.0 })
-        b.ball(toe, santa.v3(0.0, -0.028, 0.055), santa.v3(0.047, 0.040, 0.125), M_LACQUER, BLACK)
-        b.put(santa.BOX, toe.moved(santa.v3(0.0, -0.052, -0.035)), santa.v3(0.036, 0.018, 0.034), 0.006, M_LACQUER, BLACK)
-        b.put(santa.BOX, toe.moved(santa.v3(0.0, 0.004, 0.072)).pitch(-0.35), santa.v3(0.022, 0.005, 0.016), 0.003, santa.M_GOLD, GILT)
-    }
-}
-priv fn draw_coat(mut b: santa.Batch, o: Body, was: Body) {
-    let c = o.chest
-    let g = o.hips
-    // Waist, back and shoulders.
-    b.ball(g, santa.v3(0.0, 0.035, -0.005), santa.v3(0.165, 0.130, 0.135), M_WOOL, DUSK)
-    b.ball(santa.Frame.along(g.p.mix(c.p, 0.62), c.p.sub(g.p), g.z), santa.ZERO, santa.v3(0.168, 0.185, 0.128), M_VELVET, NIGHT)
-    b.ball(c, santa.v3(0.0, 0.030, -0.008), santa.v3(0.196, 0.205, 0.138), M_VELVET, NIGHT)
-    b.put(santa.PILL, c.moved(santa.v3(0.0, 0.135, -0.012)).roll(1.5707964), santa.v3(0.066, 0.205, 0.076), 0.066, M_VELVET, NIGHT)
-    // Waistcoat, shirt, lapels, buttons.
-    b.ball(c, santa.v3(0.0, -0.045, 0.026), santa.v3(0.128, 0.200, 0.120), M_VELVET, SILK)
-    b.ball(c, santa.v3(0.0, 0.080, 0.040), santa.v3(0.075, 0.140, 0.100), PLAIN, LINEN)
-    for s in [1.0f32, -1.0] {
-        b.put(santa.BALL, c.moved(santa.v3(0.088 * s, 0.065, 0.098)).roll(s * 0.30).spin(-s * 0.55), santa.v3(0.036, 0.135, 0.018), 0.0, M_VELVET, SILK.mix(NIGHT, 0.35))
-        for k in 0u32..3 { b.ball(c, santa.v3(0.026 * s, -0.05 - 0.052 * k.to_f32(), 0.144 - 0.004 * k.to_f32()), santa.v3(0.0075, 0.0075, 0.005), santa.M_GOLD, GILT) }
-    }
-    // The cravat, in three folds, under a high collar.
-    let n = c.moved(santa.v3(0.0, 0.222, 0.012))
-    b.put(santa.DRUM, n, santa.v3(0.062, 0.040, 0.064), 0.0, PLAIN, LINEN)
-    b.put(santa.RING, c.moved(santa.v3(0.0, 0.205, -0.004)).pitch(1.75), santa.v3(0.090, 0.090, 0.110), 0.0, M_VELVET, NIGHT.scale(1.3))
-    for q in [(0.026f32, -0.5f32), (-0.026, 0.5)] { b.put(santa.BALL, n.moved(santa.v3(q.0, -0.028, 0.072)).roll(q.1 + 1.57), santa.v3(0.018, 0.036, 0.016), 0.0, PLAIN, LINEN) }
-    b.ball(n, santa.v3(0.0, -0.070, 0.082), santa.v3(0.026, 0.050, 0.018), PLAIN, LINEN)
-    // Holly in the buttonhole.
-    let v = c.moved(santa.v3(0.105, 0.105, 0.122)).spin(0.4)
-    for a in [0.9f32, -0.7, 0.1] { b.ball(v.roll(a), santa.v3(0.0, 0.026, 0.0), santa.v3(0.013, 0.028, 0.004), M_LACQUER, santa.v3(0.02, 0.22, 0.05)) }
-    for q in [(0.0f32, 0.0f32), (0.011, 0.006), (-0.008, 0.010)] { b.ball(v, santa.v3(q.0, q.1, 0.010), santa.v3(0.0075, 0.0075, 0.0075), M_LACQUER, santa.v3(0.75, 0.02, 0.03)) }
-    // Two tails: down his back, over the edge of the bench, and swinging after him.
-    let d = was.hips.p.sub(g.p)
-    let lag = santa.v3(d.dot(g.x), 0.0, d.dot(g.z)).scale(0.9)
-    let flick = 4.0 * o.sat * (1.0 - o.sat)
-    for s in [1.0f32, -1.0] {
-        let a = g.world(santa.v3(0.060 * s, 0.13, -0.088 - 0.10 * o.bow))
-        let m = g.world(santa.v3(0.070 * s, santa.mixf(-0.16, -0.055, o.sat) + 0.10 * flick, santa.mixf(-0.145, -0.165, o.sat) - 0.14 * flick))
-        let e = g.world(santa.v3(0.074 * s, santa.mixf(-0.34, -0.105, o.sat) + 0.17 * flick, santa.mixf(-0.160, -0.222, o.sat) - 0.22 * flick).add(lag.scale(0.6)))
-        let z = g.world(santa.v3(0.066 * s, santa.mixf(-0.54, -0.37, o.sat) + 0.22 * flick, santa.mixf(-0.170, -0.236, o.sat) - 0.26 * flick).add(lag))
-        for q in [(a, m, 0.068f32), (m, e, 0.070), (e, z, 0.062)] {
-            let r = q.1.sub(q.0)
-            b.put(santa.BOX, santa.Frame.along(q.0.mix(q.1, 0.5), r, g.z), santa.v3(q.2, r.len() * 0.5 + 0.012, 0.015), 0.0145, M_VELVET, NIGHT)
-        }
-        b.ball(g, santa.v3(0.045 * s, 0.13, -0.135), santa.v3(0.010, 0.010, 0.006), santa.M_GOLD, GILT)
-    }
-}
-priv fn draw_head(mut b: santa.Batch, o: Body, was: Body, t: Turn, far: f32) {
-    let h = o.head
-    b.limb(o.chest.world(santa.v3(0.0, 0.20, 0.0)), h.world(santa.v3(0.0, -0.05, -0.02)), 0.052, M_SKIN, SKIN)
-    // A big square skull, a strong jaw, round warm cheeks.
-    b.ball(h, santa.v3(0.0, 0.030, -0.004), santa.v3(0.104, 0.112, 0.112), M_SKIN, SKIN)
-    b.ball(h, santa.v3(0.0, -0.048, 0.016), santa.v3(0.088, 0.074, 0.088), M_SKIN, SKIN)
-    b.ball(h, santa.v3(0.0, -0.092, 0.064), santa.v3(0.036, 0.026, 0.028), M_SKIN, SKIN)
-    b.ball(h, santa.v3(0.0, -0.014, 0.112), santa.v3(0.026, 0.024, 0.027), M_SKIN, SKIN.mix(BLUSH, 0.75))
-    b.ball(h, santa.v3(0.0, 0.012, 0.102), santa.v3(0.015, 0.034, 0.018), M_SKIN, SKIN)
-    let smile = o.glad + 0.25 * o.loud
-    for s in [1.0f32, -1.0] {
-        b.ball(h, santa.v3(0.056 * s, -0.032 + 0.006 * smile, 0.072), santa.v3(0.032, 0.026 + 0.004 * smile, 0.026), M_SKIN, SKIN.mix(santa.v3(0.72, 0.13, 0.09), 0.55))
-        b.ball(h, santa.v3(0.102 * s, -0.005, -0.012), santa.v3(0.014, 0.028, 0.020), M_SKIN, SKIN.mix(BLUSH, 0.5))
-        // Eyes: large, dark and lively.
-        let e = h.moved(santa.v3(0.038 * s, 0.026, 0.088))
-        b.ball(e, santa.ZERO, santa.v3(0.0265, 0.0310, 0.0210), M_IVORY, santa.v3(1.0, 0.98, 0.95))
-        let look = santa.v3(0.003 * std.f32.sin(t.clock * 0.7) - 0.003 * s, -0.005 * o.play, 0.0135)
-        b.ball(e, look, santa.v3(0.0158, 0.0178, 0.0088), M_LACQUER, santa.v3(0.16, 0.075, 0.030))
-        b.ball(e, look.add(santa.v3(0.0, 0.0, 0.0035)), santa.v3(0.0092, 0.0104, 0.0062), M_LACQUER, santa.v3(0.006, 0.005, 0.005))
-        b.ball(e, look.add(santa.v3(0.0055, 0.0070, 0.0070)), santa.v3(0.0040, 0.0040, 0.0026), santa.M_GLOW, santa.v3(0.5, 0.5, 0.5))
-        // The lid comes down over the ball from above.
-        b.ball(e, santa.v3(0.0, santa.mixf(0.0036, 0.0290, o.open), santa.mixf(0.0045, -0.0010, o.open)), santa.v3(0.0285, santa.mixf(0.0310, 0.0085, o.open), 0.0222), M_SKIN, SKIN.mix(BLUSH, 0.35))
-        // Brows as thick as moustaches: up in the middle when he is moved, down when it thunders.
-        let storm = o.loud * o.play
-        b.put(santa.BALL, h.moved(santa.v3(0.041 * s, 0.078 + 0.014 * o.glad - 0.010 * storm, 0.098)).roll(s * (1.57 + 0.03 * o.glad - 0.36 * storm)), santa.v3(0.0125, 0.034, 0.0125), 0.0, M_HAIR, SILVER.scale(0.62))
-    }
-    // The mouth: a smile from cheek to cheek, and a laugh when he is carried away.
-    let was_ = santa.ZERO
-    for k in 0u32..9 {
-        let a = (k.to_f32() - 4.0) * 0.25
-        let q = santa.v3(0.046 * a, -0.071 + 0.024 * a * a * (0.35 + 0.65 * smile), 0.0)
-        let u = q.x / 0.088
-        let v = (q.y + 0.048) / 0.074
-        q.z = 0.0165 + 0.088 * std.f32.sqrt(1.0 - u * u - v * v)
-        let w = h.world(q)
-        if k > 0 { b.limb(was_, w, 0.0038 + 0.0012 * (1.0 - a * a), M_SKIN, santa.v3(0.30, 0.05, 0.045)) }
-        was_ = w
-    }
-    let laugh = 0.5 * o.glad + 0.8 * o.loud * o.play
-    b.ball(h, santa.v3(0.0, -0.0715 - 0.004 * laugh, 0.0945), santa.v3(0.026, 0.003 + 0.011 * laugh, 0.0095), M_SKIN, santa.v3(0.16, 0.018, 0.02))
-    b.ball(h, santa.v3(0.0, -0.0665, 0.0975), santa.v3(0.021, 0.0045 * std.f32.min(1.0, laugh), 0.0075), M_IVORY, santa.WHITE)
-    // The mane: a cap, and locks that stand off it every way and follow late.
-    b.ball(h, santa.v3(0.0, 0.050, -0.030), santa.v3(0.114, 0.116, 0.108), M_HAIR, SILVER)
-    let d = was.head.p.sub(h.p).scale(0.9)
-    let lag = santa.v3(std.f32.clamp(d.dot(h.x), -0.05, 0.05), std.f32.clamp(d.dot(h.y), -0.05, 0.05), std.f32.clamp(d.dot(h.z), -0.05, 0.05))
-    let n: u32 = if far < 9.0 { 74 } else { 40 }
-    for i in 0..n {
-        // Spread evenly over a ball, less the face.
-        let y = 1.0 - 1.55 * (i.to_f32() + 0.5) / n.to_f32()
-        let a = std.f32.rem_euclid(2.3999632 * i.to_f32(), 6.2831853)
-        let r = std.f32.sqrt(1.0 - y * y)
-        let q = santa.v3(r * std.f32.sin(a), y, r * std.f32.cos(a))
-        if (q.z > 0.40 - 0.10 * q.y && q.y < 0.72) || (q.z > 0.15 && q.y < 0.05 && q.x.abs() < 0.8) { continue }
-        let base = santa.v3(q.x * 0.106, 0.045 + q.y * 0.108, -0.024 + q.z * 0.104)
-        let wild = santa.v3(rnd(i, 21) - 0.5, rnd(i, 22) - 0.35, rnd(i, 23) - 0.75)
-        // Swept back and out, the low ones hanging.
-        let out = q.scale(0.75).add(wild.scale(0.75)).add(santa.v3(q.x * 0.35, if q.y < 0.1 { -0.75 } else { 0.12 }, -0.45)).unit(santa.UP)
-        let w0 = h.world(base)
-        let w1 = h.world(base.add(out.scale(0.063 + 0.045 * rnd(i, 24))).add(lag.scale(1.2 + rnd(i, 25))))
-        b.put(santa.BALL, santa.Frame.along(w0.mix(w1, 0.42), w1.sub(w0), h.world(q).sub(h.p)), santa.v3(0.027 + 0.009 * rnd(i, 26), w1.sub(w0).len() * 0.62 + 0.012, 0.019), 0.0, M_HAIR, SILVER.scale(0.78 + 0.45 * rnd(i, 27)))
-    }
-    for s in [1.0f32, -1.0] { b.put(santa.BALL, h.moved(santa.v3(0.095 * s, -0.030, 0.022)).roll(s * 0.12), santa.v3(0.015, 0.046, 0.022), 0.0, M_HAIR, SILVER.scale(0.9)) }
+    let work = santa.Batch.of(santa.SHAPES)
+    draw_doll(mut b, mut work, d)
 }

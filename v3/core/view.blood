@@ -30,7 +30,7 @@ pub fn Game.scenery(g: Game, mut b: santa.Batch) {
 pub fn Game.shades(g: Game, mut b: santa.Batch) {
     for k in g.grand { b.put(k.shape, k.f, k.half, k.bevel, k.mat, k.hue) }
 }
-/// The pianist, the keys, and the player's own hands.
+/// The pianist and the keys.
 pub fn Game.actors(g: Game, mut b: santa.Batch) {
     let k = keyboard().p
     let far = g.eye.sub(k).len() * std.f32.min(1.0, g.half * 1.7)
@@ -38,13 +38,25 @@ pub fn Game.actors(g: Game, mut b: santa.Batch) {
         draw_action(mut b, g.tune.keys(g.at), g.tune.pedal(g.at), far)
         // Behind the door he is nobody's business.
         let t = turn(g.at, g.clock)
-        if t.come > 0.001 { g.man.draw(mut b, g.tune, t, far) }
+        if t.come > 0.001 { g.man.draw(mut b, g.tune, t, g.who) }
     }
-    if g.hands > 0.02 && g.view == FROM_SEAT { draw_mine(mut b, santa.Frame.along(g.eye, santa.UP, g.look.sub(g.eye)), g.hands, g.beat_()) }
 }
-pub fn Game.crowd(g: Game, mut b: santa.Batch) { draw_crowd(mut b, g.mood, g.eye, g.look.sub(g.eye).unit(santa.UP)) }
-/// Dust in the light over the piano.
+pub fn Game.crowd(g: Game, mut b: santa.Batch) {
+    // When Santa himself plays, a reindeer keeps his seat.
+    draw_crowd(mut b, g.mood, g.eye, g.look.sub(g.eye).unit(santa.UP), g.half, if g.who == SANTA { DEER } else { SANTA }, g.hands)
+}
+/// Dust in the light over the piano, and the snow a new pianist arrives in.
 pub fn Game.airs(g: Game, mut b: santa.Batch) {
+    let new = g.clock - g.swapped
+    if new < 1.6 {
+        let o = g.man.body(turn(g.at, g.clock)).chest.p
+        for i in 0u32..46 {
+            let a = 6.2831855 * rnd(i, 5)
+            let r = 0.15 + (0.35 + 0.75 * rnd(i, 6)) * smooth(-0.6, 1.0, new)
+            let p = o.add(santa.v3(std.f32.cos(a) * r, 1.1 * (rnd(i, 7) - 0.45) + 0.25 * new, std.f32.sin(a) * r))
+            b.put(valley.PUFF, santa.Frame.at(p, 0.0), santa.v3(0.075, 0.075, 0.0).scale(0.6 + 0.8 * rnd(i, 8) + 0.5 * new), 0.6 * (1.0 - smooth(0.1, 1.6, new)), 1.0, santa.v3(0.95, 0.97, 1.0))
+        }
+    }
     for i in 0u32..90 {
         let p = santa.v3(-2.6 + 5.6 * rnd(i, 1) + 0.3 * std.f32.sin(g.clock * 0.11 + i.to_f32()), 0.9 + std.f32.rem_euclid(4.8 * rnd(i, 2) - g.clock * 0.02, 4.8), 0.4 + 4.0 * rnd(i, 3) + 0.3 * std.f32.cos(g.clock * 0.09 + i.to_f32() * 2.0))
         if p.sub(g.eye).len() < 1.2 { continue }
@@ -67,7 +79,7 @@ pub fn Game.lens(g: Game, aspect: f32) -> Vec<f32> {
     let fwd = g.look.sub(g.eye).unit(santa.v3(0.0, 0.0, 1.0))
     let right = fwd.cross(santa.UP).unit(santa.v3(1.0, 0.0, 0.0))
     let up = right.cross(fwd)
-    let half = g.half * if aspect < 1.0 && g.view != KEYS { santa.mixf(1.0, 1.35, smooth(0.1, 0.5, g.half)) } else { 1.0 }
+    let half = g.half * if aspect < 1.0 && (g.view != KEYS || g.film) { santa.mixf(1.0, 1.35, smooth(0.1, 0.5, g.half)) } else { 1.0 }
     let out: Vec<f32> = []
     for x in glass(g.eye, g.look, half, aspect, 0.05, 90.0) { out.push(x) }
     for x in glass(SPOT, santa.v3(0.9, 1.1, 2.6), 0.30, 1.0, 5.0, 20.0) { out.push(x) }

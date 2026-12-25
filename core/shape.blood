@@ -147,22 +147,20 @@ pub fn Game.scenery(g: Game, mut b: Batch, moving: bool) {
     }
 }
 
-priv const SKIN: V3 = V3 { x: 0.86, y: 0.52, z: 0.39 }
-priv const BOOT: V3 = V3 { x: 0.02, y: 0.018, z: 0.018 }
-priv const FUR: V3 = V3 { x: 0.36, y: 0.19, z: 0.095 }
-priv const PALE: V3 = V3 { x: 0.72, y: 0.58, z: 0.43 }
-priv const HORN: V3 = V3 { x: 0.50, y: 0.35, z: 0.21 }
+pub const SKIN: V3 = V3 { x: 0.86, y: 0.52, z: 0.39 }
+pub const BOOT: V3 = V3 { x: 0.02, y: 0.018, z: 0.018 }
+pub const FUR: V3 = V3 { x: 0.36, y: 0.19, z: 0.095 }
+pub const PALE: V3 = V3 { x: 0.72, y: 0.58, z: 0.43 }
+pub const HORN: V3 = V3 { x: 0.50, y: 0.35, z: 0.21 }
 
-pub fn draw_santa(mut b: Batch, p: Vec<V3>, face: V3) {
-    let spine = p[CHEST].sub(p[HIPS]).unit(UP)
-    let hip = Frame.along(p[HIPS], spine, face)
-    let chest = Frame.along(p[CHEST], spine, face)
-    b.ball(hip, v3(0.0, 0.10, 0.05), v3(0.43, 0.40, 0.42), M_FUR, RED)
-    b.ball(chest, v3(0.0, -0.04, 0.0), v3(0.37, 0.36, 0.33), M_FUR, RED)
+pub fn santa_trunk(mut b: Batch, hip: Frame, chest: Frame, coat: V3) {
+    b.ball(hip, v3(0.0, 0.10, 0.05), v3(0.43, 0.40, 0.42), M_FUR, coat)
+    b.ball(chest, v3(0.0, -0.04, 0.0), v3(0.37, 0.36, 0.33), M_FUR, coat)
     b.put(DRUM, hip.moved(v3(0.0, 0.13, 0.05)), v3(0.435, 0.055, 0.425), 0.0, M_PLAIN, BOOT)
     b.put(BOX, hip.moved(v3(0.0, 0.13, 0.47)), v3(0.09, 0.075, 0.03), 0.02, M_GOLD, GOLD)
     b.put(DRUM, hip.moved(v3(0.0, -0.20, 0.03)), v3(0.39, 0.06, 0.37), 0.0, M_SNOW, WHITE)
-    let head = Frame.along(p[HEAD], p[HEAD].sub(p[CHEST]), face)
+}
+pub fn santa_head(mut b: Batch, head: Frame, coat: V3) {
     b.ball(head, ZERO, v3(0.23, 0.25, 0.23), M_PLAIN, SKIN)
     b.ball(head, v3(0.0, -0.15, 0.13), v3(0.24, 0.25, 0.17), M_FUR, WHITE)
     b.ball(head, v3(0.0, -0.33, 0.13), v3(0.15, 0.17, 0.12), M_FUR, WHITE)
@@ -174,8 +172,15 @@ pub fn draw_santa(mut b: Batch, p: Vec<V3>, face: V3) {
         b.ball(head, v3(s * 0.075, -0.055, 0.25), v3(0.095, 0.045, 0.05), M_FUR, WHITE)
     }
     b.put(RING, head.moved(v3(0.0, 0.16, -0.01)).pitch(1.5707964), v3(0.27, 0.27, 0.24), 0.0, M_SNOW, WHITE)
-    b.put(CONE, head.moved(v3(0.0, 0.38, -0.05)).pitch(0.35), v3(0.215, 0.27, 0.215), 0.0, M_FUR, RED)
+    b.put(CONE, head.moved(v3(0.0, 0.38, -0.05)).pitch(0.35), v3(0.215, 0.27, 0.215), 0.0, M_FUR, coat)
     b.ball(head, v3(0.0, 0.61, -0.15), v3(0.085, 0.085, 0.085), M_SNOW, WHITE)
+}
+pub fn draw_santa(mut b: Batch, p: Vec<V3>, face: V3) {
+    let spine = p[CHEST].sub(p[HIPS]).unit(UP)
+    let hip = Frame.along(p[HIPS], spine, face)
+    let chest = Frame.along(p[CHEST], spine, face)
+    santa_trunk(mut b, hip, chest, RED)
+    santa_head(mut b, Frame.along(p[HEAD], p[HEAD].sub(p[CHEST]), face), RED)
     for k in [(3u64, 0.30f32), (5, -0.30)] {
         let root = chest.world(v3(k.1, 0.14, 0.0))
         b.limb(root, p[k.0], 0.125, M_FUR, RED)
@@ -191,14 +196,12 @@ pub fn draw_santa(mut b: Batch, p: Vec<V3>, face: V3) {
 
 /// Green, yellow and blue, to tell them apart.
 priv const COATS: [V3; 3] = [V3 { x: 0.05, y: 0.42, z: 0.12 }, V3 { x: 0.85, y: 0.48, z: 0.03 }, V3 { x: 0.10, y: 0.24, z: 0.78 }]
-pub fn draw_elf(mut b: Batch, p: Vec<V3>, face: V3, coat: V3) {
-    let spine = p[CHEST].sub(p[HIPS]).unit(UP)
-    let hip = Frame.along(p[HIPS], spine, face)
-    let chest = Frame.along(p[CHEST], spine, face)
+pub fn elf_trunk(mut b: Batch, hip: Frame, chest: Frame, coat: V3) {
     b.ball(hip, v3(0.0, 0.08, 0.02), v3(0.23, 0.26, 0.21), M_FUR, coat)
     b.ball(chest, v3(0.0, -0.04, 0.0), v3(0.21, 0.25, 0.18), M_FUR, coat)
     b.put(DRUM, hip.moved(v3(0.0, 0.10, 0.02)), v3(0.235, 0.04, 0.215), 0.0, M_PLAIN, BOOT)
-    let head = Frame.along(p[HEAD], p[HEAD].sub(p[CHEST]), face)
+}
+pub fn elf_head(mut b: Batch, head: Frame, coat: V3) {
     b.ball(head, ZERO, v3(0.20, 0.21, 0.19), M_PLAIN, SKIN)
     b.ball(head, v3(0.0, -0.02, 0.20), v3(0.045, 0.045, 0.05), M_PLAIN, v3(0.80, 0.28, 0.22))
     for s in [-1.0f32, 1.0] {
@@ -208,6 +211,13 @@ pub fn draw_elf(mut b: Batch, p: Vec<V3>, face: V3, coat: V3) {
     b.put(RING, head.moved(v3(0.0, 0.12, -0.01)).pitch(1.5707964), v3(0.215, 0.215, 0.18), 0.0, M_SNOW, WHITE)
     b.put(CONE, head.moved(v3(0.0, 0.36, -0.05)).pitch(0.30), v3(0.175, 0.30, 0.175), 0.0, M_FUR, coat)
     b.ball(head, v3(0.0, 0.64, -0.15), v3(0.06, 0.06, 0.06), M_GOLD, GOLD)
+}
+pub fn draw_elf(mut b: Batch, p: Vec<V3>, face: V3, coat: V3) {
+    let spine = p[CHEST].sub(p[HIPS]).unit(UP)
+    let hip = Frame.along(p[HIPS], spine, face)
+    let chest = Frame.along(p[CHEST], spine, face)
+    elf_trunk(mut b, hip, chest, coat)
+    elf_head(mut b, Frame.along(p[HEAD], p[HEAD].sub(p[CHEST]), face), coat)
     for k in [(3u64, 0.19f32), (5, -0.19)] {
         b.limb(chest.world(v3(k.1, 0.10, 0.0)), p[k.0], 0.075, M_FUR, coat)
         b.limb(p[k.0], p[k.0 + 1], 0.07, M_FUR, coat)
@@ -220,21 +230,19 @@ pub fn draw_elf(mut b: Batch, p: Vec<V3>, face: V3, coat: V3) {
     }
 }
 
-pub fn draw_deer(mut b: Batch, p: Vec<V3>, red: bool) {
-    let back = p[1].sub(p[0]).unit(v3(0.0, 0.0, 1.0))
-    let legs = p[3].mix(p[9], 0.5).sub(p[0].mix(p[1], 0.5))
-    let body = Frame.along(p[0].mix(p[1], 0.5), legs.scale(-1.0), back)
-    b.limb(p[0], p[1], 0.29, M_FUR, FUR)
+/// From the rump `a` to the shoulders `c`, and the neck up to the head at `h`. `body` is the middle, `y` away from the legs.
+pub fn deer_trunk(mut b: Batch, a: V3, c: V3, h: V3, body: Frame) {
+    b.limb(a, c, 0.29, M_FUR, FUR)
     b.ball(body, v3(0.0, -0.10, 0.02), v3(0.24, 0.24, 0.52), M_FUR, PALE)
-    b.limb(p[1].mix(p[0], 0.12), p[2], 0.15, M_FUR, FUR)
-    b.limb(p[1].mix(p[2], 0.32), p[1].mix(p[2], 0.44), 0.185, M_PLAIN, RED)
+    b.limb(c.mix(a, 0.12), h, 0.15, M_FUR, FUR)
+    b.limb(c.mix(h, 0.32), c.mix(h, 0.44), 0.185, M_PLAIN, RED)
     b.ball(body, v3(0.0, 0.14, -0.70), v3(0.10, 0.13, 0.12), M_SNOW, WHITE)
-    let look = p[11].sub(p[2]).unit(back)
-    let up = p[2].sub(p[1]).unit(UP)
-    let h = Frame.along(p[2], up, look)
-    b.limb(p[2], p[11], 0.125, M_FUR, FUR)
+}
+/// `nose` is the end of the muzzle.
+pub fn deer_head(mut b: Batch, h: Frame, nose: V3, red: bool) {
+    b.limb(h.p, nose, 0.125, M_FUR, FUR)
     b.ball(h, v3(0.0, 0.0, 0.0), v3(0.165, 0.17, 0.19), M_FUR, FUR)
-    b.put(BALL, h.moved(h.local(p[11]).add(v3(0.0, 0.02, 0.11))), v3(0.075, 0.07, 0.07), 0.0, if red { M_GLOW } else { M_PLAIN }, if red { v3(1.0, 0.03, 0.02) } else { BOOT })
+    b.put(BALL, h.moved(h.local(nose).add(v3(0.0, 0.02, 0.11))), v3(0.075, 0.07, 0.07), 0.0, if red { M_GLOW } else { M_PLAIN }, if red { v3(1.0, 0.03, 0.02) } else { BOOT })
     for s in [-1.0f32, 1.0] {
         b.ball(h, v3(s * 0.125, 0.05, 0.12), v3(0.035, 0.045, 0.035), M_PLAIN, BOOT)
         b.limb(h.world(v3(s * 0.13, 0.10, -0.06)), h.world(v3(s * 0.31, 0.15, -0.08)), 0.05, M_FUR, FUR)
@@ -246,6 +254,13 @@ pub fn draw_deer(mut b: Batch, p: Vec<V3>, red: bool) {
         b.limb(c, h.world(v3(s * 0.14, 0.62, 0.10)), 0.022, M_PLAIN, HORN)
         b.limb(c.mix(d, 0.45), h.world(v3(s * 0.45, 0.64, 0.08)), 0.020, M_PLAIN, HORN)
     }
+}
+pub fn draw_deer(mut b: Batch, p: Vec<V3>, red: bool) {
+    let back = p[1].sub(p[0]).unit(v3(0.0, 0.0, 1.0))
+    let legs = p[3].mix(p[9], 0.5).sub(p[0].mix(p[1], 0.5))
+    let body = Frame.along(p[0].mix(p[1], 0.5), legs.scale(-1.0), back)
+    deer_trunk(mut b, p[0], p[1], p[2], body)
+    deer_head(mut b, Frame.along(p[2], p[2].sub(p[1]).unit(UP), p[11].sub(p[2]).unit(back)), p[11], red)
     for i in 0u64..4 {
         let root = body.world(v3(if i % 2 == 0 { 0.15 } else { -0.15 }, -0.08, if i < 2 { 0.38 } else { -0.40 }))
         let knee = p[3 + i * 2]
