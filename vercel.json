@@ -1,1 +1,6 @@
-{ "git": { "deploymentEnabled": { "main": false } } }
+{
+  "git": { "deploymentEnabled": { "main": false } },
+  "framework": null,
+  "outputDirectory": "dist/out",
+  "buildCommand": "cd dist && bash site.sh"
+}

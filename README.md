@@ -45,6 +45,8 @@ blood test --release
 ./build.sh   # dist/index.html and dist/v2/index.html, one file each
 ```
 
+The finished pages in `dist` are committed, because Vercel cannot compile Blood: build before you commit, and Vercel serves what is there.
+
 The other one: [Santa vs Everybody](https://github.com/nathanqueme/santa-vs-everybody).
 
 MIT licence.

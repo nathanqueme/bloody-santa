@@ -1,3 +1,5 @@
 build/
-dist/
+# Vercel cannot compile Blood, so the finished pages are kept: run ./build.sh before committing.
+dist/out/
+dist/santa.wasm
 .blood/
