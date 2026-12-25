@@ -13,3 +13,7 @@ Stelios Samelis after Breitkopf & Härtel (1862–1865), and given to everybody 
   with every repeat played out.
 - `make.py` turns that into a performance, with fingering, and writes it into `v3/core/score.blood`:
   `pip install mido && python3 v3/score/make.py`. The long repeat of the middle part is left out; nothing else is.
+
+## The violin
+
+`concerto_2` and `concerto_3` are the second and third movements of Beethoven's violin concerto, opus 61; `romance_2` is the romance in F, opus 50. They come from the Mutopia Project (Mutopia-2007/08/11-1021, -2007/11/25-1165 and -2007/01/23-911), typeset by Stelios Samelis after Breitkopf & Härtel, and are in the public domain (CC0 1.0). `violin.py` reads them with LilyPond and writes `v3/core/concert.blood`: every note, and for the soloist the string, the finger and the bow.
