@@ -24,7 +24,7 @@ Arrows or WASD steer, push and brake, space jumps, E does what the prompt says, 
 
 An evening out in a modern hall of golden wood. You are Santa, in the second row behind an elf and a child, in a full house of elves, reindeer, children and other Santas. A reindeer plays the finale of Beethoven's *Appassionata*, without its long repeat. Every note is struck by the finger that would play it, on the key it belongs to. Do not clap before the end.
 
-P chooses who plays: the reindeer, an elf, a child, the yeti, or Santa himself, while a reindeer keeps his seat. The keys 1 to 5 do it at once, even in the middle of a bar.
+The Menu button (or Esc) has every view, who plays, and starting again. The pianist may be the reindeer, an elf, a child, the yeti, or Santa himself, while a reindeer keeps his seat. The keys 1 to 5 do it at once, even in the middle of a bar.
 
 Drag or use the arrows to look around. C (or the wheel) goes from behind Santa to a film of the concert, to the opera glasses, to right over the keys. Holding space claps and Enter skips to the music. The beginning and the end are filmed too, until you take hold of the picture. On a phone, buttons do the same. R and M are as above.
 

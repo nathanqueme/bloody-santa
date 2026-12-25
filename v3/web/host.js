@@ -42,7 +42,7 @@ for (const k of ["touchend", "pointerup", "click", "keydown"]) addEventListener(
 document.addEventListener("visibilitychange", () => { if (sound.ac) (document.hidden ? sound.ac.suspend() : sound.ac.resume()).catch(() => {}); });
 
 // ---- the page --------------------------------------------------------------
-const VIEWS = ["Film", "Opera glasses", "On the keys", "Behind Santa"], CAST = ["Reindeer", "Elf", "Kid", "Yeti", "Santa"];
+const VIEWS = ["Behind Santa", "Film", "Opera glasses", "On the keys"], CAST = ["Reindeer", "Elf", "Kid", "Yeti", "Santa"];
 let chosen = 0, last = [], shown = "", gone = 0, told = 0, view = 0;
 function say(text, small, ms = 4200) { const t = $("toast"); t.textContent = text; t.dataset.small = small; t.classList.add("on"); clearTimeout(gone); gone = setTimeout(() => t.classList.remove("on"), ms); }
 const time = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -53,17 +53,18 @@ function hud(x) {
   if (!playing) return;
   const key = [Math.floor(at), v, glare > 0.5, film].join(); if (key === shown) return; shown = key; view = v;
   $("bar").style.transform = `scaleX(${Math.max(0, Math.min(1, at / long))})`; $("time").textContent = at < 0 ? "" : time(Math.min(at, long));
-  $("closer").lastElementChild.textContent = film && v !== 1 ? "Behind Santa" : VIEWS[v]; $("skip").classList.toggle("on", at < -4); document.body.classList.toggle("music", at > -2 && at < long);
+  const now = film ? 1 : v; document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", +b.dataset.view === now)); $("skip").classList.toggle("on", at < -4); document.body.classList.toggle("music", at > -2 && at < long);
   if (glare > 0.5 && !(told & 1)) { told |= 1; say("Shhh!", "Clap at the very end", 2600); }
   if (at > 0.5 && at < 6 && !(told & 2)) { told |= 2; say("Beethoven, Appassionata", `Sonata no. 23, the finale. At the piano: ${CAST[chosen].toLowerCase() === "santa" ? "you" : "the " + CAST[chosen].toLowerCase()}`, 5200); }
-  if (at > 14 && at < 20 && v === 0 && !(told & 4)) { told |= 4; say("Other seats", touch ? "The first button: film, glasses, on the keys" : "C: film, glasses, on the keys", 4600); }
+  if (at > 14 && at < 20 && v === 0 && !(told & 4)) { told |= 4; say("Look closer", touch ? "Tap Change view" : "Press C or click Change view", 4600); }
   if (at > long + 1.5 && !(told & 8)) { told |= 8; say("Bravo!", touch ? "Hold Clap" : "Hold space to clap", 4600); }
 }
 // Who plays: the same row of buttons on the title and in the hall.
-function pick(who, told_) { chosen = who; if (!told_) X.op_tell(H, 10 + who); document.querySelectorAll("[data-who]").forEach((b) => b.classList.toggle("on", +b.dataset.who === who)); $("pianist").lastElementChild.textContent = CAST[who]; }
-for (const box of document.querySelectorAll(".cast")) CAST.forEach((name, i) => { const b = document.createElement("button"); b.dataset.who = i; b.textContent = name; b.onclick = () => { if (!H) return; pick(i); b.blur(); document.body.classList.remove("menu"); if (playing) say(name, i === 4 ? "You play, and a reindeer keeps your seat" : "takes over the piano", 2600); }; box.append(b); });
+function pick(who, told_) { chosen = who; if (!told_) X.op_tell(H, 10 + who); document.querySelectorAll("[data-who]").forEach((b) => b.classList.toggle("on", +b.dataset.who === who)); }
+for (const box of document.querySelectorAll(".who")) CAST.forEach((name, i) => { const b = document.createElement("button"); b.dataset.who = i; b.textContent = name; b.onclick = () => { if (!H) return; pick(i); b.blur(); document.body.classList.remove("menu"); if (playing) say(name, i === 4 ? "You play, and a reindeer keeps your seat" : "takes over the piano", 2600); }; box.append(b); });
 pick(0, true);
-const menu = () => document.body.classList.toggle("menu");
+VIEWS.forEach((name, i) => { const b = document.createElement("button"); b.dataset.view = i; b.textContent = name; b.onclick = () => { X.op_tell(H, 20 + i); b.blur(); document.body.classList.remove("menu"); }; $("views").append(b); });
+const menu = () => { document.body.classList.toggle("menu"); };
 const touch = matchMedia("(pointer: coarse)").matches;
 const env = {
   ...drawing, page_draw: (p, n) => draw(f32(p, n)), page_hud: (p, n) => hud(f32(p, n)),
@@ -81,8 +82,8 @@ function begin() {
   playing = true; document.body.classList.add("play"); X.op_tell(H, 0);
   say("Second row", "You are Santa. Drag to look around");
 }
-function again() { told = 0; sound.stop(); X.op_tell(H, 0); }
-const closer = () => X.op_tell(H, 2), skip = () => { if (last[0] < -4) X.op_tell(H, 1); }, clap = (on) => X.op_tell(H, on ? 3 : 4);
+function again() { told = 0; document.body.classList.remove("menu"); sound.stop(); X.op_tell(H, 0); }
+const closer = () => { X.op_tell(H, 2); const film = last[7] > 0.5; if (last[0] < last[1]) say(VIEWS[film && view !== 1 ? view : (view + 1) % 4], "", 1300); }, skip = () => { if (last[0] < -4) X.op_tell(H, 1); }, clap = (on) => X.op_tell(H, on ? 3 : 4);
 addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (/^(Arrow|Space|Enter)/.test(e.code)) e.preventDefault();
@@ -92,8 +93,9 @@ addEventListener("keydown", (e) => {
   if (!playing) { if (/^(Space|Enter|Arrow\w+)$/.test(e.code)) begin(); return; }
   if (k === "c") return closer();
   if (k === "r") return again();
-  if (k === "p") return menu();
-  if (/^[1-5]$/.test(k)) { pick(k - 1); document.body.classList.remove("menu"); return; }
+  if (k === "p" || e.code === "Escape") return menu();
+  // By place: on a French keyboard these keys write & \u00e9 " ' (
+  if (/^(Digit|Numpad)[1-5]$/.test(e.code)) { pick(e.code.slice(-1) - 1); document.body.classList.remove("menu"); return; }
   if (e.code === "Enter") return skip();
   if (e.code === "Space") return clap(true);
   held.add(e.code);
@@ -113,8 +115,8 @@ canvas.addEventListener("dblclick", () => { if (playing) closer(); });
 let rolled = 0;
 canvas.addEventListener("wheel", (e) => { e.preventDefault(); const t = performance.now(); if (!playing || t - rolled < 500) return; if (e.deltaY < 0 && view < 3 || e.deltaY > 0 && view === 3) { rolled = t; closer(); } }, { passive: false });
 addEventListener("contextmenu", (e) => e.preventDefault());
-function mute() { sound.mute(!sound.muted); $("sound").textContent = sound.muted ? "sound off" : "sound on"; }
-for (const [id, f] of Object.entries({ start: begin, closer, skip, sound: mute, again, pianist: menu })) $(id).onclick = () => { f(); $(id).blur(); };
+function mute() { sound.mute(!sound.muted); $("sound").textContent = sound.muted ? "sound off" : "sound on"; $("hush").textContent = sound.muted ? "Sound on" : "Sound off"; }
+for (const [id, f] of Object.entries({ start: begin, closer, skip, sound: mute, again, pianist: menu, open: menu, close: menu, hush: mute })) $(id).onclick = () => { f(); $(id).blur(); };
 $("clap").addEventListener("pointerdown", (e) => { e.preventDefault(); $("clap").setPointerCapture(e.pointerId); clap(true); });
 for (const k of ["pointerup", "pointercancel"]) $("clap").addEventListener(k, () => clap(false));
 

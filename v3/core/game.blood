@@ -107,7 +107,13 @@ pub fn Game.seek(mut g: Game, at: f32) {
 pub fn Game.skip(mut g: Game) { if g.at < -3.2 { g.seek(-2.6) } }
 pub fn Game.closer(mut g: Game) {
     // Out of the opening film first, to where he would be anyway.
-    if g.film && g.view != FILM { g.show = false } else { g.view = (g.view + 1) % VIEWS }
+    g.sit(if g.film && g.view != FILM { g.view } else { (g.view + 1) % VIEWS })
+}
+/// Straight to one of the views.
+pub fn Game.sit(mut g: Game, view: u32) {
+    if view >= VIEWS { return }
+    g.show = false
+    g.view = view
     g.yaw = 0.0
     g.nod = 0.0
     g.cues.push(Cue { id: S_SWITCH, gain: 0.25, rate: 1.0 })

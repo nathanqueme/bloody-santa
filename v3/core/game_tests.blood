@@ -104,6 +104,15 @@ test "the film never leaves the hall, and stands still for nobody" {
     g.turn_head(0.1, 0.0)
     g.update(0.05)
     assert !g.film
+    // From the menu, any view at once, also out of the opening film.
+    g.start()
+    for v in 0u32..VIEWS {
+        g.sit(v)
+        g.update(0.05)
+        assert g.view == v && g.film == (v == FILM)
+    }
+    g.sit(VIEWS)
+    assert g.view == VIEWS - 1
 }
 
 test "he walks in, sits down, and stays sitting while he plays" {
