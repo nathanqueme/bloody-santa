@@ -1,0 +1,9 @@
+/// `rails.kit`: the carriages of the fourth game with everybody in them, and scenes for beside the track, for another program to draw.
+Package {
+    name: "rails.kit"
+    deps: [Dep { name: "santa" }, Dep { name: "valley" }, Dep { name: "rails" }]
+    ffi: Ffi {
+        symbols: ["kit_*", "page_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

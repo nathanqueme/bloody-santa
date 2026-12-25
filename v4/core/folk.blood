@@ -4,7 +4,7 @@ namespace rails
 // ---- one body for all of them ----------------------------------------------
 /// Somebody about to be drawn. `f` is the cushion under him or the ground, `z` where he faces; hands and feet are in it, left first.
 @derive(Copy)
-priv struct Soul {
+pub struct Soul {
     kind: u32
     dress: u32
     level: u32
@@ -28,9 +28,9 @@ priv struct Soul {
 priv const FOLK_TALL: [f32; 6] = [0.56, 0.47, 0.50, 0.70, 0.54, 0.60]
 priv const FOLK_LEFT: santa.V3 = santa.V3 { x: 1.0, y: 0.0, z: 0.0 }
 
-priv fn folk_small(kind: u32) -> bool { kind == opera.ELF || kind == opera.KID }
+pub fn folk_small(kind: u32) -> bool { kind == opera.ELF || kind == opera.KID }
 /// Sits with his hands in his lap and looks straight ahead.
-priv fn folk_sits(kind: u32, dress: u32, level: u32, f: santa.Frame) -> Soul {
+pub fn folk_sits(kind: u32, dress: u32, level: u32, f: santa.Frame) -> Soul {
     let q = opera.build(kind)
     let deep: f32 = if kind == opera.SANTA { 0.33 } else { 0.27 }
     let y = q.lift + 0.03
@@ -38,7 +38,7 @@ priv fn folk_sits(kind: u32, dress: u32, level: u32, f: santa.Frame) -> Soul {
     Soul { kind, dress, level, red: false, f, hip: santa.v3(0.0, q.lift, -0.04), spine: f.y.sub(f.z.scale(0.07)), turn: 0.0, gaze: f.world(santa.v3(0.0, 0.7, 6.0)), heed: 1.0, nod: 0.0, tilt: 0.0, hands: [santa.v3(0.12, y, deep), santa.v3(-0.12, y, deep)], feet: [santa.v3(0.10, down, 0.40), santa.v3(-0.10, down, 0.40)], knee: santa.v3(0.0, 0.13, 0.14) }
 }
 /// Stands with his arms hanging.
-priv fn folk_stands(kind: u32, dress: u32, level: u32, f: santa.Frame) -> Soul {
+pub fn folk_stands(kind: u32, dress: u32, level: u32, f: santa.Frame) -> Soul {
     let q = opera.build(kind)
     let h = FOLK_TALL[kind.to_u64()]
     let w = (q.shoulder.x + 0.12) * q.k
@@ -46,7 +46,7 @@ priv fn folk_stands(kind: u32, dress: u32, level: u32, f: santa.Frame) -> Soul {
     Soul { kind, dress, level, red: false, f, hip: santa.v3(0.0, h, 0.0), spine: f.y.add(f.z.scale(0.03)), turn: 0.0, gaze: f.world(santa.v3(0.0, h + 0.5, 6.0)), heed: 1.0, nod: 0.0, tilt: 0.0, hands: [santa.v3(w, h + 0.02, 0.09), santa.v3(-w, h + 0.02, 0.09)], feet: [santa.v3(foot, 0.055, 0.0), santa.v3(-foot, 0.055, 0.0)], knee: santa.v3(0.0, 0.0, 0.035) }
 }
 /// Swings arms and legs; a step is about half a metre, one `phase` of pi.
-priv fn Soul.walks(o: Soul, phase: f32, k: f32) -> Soul {
+pub fn Soul.walks(o: Soul, phase: f32, k: f32) -> Soul {
     let o = o
     for i in 0u64..2 {
         let s: f32 = if i == 0 { 1.0 } else { -1.0 }
@@ -60,7 +60,7 @@ priv fn Soul.walks(o: Soul, phase: f32, k: f32) -> Soul {
     o
 }
 /// An arm up, waving.
-priv fn Soul.waves(o: Soul, i: u64, t: f32, k: f32) -> Soul {
+pub fn Soul.waves(o: Soul, i: u64, t: f32, k: f32) -> Soul {
     let o = o
     let q = opera.build(o.kind)
     let s: f32 = if i == 0 { 1.0 } else { -1.0 }
@@ -68,9 +68,9 @@ priv fn Soul.waves(o: Soul, i: u64, t: f32, k: f32) -> Soul {
     o.hands[i] = o.hands[i].mix(high, k)
     o
 }
-priv fn Soul.looks(o: Soul, p: santa.V3) -> Soul { Soul { gaze: p, ..o } }
+pub fn Soul.looks(o: Soul, p: santa.V3) -> Soul { Soul { gaze: p, ..o } }
 /// Hands him over to the tailor of the opera.
-priv fn Soul.draw(o: Soul, mut b: santa.Batch, mut d: santa.Batch) {
+pub fn Soul.draw(o: Soul, mut b: santa.Batch, mut d: santa.Batch) {
     if o.level > 2 { return }
     let q = opera.build(o.kind)
     let hips = santa.Frame.along(o.f.world(o.hip), o.spine, o.f.spin(o.turn).z)
@@ -110,14 +110,14 @@ priv fn folk_rod(mut b: santa.Batch, a: santa.V3, c: santa.V3, r: f32, hue: sant
     b.put(valley.FAR_PILL, santa.Frame.along(a.mix(c, 0.5), d, santa.v3(0.0, 0.0, 1.0)), santa.v3(r, d.len() * 0.5 + r, r), r, santa.M_FUR, hue)
 }
 /// 1 for the first `part` of every `long` seconds, with soft ends.
-priv fn folk_spell(t: f32, long: f32, part: f32) -> f32 {
+pub fn folk_spell(t: f32, long: f32, part: f32) -> f32 {
     let u = std.f32.rem_euclid(t / long, 1.0)
     smooth(0.0, 0.7 / long, u) * (1.0 - smooth(part - 0.7 / long, part, u))
 }
 /// How much of somebody around `p` is worth drawing: 0 all of him to 2, and 9 for nothing.
 @derive(Copy)
-priv struct Seer { eye: santa.V3, ahead: santa.V3, half: f32 }
-priv fn Seer.level(q: Seer, p: santa.V3) -> u32 {
+pub struct Seer { eye: santa.V3, ahead: santa.V3, half: f32 }
+pub fn Seer.level(q: Seer, p: santa.V3) -> u32 {
     let d = p.sub(q.eye)
     let l = d.len()
     if l > 2.2 && d.dot(q.ahead) < l * 0.15 - 0.5 { return 9 }
@@ -128,7 +128,7 @@ priv fn Seer.level(q: Seer, p: santa.V3) -> u32 {
 // ---- what they carry --------------------------------------------------------
 priv const CUPS: [santa.V3; 4] = [santa.V3 { x: 0.80, y: 0.10, z: 0.06 }, santa.V3 { x: 0.10, y: 0.34, z: 0.52 }, santa.V3 { x: 0.86, y: 0.80, z: 0.68 }, santa.V3 { x: 0.90, y: 0.55, z: 0.10 }]
 /// `p` is the middle of the mug.
-priv fn folk_mug(mut b: santa.Batch, f: santa.Frame, i: u32, k: f32) {
+pub fn folk_mug(mut b: santa.Batch, f: santa.Frame, i: u32, k: f32) {
     b.put(santa.DRUM, f, santa.v3(0.043, 0.050, 0.043).scale(k), 0.0, santa.M_PLAIN, CUPS[(i % 4).to_u64()])
     b.put(santa.DRUM, f.moved(santa.v3(0.0, 0.0505 * k, 0.0)), santa.v3(0.036, 0.001, 0.036).scale(k), 0.0, santa.M_PLAIN, santa.v3(0.20, 0.09, 0.04))
     b.put(valley.FAR_BALL, f.moved(santa.v3(0.052 * k, 0.0, 0.0)), santa.v3(0.020, 0.030, 0.009).scale(k), 0.0, santa.M_PLAIN, CUPS[(i % 4).to_u64()])

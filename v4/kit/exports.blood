@@ -1,0 +1,82 @@
+/// The two carriages people sit in, everybody in them, and little scenes for beside the track. Every row is in the frame of its car, every scene in a frame of its own.
+/// Whoever draws them lays the track: here it is straight, and as far from any tunnel as it can be.
+namespace rails.kit
+
+pub extern service Page {
+    fn mesh(shape: u32, verts: [f32], idx: [u32]) = "page_mesh";
+    /// Layers: 0 the bodies, 1 the glass, 2 the furniture, 3 what moves in and under a car, 4 a scene.
+    fn rows(layer: u32, car: u32, shape: u32, xs: [f32]) = "page_rows";
+    fn pcm(id: u32, xs: [f32]) = "page_pcm";
+}
+
+struct Kit {
+    line: rails.Line
+    ride: rails.Ride
+    batch: santa.Batch
+}
+priv const AT: f32 = 2100.0
+/// Here everybody on the last platform waves.
+priv const HELLO: f32 = 70.0
+
+@export("kit_open")
+pub fn open() -> u64 needs { Page } {
+    let line = rails.Line.new()
+    let n = line.p.len()
+    for i in 0..n { line.p[i] = santa.v3(0.0, 0.0, line.step * i.to_f32()) }
+    let ride = rails.Ride { clock: 0.0, since: 0.0, s: AT, v: 0.0, pull: 0.0, gone: 0.0, hour: 16.2, night: 0.0, under: 0.0, whistle: 0.0, snow: 0.0, eye: santa.ZERO, look: santa.UP, half: 0.5, within: rails.CARS, view: rails.SEAT }
+    let k = Kit { line, ride, batch: santa.Batch.of(rails.SHAPES) }
+    for s in 0u32..rails.SHAPES.to_u32() {
+        if s >= rails.LAND && s <= rails.WATER || s == valley.PUFF { continue }
+        let m = rails.shape_mesh(s)
+        Page.mesh(s, m.verts, m.idx)
+    }
+    for c in [rails.OURS, rails.DINER] {
+        k.batch.clear()
+        rails.still(c, mut k.batch)
+        send(0, c, k.batch)
+        k.batch.clear()
+        rails.panes(c, mut k.batch)
+        send(1, c, k.batch)
+        k.batch.clear()
+        rails.inner(c, mut k.batch)
+        send(2, c, k.batch)
+    }
+    std.hot.box_new<Kit>(move k)
+}
+priv fn send(layer: u32, car: u32, b: santa.Batch) needs { Page } {
+    for s in 0u32..rails.SHAPES.to_u32() { if b.rows[s.to_u64()].len() > 0 { Page.rows(layer, car, s, b.rows[s.to_u64()]) } }
+}
+
+/// How the train runs just now. `hello` is 1 where people stand along the track.
+@export("kit_ride")
+pub fn ride(h: u64, clock: f32, v: f32, pull: f32, gone: f32, hour: f32, night: f32, under: f32, whistle: f32, hello: u32) {
+    let .Some(k) = std.hot.try_box_take<Kit>(h) else { return }
+    k.ride = rails.Ride { clock, since: clock, s: if hello > 0 { HELLO } else { AT }, v, pull, gone, hour, night, under, whistle, ..k.ride }
+    std.hot.box_put<Kit>(h, move k)
+}
+/// What moves in car `c`, for an eye given in that car's own frame. `within`: the car the eye is in, 6 out of doors; `view` 0 is Santa's own seat.
+@export("kit_car")
+pub fn car(h: u64, c: u32, ex: f32, ey: f32, ez: f32, lx: f32, ly: f32, lz: f32, half: f32, within: u32, view: u32) needs { Page } {
+    let .Some(k) = std.hot.try_box_take<Kit>(h) else { return }
+    let f = k.line.car(c, k.ride.s)
+    k.ride.eye = f.world(santa.v3(ex, ey, ez))
+    k.ride.look = f.world(santa.v3(lx, ly, lz))
+    k.ride.half = half
+    k.ride.within = within
+    k.ride.view = view
+    k.batch.clear()
+    rails.moves(c, mut k.batch, k.line, k.ride)
+    send(3, c, k.batch)
+    std.hot.box_put<Kit>(h, move k)
+}
+/// A little scene: `kind` as in `troupe.blood`, for an eye in its frame.
+@export("kit_scene")
+pub fn scene(h: u64, slot: u32, kind: u32, seed: u32, clock: f32, hello: f32, ex: f32, ey: f32, ez: f32, lx: f32, ly: f32, lz: f32, half: f32) needs { Page } {
+    let .Some(k) = std.hot.try_box_take<Kit>(h) else { return }
+    k.batch.clear()
+    rails.troupe(kind, seed, mut k.batch, clock, hello, santa.v3(ex, ey, ez), santa.v3(lx, ly, lz), half)
+    send(4, slot, k.batch)
+    std.hot.box_put<Kit>(h, move k)
+}
+@export("kit_sound")
+pub fn sound(id: u32) needs { Page } { Page.pcm(id, rails.sound(id)) }
