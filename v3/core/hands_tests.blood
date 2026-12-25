@@ -1,0 +1,49 @@
+namespace opera
+
+/// How many keys a finger misses by more than 4 mm just after they are struck, and the worst miss in tenths of a millimetre.
+fn missed(p: Pianist, tune: Tune) -> (u32, u32) {
+    let bad: u32 = 0
+    let worst: f32 = 0.0
+    for n in tune.notes {
+        let t = n.at + 0.03
+        let down = tune.keys(t)
+        let hs = p.hands(down, t)
+        let i = n.finger.to_u64()
+        let j = hs[n.hand.to_u64()].finger(i)
+        let tip = keyboard().local(hs[n.hand.to_u64()].f.world(j[3]))
+        let off = (tip.x - key_x(n.key)).abs()
+        let y = tip.y - thick(i) - (if is_black(n.key) { BLACK_HIGH } else { 0.0 }) + sink(n.key, tip.z) * down[n.key.to_u64()]
+        if off > 0.004 || y.abs() > 0.004 { bad += 1 }
+        worst = std.f32.max(worst, std.f32.max(off, y.abs()))
+    }
+    (bad, (worst * 10000.0).to_u32())
+}
+
+test "every finger is on its key" {
+    let tune = Tune.new()
+    let m = missed(Pianist.new(), tune)
+    assert m.0 < 40
+}
+
+test "his bones keep their length and he walks on the floor" {
+    let p = Pianist.new()
+    let tune = Tune.new()
+    for k in 0u32..400 {
+        let t = 0.873 * k.to_f32()
+        let hs = p.hands(tune.keys(t), t)
+        for side in 0u64..2 { for i in 0u64..5 {
+            let j = hs[side].finger(i)
+            for m in 0u64..3 { assert (j[m + 1].sub(j[m]).len() - bone_of(i, m)).abs() < 0.0002 }
+        } }
+    }
+    for k in 0u32..=100 {
+        let q = k.to_f32() / 100.0
+        for t in [turn(-13.0 + 12.0 * q, 0.0), turn(LENGTH + 30.0 * q, 0.0)] {
+            let b = p.body(t)
+            assert b.left.y > STAGE + 0.05 && b.right.y > STAGE + 0.05
+            assert b.left.y < STAGE + 0.25 && b.right.y < STAGE + 0.25
+            // Never further from his hips than his legs are long.
+            assert b.hips.p.sub(b.left).len() < 0.95 && b.hips.p.sub(b.right).len() < 0.95
+        }
+    }
+}

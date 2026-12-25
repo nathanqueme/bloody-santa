@@ -6,7 +6,7 @@ uniform float uTime;
 // The house lights, 1 up, 0 down.
 uniform float uHouse;
 uniform sampler2D uNoise;
-const vec3 SPOTLIGHT = vec3(4.2, 3.35, 2.35);
+const vec3 SPOTLIGHT = vec3(2.9, 2.42, 1.80);
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float fbm(vec2 p) {
   return texture(uNoise, p).r * 0.52 + texture(uNoise, p * 2.03 + 0.31).r * 0.26 + texture(uNoise, p * 4.11 + 0.17).r * 0.14 + texture(uNoise, p * 8.3 + 0.73).r * 0.08;

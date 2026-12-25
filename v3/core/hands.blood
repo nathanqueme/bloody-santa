@@ -1,16 +1,815 @@
 /// The pianist: his walk, his bow, his back, and all ten fingers.
+///
+/// Three places are used below. The keyboard's own: `x` to his left, `y` up from the white keys, `z` into the piano.
+/// A hand's *reach*: metres towards its little finger, so that both hands can be reckoned as one. And a hand's
+/// own frame: from the wrist, `x` to the little finger, `y` out of the back of the hand, `z` to the fingers.
 namespace opera
 
-/// What he remembers from one picture to the next. `Tune` already says which finger plays what.
-pub struct Pianist {
-    pub looks: u32
+/// One finger on one key.
+@derive(Copy)
+priv struct Touch {
+    at: f32
+    end: f32
+    key: u32
+    u: f32
+    z: f32
+    hard: f32
 }
-pub fn Pianist.new() -> Pianist { Pianist { looks: 0 } }
+/// Everything one hand starts at the same moment, and where the hand must be for it.
+@derive(Copy)
+priv struct Grip {
+    at: f32
+    /// Where the middle finger would be, and how far that may move before some finger does not reach.
+    h: f32
+    want: f32
+    lo: f32
+    hi: f32
+    z: f32
+    zwant: f32
+    hard: f32
+    /// When the last of its keys is let go.
+    free: f32
+    /// Positive when it is played with the outer side of the hand.
+    side: f32
+}
+/// A point of a hand's path, with its speed there.
+@derive(Copy)
+priv struct Way {
+    at: f32
+    h: f32
+    z: f32
+    dh: f32
+    dz: f32
+}
+/// What he has learnt by heart: where his hands go, worked out once.
+pub struct Pianist {
+    pub end: f32
+    grips: [Vec<Grip>; 2]
+    ways: [Vec<Way>; 2]
+    /// Five lists for the left hand, five for the right.
+    touches: Vec<Vec<Touch>>
+    /// Fifty a second: how loud it is, how sharp the accents, and what a close look follows.
+    loud: Vec<f32>
+    beat: Vec<f32>
+    middle: Vec<f32>
+}
+/// Where the tips of a hand at ease are, along the reach and into the keys, from the middle one.
+priv const EASE: [f32; 5] = [-0.050, -0.0245, 0.0, 0.0235, 0.046]
+priv const DEEP: [f32; 5] = [-0.043, -0.006, 0.0, -0.004, -0.021]
+/// How far from the middle of the hand a finger still plays.
+priv const LEAST: [f32; 5] = [-0.108, -0.052, -0.024, 0.000, 0.022]
+priv const MOST: [f32; 5] = [0.004, -0.002, 0.022, 0.046, 0.088]
+/// The first joints, from the wrist; the bones after them; and how thick the fingers are.
+priv const ROOTS: [santa.V3; 5] = [
+    santa.V3 { x: -0.023, y: -0.010, z: 0.018 }, santa.V3 { x: -0.029, y: 0.009, z: 0.090 }, santa.V3 { x: -0.008, y: 0.012, z: 0.090 }
+    santa.V3 { x: 0.0125, y: 0.009, z: 0.084 }, santa.V3 { x: 0.031, y: 0.002, z: 0.075 }
+]
+priv const BONES: [[f32; 3]; 5] = [[0.047, 0.036, 0.027], [0.046, 0.028, 0.021], [0.052, 0.032, 0.022], [0.048, 0.030, 0.022], [0.039, 0.024, 0.020]]
+priv const THICK: [f32; 5] = [0.0094, 0.0080, 0.0082, 0.0078, 0.0070]
+pub fn thick(finger: u64) -> f32 { THICK[finger] }
+/// From the wrist to the tip of the middle finger at ease, along the hand.
+pub fn bone_of(finger: u64, i: u64) -> f32 { BONES[finger][i] }
+priv const AHEAD: f32 = 0.146
+priv const RATE: f32 = 50.0
+
+/// The keyboard's `x` for a hand's reach: the same number, one way or the other.
+priv fn way_of(hand: u32) -> f32 { if hand == 0 { 1.0 } else { -1.0 } }
+/// How far the top of a key goes down at `z`, when it is all the way down.
+pub fn sink(key: u32, z: f32) -> f32 { if is_black(key) { DIP * 0.90 * (PIVOT - z) / (PIVOT - BLACK_FROM) } else { DIP * (PIVOT - z) / PIVOT } }
+priv fn top_of(key: u32) -> f32 { if is_black(key) { BLACK_HIGH } else { 0.0 } }
+
+pub fn Pianist.new() -> Pianist { Pianist.learn(Tune.new()) }
+pub fn Pianist.learn(tune: Tune) -> Pianist {
+    let place: Vec<f32> = []
+    for k in 0u32..88 { place.push(key_x(k)) }
+    let left = grips(tune, place, 0)
+    let right = grips(tune, place, 1)
+    let end: f32 = 1.0
+    for n in tune.notes { end = std.f32.max(end, n.at + n.hold) }
+    let p = Pianist { end, ways: [path(left), path(right)], grips: [left, right], touches: [], loud: [], beat: [], middle: [] }
+    for hand in 0u32..2 { for finger in 0u32..5 {
+        let t = p.practise(tune, place, hand, finger)
+        p.touches.push(t)
+    } }
+    p.feel(tune, place)
+    move p
+}
+/// Finds a place for the hand at every chord: near enough for each finger, and no wild jumps where a small move does.
+priv fn grips(tune: Tune, place: Vec<f32>, hand: u32) -> Vec<Grip> {
+    let out: Vec<Grip> = []
+    let held: Vec<Note> = []
+    let s = way_of(hand)
+    let i: u64 = 0
+    while i < tune.notes.len() {
+        let first = tune.notes[i]
+        if first.hand != hand { i += 1; continue }
+        let g = Grip { at: first.at, h: 0.0, want: 0.0, lo: -9.0, hi: 9.0, z: 0.0, zwant: 0.0, hard: 0.0, free: first.at, side: 0.0 }
+        let still: Vec<Note> = []
+        for n in held { if n.at + n.hold > first.at + 0.03 { still.push(n) } }
+        held = still
+        let n_new: f32 = 0.0
+        let deep: f32 = 0.040
+        while i < tune.notes.len() && tune.notes[i].at < first.at + 0.012 {
+            let n = tune.notes[i]
+            i += 1
+            if n.hand != hand { continue }
+            let u = place[n.key.to_u64()] * s
+            g.want += u - EASE[n.finger.to_u64()]
+            g.side += EASE[n.finger.to_u64()]
+            g.hard = std.f32.max(g.hard, n.hard)
+            n_new += 1.0
+            if is_black(n.key) { deep = std.f32.max(deep, std.f32.min(0.082, 0.067 - DEEP[n.finger.to_u64()])) }
+            held.push(n)
+        }
+        g.want = g.want / n_new
+        g.side = g.side / n_new / 0.05
+        g.zwant = deep
+        g.z = deep
+        // The keys just struck come first; those held from before give way.
+        for pass in 0u32..2 { for n in held {
+            if (n.at >= first.at) != (pass == 0) { continue }
+            g.free = std.f32.max(g.free, n.at + n.hold)
+            let u = place[n.key.to_u64()] * s
+            let lo = std.f32.max(g.lo, u - MOST[n.finger.to_u64()])
+            let hi = std.f32.min(g.hi, u - LEAST[n.finger.to_u64()])
+            if lo <= hi {
+                g.lo = lo
+                g.hi = hi
+            } else if pass == 0 {
+                let m = (lo + hi) * 0.5
+                g.lo = m
+                g.hi = m
+            }
+        } }
+        g.h = std.f32.clamp(g.want, g.lo, g.hi)
+        out.push(g)
+    }
+    let n = out.len()
+    for turn_ in 0u32..60 {
+        for j in 0..n {
+            let g = out[j]
+            let a: f32 = 0.6
+            let sum = a * g.want
+            let zall: f32 = if g.zwant > 0.045 { 3.0 } else { 0.5 }
+            let zsum = zall * g.zwant
+            for q in 0u32..2 {
+                if (q == 0 && j == 0) || (q == 1 && j + 1 == n) { continue }
+                let o = out[if q == 0 { j - 1 } else { j + 1 }]
+                let k = std.f32.min(3.0, 0.16 / std.f32.max(0.04, (o.at - g.at).abs()))
+                a += k
+                sum += k * o.h
+                zall += k
+                zsum += k * o.z
+            }
+            out[j].h = std.f32.clamp(sum / a, g.lo, g.hi)
+            out[j].z = zsum / zall
+        }
+    }
+    move out
+}
+/// From chord to chord, with stops where there is time to stop.
+priv fn path(g: Vec<Grip>) -> Vec<Way> {
+    let out: Vec<Way> = []
+    for i in 0..g.len() {
+        let a = g[i]
+        out.push(Way { at: a.at, h: a.h, z: a.z, dh: 0.0, dz: 0.0 })
+        if i + 1 == g.len() { break }
+        let b = g[i + 1]
+        if b.at - a.at < 0.20 { continue }
+        let trip = 0.09 + 0.42 * std.f32.sqrt((b.h - a.h).abs())
+        let there = b.at - std.f32.min(0.07, (b.at - a.at) * 0.25)
+        let go = std.f32.max(a.at + 0.06, std.f32.min(a.free, there - trip))
+        if go < there - 0.04 { out.push(Way { at: go, h: a.h, z: a.z, dh: 0.0, dz: 0.0 }) }
+        out.push(Way { at: there, h: b.h, z: b.z, dh: 0.0, dz: 0.0 })
+    }
+    if out.len() < 3 { return move out }
+    for i in 1..out.len() - 1 {
+        let p = out[i - 1]
+        let q = out[i]
+        let r = out[i + 1]
+        out[i].dh = slope(p.at, q.at, r.at, p.h, q.h, r.h)
+        out[i].dz = slope(p.at, q.at, r.at, p.z, q.z, r.z)
+    }
+    move out
+}
+/// The speed in the middle of three points that makes no hump the points do not have.
+priv fn slope(t0: f32, t1: f32, t2: f32, a: f32, b: f32, c: f32) -> f32 {
+    let d0 = (b - a) / std.f32.max(0.001, t1 - t0)
+    let d1 = (c - b) / std.f32.max(0.001, t2 - t1)
+    if d0 * d1 <= 0.0 { 0.0 } else { 2.0 * d0 * d1 / (d0 + d1) }
+}
+priv fn along_(t: f32, a: f32, b: f32, x0: f32, x1: f32, v0: f32, v1: f32) -> f32 {
+    let w = std.f32.max(0.0001, b - a)
+    let k = santa.clamp01((t - a) / w)
+    let k2 = k * k
+    let k3 = k2 * k
+    (2.0 * k3 - 3.0 * k2 + 1.0) * x0 + (k3 - 2.0 * k2 + k) * w * v0 + (3.0 * k2 - 2.0 * k3) * x1 + (k3 - k2) * w * v1
+}
+/// The hand's place at `t`: reach, and how far in.
+priv fn Pianist.place(p: Pianist, hand: u64, t: f32) -> (f32, f32) {
+    let n = p.ways[hand].len()
+    if n == 0 { return (0.25, 0.04) }
+    let a: u64 = 0
+    let b = n
+    while a < b {
+        let m = (a + b) / 2
+        if p.ways[hand][m].at <= t { a = m + 1 } else { b = m }
+    }
+    if a == 0 { return (p.ways[hand][0].h, p.ways[hand][0].z) }
+    if a == n { return (p.ways[hand][n - 1].h, p.ways[hand][n - 1].z) }
+    let q = p.ways[hand][a - 1]
+    let r = p.ways[hand][a]
+    (along_(t, q.at, r.at, q.h, r.h, q.dh, r.dh), along_(t, q.at, r.at, q.z, r.z, q.dz, r.dz))
+}
+/// All the notes of one finger.
+priv fn Pianist.practise(p: Pianist, tune: Tune, place: Vec<f32>, hand: u32, finger: u32) -> Vec<Touch> {
+    let out: Vec<Touch> = []
+    let f = finger.to_u64()
+    for n in tune.notes {
+        if n.hand != hand || n.finger != finger { continue }
+        let u = place[n.key.to_u64()] * way_of(hand)
+        let c = out.len()
+        if c > 0 {
+            // One finger on two neighbours lies across them both.
+            if n.at < out[c - 1].at + 0.012 { continue }
+            out[c - 1].end = std.f32.max(out[c - 1].at + 0.02, std.f32.min(out[c - 1].end, n.at - 0.085))
+        }
+        let end = n.at + n.hold
+        // He lets go of what his hand has to leave behind; the pedal holds it.
+        while end > n.at + 0.09 {
+            let d = u - p.place(hand.to_u64(), end).0
+            if d > LEAST[f] - 0.012 && d < MOST[f] + 0.012 { break }
+            end -= 0.02
+        }
+        let deep = p.place(hand.to_u64(), n.at).1 + DEEP[f]
+        out.push(Touch { at: n.at, end, key: n.key, u, z: if is_black(n.key) { std.f32.clamp(deep, 0.063, 0.098) } else { std.f32.clamp(deep, 0.013, 0.043) }, hard: n.hard })
+    }
+    move out
+}
+/// Both ways over the numbers, each leaving `keep` of the last behind.
+priv fn smear(mut x: Vec<f32>, keep: f32) {
+    let v = x[0]
+    for i in 0..x.len() {
+        v = v * keep + x[i] * (1.0 - keep)
+        x[i] = v
+    }
+    for i in 0..x.len() {
+        let j = x.len() - 1 - i
+        v = v * keep + x[j] * (1.0 - keep)
+        x[j] = v
+    }
+}
+priv fn Pianist.feel(mut p: Pianist, tune: Tune, place: Vec<f32>) {
+    let n = ((p.end + 3.0) * RATE).to_u64()
+    let force: Vec<f32> = Vec.filled(n, 0.0f32)
+    let beat: Vec<f32> = Vec.filled(n, 0.0f32)
+    let where_: Vec<f32> = Vec.filled(n, 0.0f32)
+    let weight: Vec<f32> = Vec.filled(n, 0.004f32)
+    for q in tune.notes {
+        let i = (std.f32.max(0.0, q.at) * RATE).to_u64()
+        if i >= n { continue }
+        force[i] = std.f32.max(force[i], q.hard)
+        beat[i] = std.f32.max(beat[i], q.hard * q.hard)
+        where_[i] += place[q.key.to_u64()] * (0.4 + q.hard)
+        weight[i] += 0.4 + q.hard
+    }
+    // As loud as the loudest note of the last half second.
+    let top: f32 = 0.0
+    for i in 0..n {
+        top = std.f32.max(force[i], top - 0.6 / RATE)
+        force[i] = top
+    }
+    smear(mut force, 0.965)
+    smear(mut beat, 0.72)
+    for pass in 0u32..2 {
+        smear(mut where_, 0.982)
+        smear(mut weight, 0.982)
+    }
+    for i in 0..n { where_[i] = where_[i] / std.f32.max(0.0001, weight[i]) }
+    p.loud = force
+    p.beat = beat
+    p.middle = where_
+}
+priv fn at_(x: Vec<f32>, t: f32) -> f32 {
+    let k = std.f32.clamp(t * RATE, 0.0, (x.len() - 2).to_f32())
+    let i = k.to_u64()
+    santa.mixf(x[i], x[i + 1], k - i.to_f32())
+}
+
+/// Between his hands on the keyboard, in the world: what a close look should follow.
+pub fn Pianist.focus(p: Pianist, tune: Tune, at: f32) -> santa.V3 { keyboard().world(santa.v3(std.f32.clamp(at_(p.middle, at), -0.45, 0.45), 0.02, 0.05)) }
+
+/// One hand, ready to be drawn: its frame, and where the middle of each finger's end is in it.
+pub struct Hand {
+    /// 0 left, 1 right.
+    pub hand: u32
+    /// Mirrored for the right hand, so that both are drawn as one.
+    pub f: santa.Frame
+    pub tips: [santa.V3; 5]
+}
+/// A finger from its first joint to the middle of its end: the three points after the first. It never bends backwards.
+pub fn curl(root: santa.V3, tip: santa.V3, pole: santa.V3, bones: [f32; 3]) -> [santa.V3; 3] {
+    let d = tip.sub(root)
+    let dir = d.unit(santa.v3(0.0, 0.0, 1.0))
+    let far = std.f32.clamp(d.len(), 0.022, (bones[0] + bones[1] + bones[2]) * 0.997)
+    let up = pole.sub(dir.scale(pole.dot(dir))).unit(santa.UP)
+    let a: f32 = 0.0
+    let b: f32 = 2.05
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    for i in 0u32..13 {
+        let m = (a + b) * 0.5
+        x = bones[0] + bones[1] * std.f32.cos(m) + bones[2] * std.f32.cos(m * 1.62)
+        y = bones[1] * std.f32.sin(m) + bones[2] * std.f32.sin(m * 1.62)
+        if x * x + y * y > far * far { a = m } else { b = m }
+    }
+    let l = std.f32.max(0.0001, std.f32.sqrt(x * x + y * y))
+    // The first bone rises by as much as the rest comes down.
+    let e = dir.scale(x / l).add(up.scale(y / l))
+    let g = up.scale(x / l).sub(dir.scale(y / l))
+    let m = (a + b) * 0.5
+    let one = root.add(e.scale(bones[0]))
+    let two = one.add(e.scale(bones[1] * std.f32.cos(m))).sub(g.scale(bones[1] * std.f32.sin(m)))
+    [one, two, two.add(e.scale(bones[2] * std.f32.cos(m * 1.62))).sub(g.scale(bones[2] * std.f32.sin(m * 1.62)))]
+}
+priv fn pole_of(finger: u64) -> santa.V3 { if finger == 0 { santa.v3(-1.0, 0.18, 0.05) } else { santa.v3(0.0, 1.0, 0.55) } }
+/// The joints of a finger, the first included, in the hand's frame.
+pub fn Hand.finger(h: Hand, i: u64) -> [santa.V3; 4] {
+    let c = curl(ROOTS[i], h.tips[i], pole_of(i), BONES[i])
+    [ROOTS[i], c[0], c[1], c[2]]
+}
+
+/// A bump that starts at `a` and is gone at `b`.
+priv fn swell(x: f32, a: f32, rise: f32, fall: f32, b: f32) -> f32 { smooth(a, a + rise, x) * (1.0 - smooth(b - fall, b, x)) }
+
+/// Both hands at the keys.
+pub fn Pianist.hands(p: Pianist, down: Vec<f32>, t: f32) -> [Hand; 2] {
+    let l = p.place(0, t).0
+    let r = p.place(1, t).0
+    // Close together, the left one goes over the right, as the score has it cross.
+    let near = 1.0 - smooth(0.075, 0.165, l + r)
+    [p.hand(0, down, t, near), p.hand(1, down, t, -near)]
+}
+priv fn Pianist.hand(p: Pianist, hand: u32, down: Vec<f32>, t: f32, over: f32) -> Hand {
+    let s = way_of(hand)
+    let side = hand.to_u64()
+    let at = p.place(side, t)
+    let gs = p.grips[side].len()
+    let a: u64 = 0
+    let b = gs
+    while a < b {
+        let m = (a + b) / 2
+        if p.grips[side][m].at <= t { a = m + 1 } else { b = m }
+    }
+    // Weight falls into the keys on accents, and the hand comes off them where there is time.
+    let drop: f32 = 0.0
+    let roll: f32 = 0.0
+    let all: f32 = 0.35
+    let lift: f32 = 0.0
+    for j in (if a > 4 { a - 4 } else { 0u64 })..(if gs < a + 4 { gs } else { a + 4 }) {
+        let g = p.grips[side][j]
+        let d = t - g.at
+        let room = if j + 1 < gs { std.f32.min(1.0, (p.grips[side][j + 1].at - g.at) / 0.24) } else { 1.0 }
+        drop += g.hard * g.hard * room * (smooth(-0.05, 0.03, d) * (1.0 - smooth(0.04, 0.30, d)) - 0.6 * smooth(-0.24, -0.09, d) * (1.0 - smooth(-0.08, 0.0, d)))
+        let w = std.f32.exp(-d * d * 150.0)
+        roll += w * g.side
+        all += w
+    }
+    roll = roll / all
+    if a > 0 && a < gs {
+        let g = p.grips[side][a - 1]
+        let n = p.grips[side][a]
+        let go = std.f32.min(g.free, n.at - 0.12)
+        let gap = n.at - go
+        if gap > 0.16 { lift = std.f32.min(0.062, 0.13 * gap) * (0.35 + 0.65 * n.hard) * swell(t, go, gap * 0.5, std.f32.min(gap * 0.5, 0.2), n.at - 0.03) }
+        // Leaps are arcs.
+        let far = (n.h - g.h).abs()
+        if far > 0.05 { lift += std.f32.min(0.05, 0.16 * far) * swell(t, go, gap * 0.5, gap * 0.5, n.at) }
+    } else if a > 0 {
+        // The last chord: he throws his hands up.
+        lift = 0.16 * p.grips[side][a - 1].hard * swell(t, p.grips[side][a - 1].free - 0.02, 0.35, 0.8, p.grips[side][a - 1].free + 1.6)
+    }
+    let turn_ = std.f32.clamp((at.0 - 0.24) * 0.62, -0.38, 0.38)
+    let sy = std.f32.sin(turn_)
+    let cy = std.f32.cos(turn_)
+    let tilt = 0.17 * std.f32.clamp(roll, -1.2, 1.2) * (0.5 + 0.5 * at_(p.loud, t))
+    let sr = std.f32.sin(tilt)
+    let cr = std.f32.cos(tilt)
+    // In the keyboard's own directions, but with `x` along the reach.
+    let fz = santa.v3(sy, 0.0, cy)
+    let fx = santa.v3(cy * cr, -sr, -sy * cr)
+    let fy = santa.v3(cy * sr, cr, -sy * sr)
+    let high = 0.050 - 0.013 * drop + lift + 0.030 * std.f32.max(0.0, over) - 0.006 * std.f32.max(0.0, -over)
+    let o = santa.v3(at.0, high, at.1 + 0.022 * over).sub(fz.scale(AHEAD))
+    let tips: [santa.V3; 5] = [santa.ZERO; 5]
+    let firm: [f32; 5] = [0.0; 5]
+    for i in 0u64..5 {
+        // Where it would hang if it had nothing to do.
+        let rest = o.add(fz.scale(AHEAD + DEEP[i])).add(fx.scale(EASE[i]))
+        rest = santa.v3(rest.x, std.f32.max(0.017, 0.017 + (high - 0.050) * 0.9) + if i == 0 { 0.0f32 } else { 0.003 }, rest.z)
+        let q = p.tip(side * 5 + i, down, t, rest)
+        tips[i] = q.0.add(santa.v3(0.0, THICK[i], 0.0))
+        firm[i] = q.1
+    }
+    // Whatever a finger lacks, the whole hand moves.
+    for pass in 0u32..4 {
+        for i in 0u64..5 {
+            let root = o.add(fx.scale(ROOTS[i].x)).add(fy.scale(ROOTS[i].y)).add(fz.scale(ROOTS[i].z))
+            let d = tips[i].sub(root)
+            let long = (BONES[i][0] + BONES[i][1] + BONES[i][2]) * 0.985
+            let lack = std.f32.max(0.0, d.len() - long) * firm[i]
+            o = o.add(d.unit(santa.UP).scale(lack * 1.02))
+        }
+    }
+    let near: [santa.V3; 5] = [santa.ZERO; 5]
+    for i in 0u64..5 {
+        let d = tips[i].sub(o)
+        near[i] = santa.v3(d.dot(fx), d.dot(fy), d.dot(fz))
+    }
+    Hand { hand, f: santa.Frame { p: keyboard().p.add(out_(o, s)), x: out_(fx, s), y: out_(fy, s), z: out_(fz, s) }, tips: near }
+}
+/// From the reach of a hand to the world, as a direction.
+priv fn out_(v: santa.V3, s: f32) -> santa.V3 {
+    let k = keyboard()
+    k.x.scale(v.x * s).add(k.y.scale(v.y)).add(k.z.scale(v.z))
+}
+/// Where the end of a finger touches, or is about to: reach, height over the white keys, how far in; and how sure it is.
+priv fn Pianist.tip(p: Pianist, list: u64, down: Vec<f32>, t: f32, rest: santa.V3) -> (santa.V3, f32) {
+    let n = p.touches[list].len()
+    let a: u64 = 0
+    let b = n
+    while a < b {
+        let m = (a + b) / 2
+        if p.touches[list][m].at - 0.045 <= t { a = m + 1 } else { b = m }
+    }
+    let gone: f32 = 0.0
+    let come: f32 = 0.0
+    let left = rest
+    let next = rest
+    let free = t - 1.0
+    if a > 0 {
+        let q = p.touches[list][a - 1]
+        free = q.end
+        let quick: f32 = if a < n { std.f32.clamp(p.touches[list][a].at - 0.045 - q.end, 0.03, 0.11) } else { 0.11 }
+        gone = 1.0 - smooth(q.end, q.end + quick, t)
+        left = santa.v3(q.u, top_of(q.key) - sink(q.key, q.z) * down[q.key.to_u64()], q.z)
+    }
+    if a < n {
+        let q = p.touches[list][a]
+        let from = std.f32.max(free, q.at - 0.24)
+        come = smooth(from, std.f32.max(from + 0.02, q.at - 0.055), t)
+        // Raised, then straight down.
+        next = santa.v3(q.u, top_of(q.key) + (0.007 + 0.017 * q.hard) * (1.0 - smooth(q.at - 0.095, q.at - 0.04, t)), q.z)
+    }
+    let sum = std.f32.max(1.0, gone + come)
+    gone = gone / sum
+    come = come / sum
+    let at = left.scale(gone).add(next.scale(come)).add(rest.scale(1.0 - gone - come))
+    // Up and over whatever is between.
+    let hop = 0.011 * 4.0 * std.f32.max(gone * (1.0 - gone), come * (1.0 - come) * 0.4)
+    (santa.v3(at.x, at.y + hop, at.z), std.f32.max(gone, come))
+}
+
+// ---- what he looks like ----------------------------------------------------
+priv const SKIN: santa.V3 = santa.V3 { x: 0.60, y: 0.335, z: 0.225 }
+priv const BLUSH: santa.V3 = santa.V3 { x: 0.62, y: 0.215, z: 0.145 }
+priv const NAIL: santa.V3 = santa.V3 { x: 0.80, y: 0.50, z: 0.41 }
+priv const LINEN: santa.V3 = santa.V3 { x: 0.92, y: 0.90, z: 0.86 }
+priv const NIGHT: santa.V3 = santa.V3 { x: 0.013, y: 0.026, z: 0.095 }
+priv const SILK: santa.V3 = santa.V3 { x: 0.30, y: 0.018, z: 0.028 }
+priv const DUSK: santa.V3 = santa.V3 { x: 0.030, y: 0.030, z: 0.042 }
+priv const SILVER: santa.V3 = santa.V3 { x: 0.62, y: 0.61, z: 0.62 }
+priv const PLAIN: f32 = santa.M_PLAIN
+
+/// A bone with flesh on it: the thicker end runs out into the thinner.
+priv fn bone(mut b: santa.Batch, a: santa.V3, c: santa.V3, r0: f32, r1: f32, hue: santa.V3) {
+    b.limb(a, c, r1, M_SKIN, hue)
+    let l = c.sub(a).len()
+    b.put(santa.BALL, santa.Frame.along(a.mix(c, 0.22), c.sub(a), santa.UP), santa.v3(r0, l * 0.42 + r0 * 0.6, r0), 0.0, M_SKIN, hue)
+}
+/// A place in a hand, turned as `g` is.
+priv fn on(f: santa.Frame, g: santa.Frame, x: f32, y: f32, z: f32) -> santa.Frame { santa.Frame { p: f.world(santa.v3(x, y, z)), x: g.x, y: g.y, z: g.z } }
+/// A hand. `h.f` may be mirrored: points go through it, solids do not.
+pub fn draw_hand(mut b: santa.Batch, h: Hand, elbow: santa.V3, far: f32) {
+    let f = h.f
+    let near = far < 3.5
+    let s = way_of(h.hand)
+    // The same frame, right-handed.
+    let g = santa.Frame { p: f.p, x: f.x.scale(s), y: f.y, z: f.z }
+    // The palm: a rounded slab, and the bones of the hand fanning out over it.
+    b.put(santa.BOX, on(f, g, 0.001, -0.003, 0.058), santa.v3(0.0325, 0.0125, 0.034), 0.0122, M_SKIN, SKIN)
+    b.put(santa.BALL, on(f, g, 0.0, -0.001, 0.018), santa.v3(0.0285, 0.0165, 0.036), 0.0, M_SKIN, SKIN)
+    for i in 1u64..5 {
+        let r = ROOTS[i]
+        b.limb(on(f, g, r.x * 0.52, 0.0015, 0.014).p, on(f, g, r.x, r.y - 0.0035, r.z).p, 0.0112, M_SKIN, SKIN)
+        // Knuckles, and the web between two fingers.
+        b.put(santa.BALL, on(f, g, r.x, r.y - 0.0008, r.z), santa.v3(0.0100, 0.0096, 0.0112), 0.0, M_SKIN, SKIN.mix(BLUSH, 0.35))
+        if i > 1 {
+            let q = ROOTS[i - 1]
+            b.limb(on(f, g, q.x, q.y - 0.010, q.z + 0.006).p, on(f, g, r.x, r.y - 0.010, r.z + 0.006).p, 0.0068, M_SKIN, SKIN)
+        }
+    }
+    // The heel of the hand, the ball of the thumb, and the skin from it to the first finger.
+    let thumb = h.finger(0)
+    b.put(santa.BALL, on(f, g, 0.024, -0.008, 0.038), santa.v3(0.0125, 0.0135, 0.036), 0.0, M_SKIN, SKIN)
+    b.put(santa.BALL, santa.Frame.along(f.world(thumb[0].mix(thumb[1], 0.45)), f.world(thumb[1]).sub(f.world(thumb[0])), f.y), santa.v3(0.0158, 0.034, 0.0148), 0.0, M_SKIN, SKIN)
+    b.limb(f.world(thumb[0].mix(thumb[1], 0.72)), on(f, g, -0.022, -0.004, 0.070).p, 0.0088, M_SKIN, SKIN)
+    b.limb(f.world(thumb[0].mix(thumb[1], 0.42)), on(f, g, -0.018, -0.004, 0.052).p, 0.0118, M_SKIN, SKIN)
+    for i in 0u64..5 {
+        let j = h.finger(i)
+        let q: [santa.V3; 4] = [f.world(j[0]), f.world(j[1]), f.world(j[2]), f.world(j[3])]
+        let r = THICK[i]
+        let tint = SKIN.mix(BLUSH, 0.30)
+        bone(mut b, q[0], q[1], r * 1.18, r * 1.04, SKIN)
+        bone(mut b, q[1], q[2], r * 1.07, r * 0.98, SKIN)
+        b.limb(q[2], q[3], r * 0.97, M_SKIN, SKIN.mix(BLUSH, 0.12))
+        if !near { continue }
+        // Joints, the pad, the nail.
+        for k in 1u64..3 {
+            b.put(santa.BALL, santa.Frame.along(q[k], q[k + 1].sub(q[k - 1]), f.y), santa.v3(r * 1.05, r * 1.30, r * 1.05), 0.0, M_SKIN, tint)
+        }
+        let back = if i == 0 { f.y.scale(0.75).add(f.x.scale(-0.65)) } else { f.y.scale(0.8).add(f.z.scale(0.6)) }
+        let e = santa.Frame.along(q[3], q[3].sub(q[2]), back)
+        b.put(santa.BALL, e.moved(santa.v3(0.0, -r * 0.10, -r * 0.10)), santa.v3(r * 0.99, r * 1.25, r * 0.98), 0.0, M_SKIN, tint)
+        b.put(santa.BOX, e.moved(santa.v3(0.0, r * 0.10, r * 0.76)).pitch(-0.10), santa.v3(r * 0.66, r * 0.78, r * 0.20), r * 0.19, M_IVORY, NAIL)
+    }
+    // The wrist, the cuff with its gold link.
+    let c = santa.Frame.along(f.p, elbow.sub(f.p), f.y)
+    b.put(santa.PILL, c.moved(santa.v3(0.0, 0.010, -0.002)), santa.v3(0.0245, 0.055, 0.0185), 0.0185, M_SKIN, SKIN)
+    b.put(santa.DRUM, c.moved(santa.v3(0.0, 0.048, 0.0)), santa.v3(0.0345, 0.016, 0.0300), 0.0, PLAIN, LINEN)
+    b.put(santa.RING, c.moved(santa.v3(0.0, 0.033, 0.0)).pitch(1.5707964), santa.v3(0.0365, 0.0320, 0.018), 0.0, PLAIN, LINEN)
+    b.ball(c, santa.v3(0.0, 0.046, 0.031), santa.v3(0.0045, 0.0045, 0.004), santa.M_GOLD, GILT)
+}
+/// Two bones from `a` to `c`: where the joint between them is.
+priv fn hinge(a: santa.V3, c: santa.V3, l0: f32, l1: f32, pole: santa.V3) -> santa.V3 {
+    let d = c.sub(a)
+    let dir = d.unit(santa.UP)
+    let l = std.f32.clamp(d.len(), 0.05, (l0 + l1) * 0.999)
+    let x = (l0 * l0 - l1 * l1 + l * l) / (2.0 * l)
+    let y = std.f32.sqrt(std.f32.max(0.0, l0 * l0 - x * x))
+    a.add(dir.scale(x)).add(pole.sub(dir.scale(pole.dot(dir))).unit(santa.UP).scale(y))
+}
+
+// ---- where he is -----------------------------------------------------------
+/// Where he stands up from the bench, between it and the keys.
+priv const RISE: santa.V3 = santa.V3 { x: 1.87, y: 0.40, z: 2.55 }
+/// The way he goes: `leg` 0 from the wings to where he bows, 1 from there round the bench. `k` is how much of it is behind him.
+priv fn road(leg: u32, k: f32) -> santa.V3 {
+    let a = bow_spot().p
+    if leg == 0 { return wings().mix(a, k) }
+    let c = santa.v3(1.88, STAGE, 1.62)
+    a.mix(c, k).mix(c.mix(RISE, k), k)
+}
+/// Both feet and how high the hips are carried, `k` of the way along. A foot on the floor stays where it is.
+priv fn steps(leg: u32, k: f32, yaw: f32) -> (santa.V3, santa.V3, f32) {
+    let long = if leg == 0 { wings().sub(bow_spot().p).len() } else { 1.42 }
+    let n: f32 = if leg == 0 { 9.0 } else { 2.0 }
+    let l = long / n
+    let d = k * long
+    let q = std.f32.floor(k * n)
+    let f = k * n - q
+    // Standing still, both feet are under him.
+    let still = 1.0 - smooth(0.0, 0.45 * l, d) * (1.0 - smooth(long - 0.45 * l, long, d))
+    let on = santa.mixf((q + 0.5) * l, d, still)
+    let g = smooth(0.05, 0.95, f)
+    let off = santa.mixf((q - 0.5) * l + 2.0 * l * g, d, still)
+    let side = santa.v3(std.f32.cos(yaw), 0.0, -std.f32.sin(yaw)).scale(0.085)
+    let a = road(leg, santa.clamp01(on / long))
+    let b = road(leg, santa.clamp01(off / long)).add(santa.v3(0.0, 0.09 * std.f32.sin(3.1415927 * g) * (1.0 - still), 0.0))
+    let bob = 0.022 * std.f32.sin(3.1415927 * f) * (1.0 - still)
+    if std.f32.rem_euclid(q, 2.0) > 0.5 { (b.add(side), a.sub(side), bob) } else { (a.add(side), b.sub(side), bob) }
+}
+
+/// Every place on him that something hangs from, at one moment.
+@derive(Copy)
+pub struct Body {
+    pub hips: santa.Frame
+    pub chest: santa.Frame
+    pub head: santa.Frame
+    pub left: santa.V3
+    pub right: santa.V3
+    /// 1 when his hands belong to the keys.
+    play: f32
+    sat: f32
+    /// How far apart his feet are on their way.
+    swing: f32
+    bow: f32
+    glad: f32
+    /// Eyes, 1 open.
+    open: f32
+    loud: f32
+}
+pub fn Pianist.body(p: Pianist, t: Turn) -> Body {
+    let leaving = t.at > p.end
+    let walk = smooth(0.0, 0.60, t.sat)
+    let down = smooth(0.52, 1.0, t.sat)
+    let leg: u32 = if walk > 0.0 { 1 } else { 0 }
+    let k = if leg == 1 { walk } else { t.come }
+    // He turns to the hall, then to the keys; and goes off the way he came.
+    let yaw = if leg == 1 { santa.mixf(-3.1415927, -1.5707964, smooth(0.0, 0.5, walk)) } else if leaving { santa.mixf(1.03, 3.1415927, smooth(0.80, 1.0, t.come)) } else { santa.mixf(-2.11, -3.1415927, smooth(0.84, 1.0, t.come)) }
+    let s = steps(leg, k, yaw)
+    let playing = down * (if leaving { 1.0 - smooth(p.end + 1.2, p.end + 2.4, t.at) } else { smooth(-2.0, -0.6, t.at) })
+    let loud = at_(p.loud, t.at) * playing
+    let beat = at_(p.beat, t.at) * playing
+    let middle = at_(p.middle, t.at) * playing
+    let slow = std.f32.sin(t.at * 0.83) + 0.6 * std.f32.sin(t.at * 0.47 + 1.0)
+    let dream = playing * (1.0 - smooth(0.30, 0.62, loud)) * smooth(-0.2, 0.8, std.f32.sin(t.at * 0.31))
+    let lean = 0.03 + 0.05 * down + playing * (0.10 + 0.24 * loud + 0.10 * beat + 0.035 * slow * (0.4 + loud)) + 1.02 * t.bow
+    let at = road(leg, k).add(santa.v3(0.0, 0.895 + s.2, 0.0)).mix(bench().world(santa.v3(0.0, 0.105, 0.02)), down)
+    at = at.sub(santa.Frame.at(santa.ZERO, yaw).z.scale(0.14 * t.bow))
+    let side = playing * (middle * 0.34 + 0.035 * slow)
+    let hips = santa.Frame.at(at, yaw)
+    let spine = hips.pitch(-lean * 0.75).roll(-side * 0.8)
+    let chest = spine.moved(santa.v3(0.0, 0.30, 0.0)).pitch(-lean * 0.35).roll(-side * 0.3)
+    // He watches his hands; in quiet places he shuts his eyes and lets his head go back.
+    let nod = playing * (0.34 + 0.14 * loud + 0.16 * beat) - 0.6 * dream + 0.35 * t.bow - 0.02
+    let glance = playing * (std.f32.clamp(middle * 1.5, -0.7, 0.7) + 0.10 * std.f32.sin(t.at * 0.9) * loud)
+    // On his way he looks at the audience.
+    let hall = if leg == 0 && !leaving { smooth(0.15, 0.4, t.come) * (1.0 - smooth(0.80, 1.0, t.come)) * -0.85 } else { 0.0 }
+    let head = santa.Frame.along(chest.world(santa.v3(0.0, 0.245, 0.005)), chest.y.mix(santa.UP, 0.45), santa.Frame.at(santa.ZERO, yaw + glance + hall).z).pitch(-nod).roll(-side * 0.6).moved(santa.v3(0.0, 0.130, 0.012))
+    // Feet: under him, then the right one on the pedal and the left one drawn back.
+    let kb = keyboard()
+    let pedal = kb.world(santa.v3(-0.066, -0.735 + 0.075, 0.105))
+    let rest = kb.world(santa.v3(0.17, -0.735 + 0.07, -0.16))
+    let hop = santa.v3(0.0, 0.07 + 0.05 * std.f32.sin(3.1415927 * down), 0.0)
+    let blink = smooth(0.985, 0.995, std.f32.sin(t.clock * 1.7) * std.f32.sin(t.clock * 0.61 + 1.0))
+    Body {
+        hips, chest, head, play: playing, sat: down, bow: t.bow, glad: 1.0 - playing * 0.6, loud
+        left: s.0.add(hop).mix(rest, down), right: s.1.add(hop).mix(pedal, down)
+        swing: s.0.sub(s.1).dot(hips.z) * (1.0 - down), open: 1.0 - std.f32.max(smooth(0.0, 0.8, dream), blink)
+    }
+}
+/// A frame for a hand from the way its fingers point and the way its back looks.
+priv fn paw(hand: u32, p: santa.V3, z: santa.V3, y: santa.V3) -> santa.Frame {
+    let a = z.unit(santa.UP)
+    let u = y.sub(a.scale(y.dot(a))).unit(santa.UP)
+    santa.Frame { p, x: u.cross(a).scale(way_of(hand)), y: u, z: a }
+}
+priv fn blend(hand: u32, a: santa.Frame, b: santa.Frame, k: f32) -> santa.Frame { paw(hand, a.p.mix(b.p, k), a.z.mix(b.z, k), a.y.mix(b.y, k)) }
+/// The hand when it is not at the keys: at his side, on his heart in a bow, on his knee.
+priv fn Body.idle(o: Body, hand: u32) -> Hand {
+    let s = way_of(hand)
+    let c = o.chest
+    let g = o.hips
+    let swing = o.swing * -0.42 * s
+    let side = paw(hand, g.world(santa.v3(0.265 * s, -0.045 + swing.abs() * 0.10, 0.03 + swing)), g.z.scale(0.18 + swing).sub(santa.UP), g.x.scale(s))
+    let bent = if hand == 1 { paw(1, c.world(santa.v3(-0.10, -0.10, 0.185)), c.x.add(c.y.scale(0.25)), c.z) } else { paw(0, g.world(santa.v3(0.30, 0.12, -0.08)), g.z.scale(-0.4).sub(g.y), g.x) }
+    let knee = paw(hand, g.world(santa.v3(0.13 * s, 0.115, 0.27)), g.z.sub(g.y.scale(0.12)), g.y)
+    let tips: [santa.V3; 5] = [santa.ZERO; 5]
+    for i in 0u64..5 { tips[i] = santa.v3(EASE[i] * 0.92, if i == 0 { -0.032 } else { -0.026 }, AHEAD + DEEP[i] + 0.012) }
+    Hand { hand, f: blend(hand, blend(hand, side, bent, o.bow), knee, o.sat), tips }
+}
+
 /// Draws him. `far` is how far away the eye is.
 pub fn Pianist.draw(p: Pianist, mut b: santa.Batch, tune: Tune, t: Turn, far: f32) {
-    let f = bench()
-    b.ball(f, santa.v3(0.0, 0.35, 0.0), santa.v3(0.20, 0.36, 0.14), M_WOOL, BLACK)
-    b.ball(f, santa.v3(0.0, 0.85, 0.04), santa.v3(0.09, 0.12, 0.10), M_SKIN, FLESH)
+    let o = p.body(t)
+    let was = p.body(Turn { at: t.at - 0.14, ..t })
+    let keys = p.hands(tune.keys(t.at), t.at)
+    draw_legs(mut b, o, tune.pedal(t.at))
+    draw_coat(mut b, o, was)
+    draw_head(mut b, o, was, t, far)
+    for hand in 0u32..2 {
+        let s = way_of(hand)
+        let h = o.idle(hand)
+        if o.play > 0.0 {
+            let q = keys[hand.to_u64()]
+            let f = blend(hand, h.f, q.f, o.play)
+            f.p = f.p.add(santa.v3(0.0, 0.40 * o.play * (1.0 - o.play), 0.0))
+            for i in 0u64..5 { h.tips[i] = h.tips[i].mix(q.tips[i], o.play) }
+            h.f = f
+        }
+        // The shoulder gives when the hand is far away.
+        let root = o.chest.world(santa.v3(0.175 * s, 0.135, 0.0))
+        let d = h.f.p.sub(root)
+        root = root.add(d.unit(santa.UP).scale(std.f32.max(0.0, d.len() - 0.565)))
+        let pole = o.hips.x.scale(s * (0.35 + 0.35 * o.play)).sub(o.hips.z.scale(0.55)).sub(santa.UP.scale(0.75))
+        let elbow = hinge(root, h.f.p, 0.300, 0.270, pole)
+        draw_hand(mut b, h, elbow, far)
+        let cuff = h.f.p.mix(elbow, 0.38)
+        b.ball(santa.Frame.along(root, elbow.sub(root), o.hips.z), santa.v3(0.0, 0.02, 0.0), santa.v3(0.064, 0.095, 0.064), M_VELVET, NIGHT)
+        b.limb(root, elbow, 0.052, M_VELVET, NIGHT)
+        b.limb(elbow, cuff, 0.0405, M_VELVET, NIGHT)
+        b.put(santa.BALL, santa.Frame.along(elbow.mix(cuff, 0.22), cuff.sub(elbow), santa.UP), santa.v3(0.052, 0.105, 0.052), 0.0, M_VELVET, NIGHT)
+        // A turned-back cuff of dark red silk.
+        let e = santa.Frame.along(h.f.p.mix(elbow, 0.245), elbow.sub(h.f.p), h.f.y)
+        b.put(santa.DRUM, e, santa.v3(0.0455, 0.020, 0.0430), 0.0, M_VELVET, SILK)
+        for k in [-0.010f32, 0.010] { b.ball(e, santa.v3(0.030 * s, k, 0.034), santa.v3(0.005, 0.005, 0.004), santa.M_GOLD, GILT) }
+    }
 }
-/// Between his hands on the keyboard, in the world: what a close look should follow.
-pub fn Pianist.focus(p: Pianist, tune: Tune, at: f32) -> santa.V3 { keyboard().world(santa.v3(0.0, 0.02, 0.05)) }
+priv fn draw_legs(mut b: santa.Batch, o: Body, pedal: f32) {
+    for q in [(1.0f32, o.left), (-1.0, o.right)] {
+        let hip = o.hips.world(santa.v3(0.090 * q.0, -0.01, 0.01))
+        let knee = hinge(hip, q.1, 0.44, 0.43, o.hips.z.add(santa.UP.scale(0.55 * o.sat)).add(o.hips.x.scale(q.0 * 0.10)))
+        b.limb(hip, knee, 0.073, M_WOOL, DUSK)
+        b.limb(knee, q.1, 0.052, M_WOOL, DUSK)
+        // The right heel stays on the floor and the toes on the pedal.
+        let toe = santa.Frame.along(q.1, santa.UP, o.hips.z).pitch(if q.0 < 0.0 { o.sat * (0.36 - 0.12 * pedal) } else { 0.0 })
+        b.ball(toe, santa.v3(0.0, -0.028, 0.055), santa.v3(0.047, 0.040, 0.125), M_LACQUER, BLACK)
+        b.put(santa.BOX, toe.moved(santa.v3(0.0, -0.052, -0.035)), santa.v3(0.036, 0.018, 0.034), 0.006, M_LACQUER, BLACK)
+        b.put(santa.BOX, toe.moved(santa.v3(0.0, 0.004, 0.072)).pitch(-0.35), santa.v3(0.022, 0.005, 0.016), 0.003, santa.M_GOLD, GILT)
+    }
+}
+priv fn draw_coat(mut b: santa.Batch, o: Body, was: Body) {
+    let c = o.chest
+    let g = o.hips
+    // Waist, back and shoulders.
+    b.ball(g, santa.v3(0.0, 0.035, -0.005), santa.v3(0.165, 0.130, 0.135), M_WOOL, DUSK)
+    b.ball(santa.Frame.along(g.p.mix(c.p, 0.62), c.p.sub(g.p), g.z), santa.ZERO, santa.v3(0.168, 0.185, 0.128), M_VELVET, NIGHT)
+    b.ball(c, santa.v3(0.0, 0.030, -0.008), santa.v3(0.196, 0.205, 0.138), M_VELVET, NIGHT)
+    b.put(santa.PILL, c.moved(santa.v3(0.0, 0.135, -0.012)).roll(1.5707964), santa.v3(0.066, 0.205, 0.076), 0.066, M_VELVET, NIGHT)
+    // Waistcoat, shirt, lapels, buttons.
+    b.ball(c, santa.v3(0.0, -0.045, 0.026), santa.v3(0.128, 0.200, 0.120), M_VELVET, SILK)
+    b.ball(c, santa.v3(0.0, 0.080, 0.040), santa.v3(0.075, 0.140, 0.100), PLAIN, LINEN)
+    for s in [1.0f32, -1.0] {
+        b.put(santa.BALL, c.moved(santa.v3(0.088 * s, 0.065, 0.098)).roll(s * 0.30).spin(-s * 0.55), santa.v3(0.036, 0.135, 0.018), 0.0, M_VELVET, SILK.mix(NIGHT, 0.35))
+        for k in 0u32..3 { b.ball(c, santa.v3(0.026 * s, -0.05 - 0.052 * k.to_f32(), 0.144 - 0.004 * k.to_f32()), santa.v3(0.0075, 0.0075, 0.005), santa.M_GOLD, GILT) }
+    }
+    // The cravat, in three folds, under a high collar.
+    let n = c.moved(santa.v3(0.0, 0.222, 0.012))
+    b.put(santa.DRUM, n, santa.v3(0.062, 0.040, 0.064), 0.0, PLAIN, LINEN)
+    b.put(santa.RING, c.moved(santa.v3(0.0, 0.205, -0.004)).pitch(1.75), santa.v3(0.090, 0.090, 0.110), 0.0, M_VELVET, NIGHT.scale(1.3))
+    for q in [(0.026f32, -0.5f32), (-0.026, 0.5)] { b.put(santa.BALL, n.moved(santa.v3(q.0, -0.028, 0.072)).roll(q.1 + 1.57), santa.v3(0.018, 0.036, 0.016), 0.0, PLAIN, LINEN) }
+    b.ball(n, santa.v3(0.0, -0.070, 0.082), santa.v3(0.026, 0.050, 0.018), PLAIN, LINEN)
+    // Holly in the buttonhole.
+    let v = c.moved(santa.v3(0.105, 0.105, 0.122)).spin(0.4)
+    for a in [0.9f32, -0.7, 0.1] { b.ball(v.roll(a), santa.v3(0.0, 0.026, 0.0), santa.v3(0.013, 0.028, 0.004), M_LACQUER, santa.v3(0.02, 0.22, 0.05)) }
+    for q in [(0.0f32, 0.0f32), (0.011, 0.006), (-0.008, 0.010)] { b.ball(v, santa.v3(q.0, q.1, 0.010), santa.v3(0.0075, 0.0075, 0.0075), M_LACQUER, santa.v3(0.75, 0.02, 0.03)) }
+    // Two tails: down his back, over the edge of the bench, and swinging after him.
+    let d = was.hips.p.sub(g.p)
+    let lag = santa.v3(d.dot(g.x), 0.0, d.dot(g.z)).scale(0.9)
+    let flick = 4.0 * o.sat * (1.0 - o.sat)
+    for s in [1.0f32, -1.0] {
+        let a = g.world(santa.v3(0.060 * s, 0.13, -0.088 - 0.10 * o.bow))
+        let m = g.world(santa.v3(0.070 * s, santa.mixf(-0.16, -0.055, o.sat) + 0.10 * flick, santa.mixf(-0.145, -0.165, o.sat) - 0.14 * flick))
+        let e = g.world(santa.v3(0.074 * s, santa.mixf(-0.34, -0.105, o.sat) + 0.17 * flick, santa.mixf(-0.160, -0.222, o.sat) - 0.22 * flick).add(lag.scale(0.6)))
+        let z = g.world(santa.v3(0.066 * s, santa.mixf(-0.54, -0.37, o.sat) + 0.22 * flick, santa.mixf(-0.170, -0.236, o.sat) - 0.26 * flick).add(lag))
+        for q in [(a, m, 0.068f32), (m, e, 0.070), (e, z, 0.062)] {
+            let r = q.1.sub(q.0)
+            b.put(santa.BOX, santa.Frame.along(q.0.mix(q.1, 0.5), r, g.z), santa.v3(q.2, r.len() * 0.5 + 0.012, 0.015), 0.0145, M_VELVET, NIGHT)
+        }
+        b.ball(g, santa.v3(0.045 * s, 0.13, -0.135), santa.v3(0.010, 0.010, 0.006), santa.M_GOLD, GILT)
+    }
+}
+priv fn draw_head(mut b: santa.Batch, o: Body, was: Body, t: Turn, far: f32) {
+    let h = o.head
+    b.limb(o.chest.world(santa.v3(0.0, 0.20, 0.0)), h.world(santa.v3(0.0, -0.05, -0.02)), 0.052, M_SKIN, SKIN)
+    // A big square skull, a strong jaw, round warm cheeks.
+    b.ball(h, santa.v3(0.0, 0.030, -0.004), santa.v3(0.104, 0.112, 0.112), M_SKIN, SKIN)
+    b.ball(h, santa.v3(0.0, -0.048, 0.016), santa.v3(0.088, 0.074, 0.088), M_SKIN, SKIN)
+    b.ball(h, santa.v3(0.0, -0.092, 0.064), santa.v3(0.036, 0.026, 0.028), M_SKIN, SKIN)
+    b.ball(h, santa.v3(0.0, -0.014, 0.112), santa.v3(0.026, 0.024, 0.027), M_SKIN, SKIN.mix(BLUSH, 0.75))
+    b.ball(h, santa.v3(0.0, 0.012, 0.102), santa.v3(0.015, 0.034, 0.018), M_SKIN, SKIN)
+    let smile = o.glad + 0.25 * o.loud
+    for s in [1.0f32, -1.0] {
+        b.ball(h, santa.v3(0.056 * s, -0.032 + 0.006 * smile, 0.072), santa.v3(0.032, 0.026 + 0.004 * smile, 0.026), M_SKIN, SKIN.mix(santa.v3(0.72, 0.13, 0.09), 0.55))
+        b.ball(h, santa.v3(0.102 * s, -0.005, -0.012), santa.v3(0.014, 0.028, 0.020), M_SKIN, SKIN.mix(BLUSH, 0.5))
+        // Eyes: large, dark and lively.
+        let e = h.moved(santa.v3(0.038 * s, 0.026, 0.088))
+        b.ball(e, santa.ZERO, santa.v3(0.0265, 0.0310, 0.0210), M_IVORY, santa.v3(1.0, 0.98, 0.95))
+        let look = santa.v3(0.003 * std.f32.sin(t.clock * 0.7) - 0.003 * s, -0.005 * o.play, 0.0135)
+        b.ball(e, look, santa.v3(0.0158, 0.0178, 0.0088), M_LACQUER, santa.v3(0.16, 0.075, 0.030))
+        b.ball(e, look.add(santa.v3(0.0, 0.0, 0.0035)), santa.v3(0.0092, 0.0104, 0.0062), M_LACQUER, santa.v3(0.006, 0.005, 0.005))
+        b.ball(e, look.add(santa.v3(0.0055, 0.0070, 0.0070)), santa.v3(0.0040, 0.0040, 0.0026), santa.M_GLOW, santa.v3(0.5, 0.5, 0.5))
+        // The lid comes down over the ball from above.
+        b.ball(e, santa.v3(0.0, santa.mixf(0.0036, 0.0290, o.open), santa.mixf(0.0045, -0.0010, o.open)), santa.v3(0.0285, santa.mixf(0.0310, 0.0085, o.open), 0.0222), M_SKIN, SKIN.mix(BLUSH, 0.35))
+        // Brows as thick as moustaches: up in the middle when he is moved, down when it thunders.
+        let storm = o.loud * o.play
+        b.put(santa.BALL, h.moved(santa.v3(0.041 * s, 0.078 + 0.014 * o.glad - 0.010 * storm, 0.098)).roll(s * (1.57 + 0.03 * o.glad - 0.36 * storm)), santa.v3(0.0125, 0.034, 0.0125), 0.0, M_HAIR, SILVER.scale(0.62))
+    }
+    // The mouth: a smile from cheek to cheek, and a laugh when he is carried away.
+    let was_ = santa.ZERO
+    for k in 0u32..9 {
+        let a = (k.to_f32() - 4.0) * 0.25
+        let q = santa.v3(0.046 * a, -0.071 + 0.024 * a * a * (0.35 + 0.65 * smile), 0.0)
+        let u = q.x / 0.088
+        let v = (q.y + 0.048) / 0.074
+        q.z = 0.0165 + 0.088 * std.f32.sqrt(1.0 - u * u - v * v)
+        let w = h.world(q)
+        if k > 0 { b.limb(was_, w, 0.0038 + 0.0012 * (1.0 - a * a), M_SKIN, santa.v3(0.30, 0.05, 0.045)) }
+        was_ = w
+    }
+    let laugh = 0.5 * o.glad + 0.8 * o.loud * o.play
+    b.ball(h, santa.v3(0.0, -0.0715 - 0.004 * laugh, 0.0945), santa.v3(0.026, 0.003 + 0.011 * laugh, 0.0095), M_SKIN, santa.v3(0.16, 0.018, 0.02))
+    b.ball(h, santa.v3(0.0, -0.0665, 0.0975), santa.v3(0.021, 0.0045 * std.f32.min(1.0, laugh), 0.0075), M_IVORY, santa.WHITE)
+    // The mane: a cap, and locks that stand off it every way and follow late.
+    b.ball(h, santa.v3(0.0, 0.050, -0.030), santa.v3(0.114, 0.116, 0.108), M_HAIR, SILVER)
+    let d = was.head.p.sub(h.p).scale(0.9)
+    let lag = santa.v3(std.f32.clamp(d.dot(h.x), -0.05, 0.05), std.f32.clamp(d.dot(h.y), -0.05, 0.05), std.f32.clamp(d.dot(h.z), -0.05, 0.05))
+    let n: u32 = if far < 9.0 { 74 } else { 40 }
+    for i in 0..n {
+        // Spread evenly over a ball, less the face.
+        let y = 1.0 - 1.55 * (i.to_f32() + 0.5) / n.to_f32()
+        let a = std.f32.rem_euclid(2.3999632 * i.to_f32(), 6.2831853)
+        let r = std.f32.sqrt(1.0 - y * y)
+        let q = santa.v3(r * std.f32.sin(a), y, r * std.f32.cos(a))
+        if (q.z > 0.40 - 0.10 * q.y && q.y < 0.72) || (q.z > 0.15 && q.y < 0.05 && q.x.abs() < 0.8) { continue }
+        let base = santa.v3(q.x * 0.106, 0.045 + q.y * 0.108, -0.024 + q.z * 0.104)
+        let wild = santa.v3(rnd(i, 21) - 0.5, rnd(i, 22) - 0.35, rnd(i, 23) - 0.75)
+        // Swept back and out, the low ones hanging.
+        let out = q.scale(0.75).add(wild.scale(0.75)).add(santa.v3(q.x * 0.35, if q.y < 0.1 { -0.75 } else { 0.12 }, -0.45)).unit(santa.UP)
+        let w0 = h.world(base)
+        let w1 = h.world(base.add(out.scale(0.063 + 0.045 * rnd(i, 24))).add(lag.scale(1.2 + rnd(i, 25))))
+        b.put(santa.BALL, santa.Frame.along(w0.mix(w1, 0.42), w1.sub(w0), h.world(q).sub(h.p)), santa.v3(0.027 + 0.009 * rnd(i, 26), w1.sub(w0).len() * 0.62 + 0.012, 0.019), 0.0, M_HAIR, SILVER.scale(0.78 + 0.45 * rnd(i, 27)))
+    }
+    for s in [1.0f32, -1.0] { b.put(santa.BALL, h.moved(santa.v3(0.095 * s, -0.030, 0.022)).roll(s * 0.12), santa.v3(0.015, 0.046, 0.022), 0.0, M_HAIR, SILVER.scale(0.9)) }
+}

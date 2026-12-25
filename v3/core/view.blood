@@ -36,7 +36,9 @@ pub fn Game.actors(g: Game, mut b: santa.Batch) {
     let far = g.eye.sub(k).len() * std.f32.min(1.0, g.half * 1.7)
     if g.sees(k, 2.5) {
         draw_action(mut b, g.tune.keys(g.at), g.tune.pedal(g.at), far)
-        g.man.draw(mut b, g.tune, turn(g.at, g.clock), far)
+        // Behind the door he is nobody's business.
+        let t = turn(g.at, g.clock)
+        if t.come > 0.001 { g.man.draw(mut b, g.tune, t, far) }
     }
     if g.hands > 0.02 && g.view == FROM_SEAT { draw_mine(mut b, santa.Frame.along(g.eye, santa.UP, g.look.sub(g.eye)), g.hands, g.beat_()) }
 }

@@ -93,7 +93,7 @@ pub fn Game.closer(mut g: Game) {
     g.cues.push(Cue { id: S_SWITCH, gain: 0.25, rate: 1.0 })
 }
 pub fn Game.turn_head(mut g: Game, a: f32, b: f32) {
-    let k = g.half / 0.55
+    let k = g.half / 0.50
     let most: f32 = if g.view == FROM_SEAT { 3.0 } else if g.view == GLASSES { 0.9 } else { 0.5 }
     g.yaw = std.f32.clamp(g.yaw + a * k, -most, most)
     g.nod = std.f32.clamp(g.nod + b * k, if g.view == FROM_SEAT { -0.9 } else { -0.4 }, if g.view == FROM_SEAT { 1.35 } else { 0.5 })
@@ -198,8 +198,8 @@ priv fn Game.camera(mut g: Game, dt: f32) {
     let there = g.man.focus(g.tune, g.at)
     let who = if turn(g.at, g.clock).sat > 0.5 { there.add(santa.v3(0.3, 0.32, 0.0)) } else { santa.v3(2.2, 1.6, 2.2) }
     let from = me
-    let to = santa.v3(0.7, 2.05, 2.6)
-    let half: f32 = 0.62
+    let to = santa.v3(0.75, 1.72, 2.6)
+    let half: f32 = 0.47
     if g.view == GLASSES {
         to = who
         half = 0.115
