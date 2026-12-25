@@ -1,0 +1,172 @@
+namespace valley
+
+priv fn run(mut g: Game, seconds: f32) {
+    for k in 0u32..(seconds * 60.0).to_u32() { g.update(1.0 / 60.0) }
+}
+/// Walks to a place in a straight line, for at most `seconds`; says how far off it ended.
+priv fn walk(mut g: Game, to: santa.V3, seconds: f32) -> f32 {
+    for k in 0u32..(seconds * 60.0).to_u32() {
+        let d = to.sub(g.p)
+        let far = santa.v3(d.x, 0.0, d.z).len()
+        if far < 0.35 { break }
+        let off = wrap(std.f32.atan2(d.x, d.z) - g.yaw)
+        g.want = Hands { turn: std.f32.clamp(off * 4.0, -1.0, 1.0), push: if off.abs() < 0.5 { 1.0 } else { 0.0 }, leap: false }
+        g.update(1.0 / 60.0)
+    }
+    g.want = Hands { turn: 0.0, push: 0.0, leap: false }
+    santa.v3(to.x - g.p.x, 0.0, to.z - g.p.z).len()
+}
+
+test "left alone at the top he stands still" {
+    let g = Game.new()
+    g.going = true
+    run(mut g, 3.0)
+    assert g.v.len() < 0.3
+    assert g.p.z < 0.0
+}
+
+test "the piste can be skied to the bottom, past everybody" {
+    let g = Game.new()
+    g.going = true
+    g.auto = true
+    let top: f32 = 0.0
+    for k in 0u32..90 {
+        if g.p.z < RUN + 4.0 { run(mut g, 1.0) }
+        top = std.f32.max(top, g.v.len())
+    }
+    assert g.p.z > RUN
+    assert g.has(J_PISTE)
+    assert top > 9.0
+    assert top < 24.0
+}
+
+test "you can walk over the bridge, in at the door, sit down, watch, drink and get up again" {
+    let g = Game.new()
+    g.going = true
+    g.mode = .Foot
+    g.stand(santa.v3(-1.0, 0.0, 460.0), 0.6)
+    assert walk(mut g, santa.v3(13.4, 0.0, 485.0), 14.0) < 0.5
+    assert g.has(J_BRIDGE)
+    let s = g.place.sofa
+    // The way in: the step, the hall, round the sofa.
+    let door = g.place.rooms[0].f
+    assert walk(mut g, santa.v3(12.4, 0.0, 520.0), 14.0) < 0.5
+    let step = door.world(santa.v3(1.6, 0.0, 7.6))
+    assert walk(mut g, step, 14.0) < 0.5
+    assert walk(mut g, door.world(santa.v3(1.6, 0.0, 4.4)), 5.0) < 0.5
+    run(mut g, 0.4)
+    assert g.inside > 0.9
+    assert walk(mut g, door.world(santa.v3(0.2, 0.0, 2.4)), 6.0) < 0.5
+    assert walk(mut g, door.world(santa.v3(-1.0, 0.0, 0.0)), 6.0) < 0.6
+    assert g.offer == O_SIT
+    g.press()
+    run(mut g, 0.2)
+    assert g.mode is .Sit
+    assert g.offer == O_SIP
+    g.press()
+    run(mut g, 11.0)
+    assert g.has(J_COFFEE)
+    assert g.has(J_BOUT)
+    g.want.push = 1.0
+    run(mut g, 0.3)
+    assert g.mode is .Foot
+    assert g.roofed(g.p)
+}
+
+test "every house can be walked into" {
+    let g = Game.new()
+    g.going = true
+    g.mode = .Foot
+    for i in 0..g.place.rooms.len() {
+        let r = g.place.rooms[i]
+        // The step in front of each door says where the door is.
+        let step = g.place.decks[i * 2 + 1].f.p
+        let l = r.f.local(step)
+        g.stand(r.f.world(santa.v3(l.x, 0.0, r.half.z + 2.6)), 0.0)
+        let off = walk(mut g, r.f.world(santa.v3(l.x, 0.0, r.half.z - 1.0)), 5.0)
+        assert off < 0.5
+        assert g.roofed(g.p)
+        run(mut g, 0.6)
+        assert g.inside > 0.8
+    }
+    assert g.place.rooms.len() >= 11
+}
+
+test "the lift goes to the top, high over the snow" {
+    let g = Game.new()
+    g.going = true
+    g.stand(santa.v3(LOW.x + 1.0, 0.0, LOW.z + 3.0), 0.0)
+    run(mut g, 0.1)
+    assert g.offer == O_LIFT
+    g.press()
+    for k in 0u32..60 {
+        run(mut g, 1.0)
+        if g.mode is .Lift && g.ride > 0.05 && g.ride < 0.95 { assert g.p.y > g.land.height(g.p.x, g.p.z) + 1.2 }
+    }
+    assert g.mode is .Ski
+    assert g.has(J_LIFT)
+    assert g.p.z < 20.0
+}
+
+test "straw is for jumping in" {
+    let g = Game.new()
+    g.going = true
+    g.mode = .Foot
+    let h = g.place.hays[3]
+    g.stand(h.p, 0.0)
+    g.p.y += 3.0
+    g.air = 0.2
+    run(mut g, 0.8)
+    assert g.has(J_HAY)
+}
+
+test "skis come off at the door" {
+    let g = Game.new()
+    g.going = true
+    g.stand(g.place.rooms[0].f.world(santa.v3(1.6, 0.0, 3.5)), 0.0)
+    assert g.mode is .Ski
+    run(mut g, 0.1)
+    assert g.mode is .Foot
+}
+
+test "a minute anywhere breaks nothing" {
+    for q in [(-3.0f32, 546.0f32), (-15.0, 548.0), (62.0, 622.0), (12.0, 555.0), (0.0, 0.0), (0.0, 200.0), (-60.0, 426.0), (34.0, 593.0)] {
+        let g = Game.new()
+        g.going = true
+        g.mode = .Foot
+        g.stand(santa.v3(q.0, 0.0, q.1), -1.4)
+        for i in 0u32..240 {
+            g.want = Hands { turn: std.f32.sin(i.to_f32()), push: 1.0, leap: i % 9 == 0 }
+            run(mut g, 0.25)
+            if i % 6 == 0 {
+                let b = santa.Batch.of(SHAPES)
+                g.scenery(mut b)
+                g.shades(mut b)
+                g.trails(mut b)
+                g.actors(mut b)
+                g.airs(mut b)
+                draw_bout(mut b, g.t)
+                assert g.lens(1.6).len() == 160
+            }
+        }
+    }
+}
+
+test "slow pictures break nothing" {
+    for q in [(-3.0f32, 546.0f32, -1.4f32), (-15.0, 548.0, 2.6)] {
+        let g = Game.new()
+        g.going = true
+        g.mode = .Foot
+        g.stand(santa.v3(q.0, 0.0, q.1), q.2)
+        for i in 0u32..60 {
+            g.update(0.05)
+            let b = santa.Batch.of(SHAPES)
+            g.scenery(mut b)
+            g.shades(mut b)
+            g.trails(mut b)
+            g.actors(mut b)
+            g.airs(mut b)
+            assert g.lens(1.6).len() == 160
+        }
+    }
+}

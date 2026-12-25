@@ -1,0 +1,389 @@
+/// The picture: which rows of solids, where the lamps are, and what the shaders are told.
+namespace valley
+
+/// Low over the end of the valley. `common.glsl` is told, and does not know it by itself.
+pub const SUN: santa.V3 = santa.V3 { x: 0.36, y: 0.170, z: 0.915 }
+pub const LAMPS: u64 = 8
+pub const ROOMS: u64 = 3
+
+/// What stands still and can be seen from here.
+pub fn Game.scenery(g: Game, mut b: santa.Batch) {
+    let still = santa.Frame.at(santa.ZERO, 0.0)
+    b.put(LAND, still, santa.v3(1.0, 1.0, 1.0), 0.0, M_LAND, santa.WHITE)
+    b.put(WATER, still, santa.v3(1.0, 1.0, 1.0), 0.0, M_WATER, santa.WHITE)
+    for k in g.place.items {
+        let d = g.eye.sub(k.f.p).len()
+        let r = std.f32.max(k.half.x, std.f32.max(k.half.y, k.half.z))
+        if d < k.far { b.put(plain(k.shape, d - r, r, k.bevel), k.f, k.half, k.bevel, k.mat, k.hue) }
+    }
+}
+/// What stands still and may throw a shadow near here: a low sun reaches far.
+pub fn Game.shades(g: Game, mut b: santa.Batch) {
+    let sun = SUN.unit(santa.UP)
+    let across = santa.UP.cross(sun).unit(santa.UP)
+    let over = sun.cross(across)
+    let mid = g.middle()
+    for k in g.place.items {
+        let d = k.f.p.sub(mid)
+        let r = std.f32.max(k.half.x, std.f32.max(k.half.y, k.half.z)) + 4.0
+        if d.dot(across).abs() < 34.0 + r && d.dot(over).abs() < 34.0 + r && d.dot(sun) > -34.0 && d.dot(sun) < 105.0 && k.mat != M_PANE && (k.far > 100.0 || d.len() < 20.0) { b.put(plain(k.shape, 1000.0, 1.0, 0.0), k.f, k.half, k.bevel, k.mat, k.hue) }
+    }
+}
+pub fn Game.trails(g: Game, mut b: santa.Batch) {
+    for k in g.tracks { b.put(FAR_BOX, k.f, k.half, 0.004, M_TRACK, santa.v3(0.50, 0.52, 0.70)) }
+}
+/// Where the shadows are sharp.
+priv fn Game.middle(g: Game) -> santa.V3 {
+    let ahead = g.look.sub(g.eye)
+    g.eye.add(santa.v3(ahead.x, 0.0, ahead.z).unit(santa.v3(0.0, 0.0, 1.0)).scale(17.0 * (1.0 - g.inside)))
+}
+
+priv fn Game.player(g: Game) -> Vec<santa.V3> {
+    if g.shock > 0.0 {
+        // Flat on his seat, legs out, arms up.
+        let k = smooth(0.0, 0.35, g.shock)
+        let f = santa.Frame.at(g.p, g.yaw)
+        return pose(f.pitch(0.35 * k), Act { sit: 1.0 * k, crouch: 0.36 * k, lift: 0.75 * k, reach: 0.3 })
+    }
+    let level = santa.Frame.at(g.p, g.yaw)
+    if g.mode is .Lift { return pose(santa.Frame { p: g.p, ..level }, Act { sit: 1.0, reach: 0.25 }) }
+    let f = santa.Frame.along(g.p, g.up.add(santa.UP).unit(santa.UP), level.z).roll(-g.lean * 0.34)
+    let flying = smooth(0.12, 0.45, g.air)
+    let sip = std.f32.sin(3.1415927 * santa.clamp01(g.sip / 1.7))
+    if g.mode is .Ski {
+        let run = santa.clamp01(g.v.len() / 14.0)
+        let push = g.stride * std.f32.sin(g.phase)
+        return pose(f, Act { crouch: 0.12 + 0.20 * run - 0.08 * flying + 0.05 * push, lean: 0.25 + 0.42 * run + 0.22 * g.stride * (0.5 + 0.5 * std.f32.sin(g.phase)) - 0.3 * flying, reach: 0.55 + 0.30 * push, lift: 0.45 * flying })
+    }
+    pose(f, Act { stride: g.stride, phase: g.phase, lean: 0.08 * g.stride, lift: 0.7 * flying, reach: if g.mug > 0.0 { 0.55 + 0.2 * sip } else { 0.0 } })
+}
+
+/// A mug in the hand, steam and all. `f` is how it is held.
+priv fn mug(mut b: santa.Batch, f: santa.Frame, k: f32) {
+    b.put(santa.DRUM, f, santa.v3(0.052, 0.056, 0.052).scale(k), 0.0, santa.M_PLAIN, santa.RED)
+    b.put(santa.RING, f.moved(santa.v3(0.0, 0.056 * k, 0.0)).pitch(1.5707964), santa.v3(0.055, 0.055, 0.03).scale(k), 0.0, santa.M_PLAIN, santa.WHITE)
+    b.put(santa.DRUM, f.moved(santa.v3(0.0, 0.057 * k, 0.0)), santa.v3(0.045, 0.001, 0.045).scale(k), 0.0, M_COFFEE, santa.v3(0.10, 0.035, 0.012))
+    b.put(santa.RING, f.moved(santa.v3(0.066 * k, 0.0, 0.0)), santa.v3(0.034, 0.036, 0.03).scale(k), 0.0, santa.M_PLAIN, santa.RED)
+}
+
+/// Trades what is far from the eye for its plain twin.
+priv fn Game.thin(g: Game, mut b: santa.Batch) {
+    for shape in [santa.BOX, santa.BALL, santa.PILL] {
+        let all = b.rows[shape.to_u64()].clone()
+        b.rows[shape.to_u64()].clear()
+        for i in 0..all.len() / 20 {
+            let at = i * 20
+            let d = g.eye.sub(santa.v3(all[at], all[at + 1], all[at + 2])).len()
+            let r = std.f32.max(all[at + 12], std.f32.max(all[at + 13], all[at + 14]))
+            let to = plain(shape, d, r, all[at + 15]).to_u64()
+            for k in 0u64..20 { b.rows[to].push(all[at + k]) }
+        }
+    }
+}
+/// Everything that moves.
+pub fn Game.actors(g: Game, mut b: santa.Batch) {
+    g.everybody(mut b)
+    g.thin(mut b)
+}
+priv fn Game.everybody(g: Game, mut b: santa.Batch) {
+    let f = santa.Frame.at(g.p, g.yaw)
+    let mine = g.inside > 0.55 || g.mode is .Sit
+    if g.going && !mine {
+        let p = g.player()
+        santa.draw_santa(mut b, p, f.z)
+        if g.mode is .Ski || g.mode is .Lift {
+            let snow = if g.mode is .Lift { f.moved(santa.v3(0.0, 0.0, 0.0)).pitch(0.25) } else { santa.Frame.along(g.p, g.up, f.z).roll(-g.lean * 0.42) }
+            draw_skis(mut b, snow, p, santa.v3(0.80, 0.06, 0.05), 1.0, g.stride * santa.clamp01(std.f32.sin(g.phase)))
+        } else if g.mug > 0.0 {
+            mug(mut b, santa.Frame.at(p[4].add(santa.UP.scale(0.14)), g.yaw), 1.3)
+        } else {
+            // Skis over the shoulder.
+            for s in [-0.05f32, 0.07] {
+                let k = f.moved(santa.v3(-0.36 + s, 1.75, -0.12)).pitch(0.32)
+                b.put(santa.BOX, k, santa.v3(0.05, 0.014, 0.92), 0.01, santa.M_PLAIN, santa.v3(0.80, 0.06, 0.05))
+            }
+        }
+    }
+    if g.going && mine && g.mug > 0.0 {
+        // His own hand, seen from behind his own nose.
+        let ahead = g.look.sub(g.eye).unit(f.z)
+        let right = ahead.cross(santa.UP).unit(f.x)
+        let up = right.cross(ahead)
+        let k = std.f32.sin(3.1415927 * santa.clamp01(g.sip / 1.7))
+        let at = g.eye.add(ahead.scale(0.52 - 0.22 * k)).add(right.scale(0.25 - 0.20 * k)).add(up.scale(-0.27 + 0.13 * k + 0.004 * std.f32.sin(g.t * 1.7)))
+        let h = santa.Frame.along(at, santa.UP.add(ahead.scale(-0.75 * k)), ahead).spin(0.4)
+        mug(mut b, h, 1.0)
+        let hand = at.add(right.scale(0.055)).add(up.scale(-0.035))
+        b.put(santa.BALL, santa.Frame.along(hand, up, ahead), santa.v3(0.052, 0.050, 0.058), 0.0, santa.M_FUR, santa.GREEN)
+        let elbow = hand.add(right.scale(0.18)).add(up.scale(-0.30)).add(ahead.scale(-0.22))
+        b.limb(hand.mix(elbow, 0.22), elbow, 0.062, santa.M_FUR, santa.RED)
+        b.put(santa.BALL, santa.Frame.along(hand.mix(elbow, 0.17), elbow.sub(hand), ahead), santa.v3(0.074, 0.035, 0.074), 0.0, santa.M_SNOW, santa.WHITE)
+    }
+    for i in 0..g.skiers.len() {
+        let a = g.skiers[i]
+        let far = g.eye.sub(a.p).len()
+        if far > 340.0 { continue }
+        let q = santa.Frame.at(a.p, a.yaw)
+        let slope = (g.tread(a.p.x, a.p.z + 0.6) - g.tread(a.p.x, a.p.z - 0.6)) / 1.2
+        let snow = q.pitch(std.f32.atan(std.f32.clamp(slope, -0.7, 0.4))).roll(-a.lean * 0.38)
+        let run = santa.clamp01(a.speed / 11.0)
+        let fell = smooth(0.0, 0.3, a.shock)
+        let p = pose(snow, Act { crouch: 0.14 + 0.14 * run + 0.25 * fell, lean: 0.25 + 0.35 * run, reach: 0.62, sit: 0.8 * fell, lift: 0.6 * fell })
+        let w = dressed(a.coat)
+        // Half of them are elves on their day off.
+        if i % 2 == 0 { santa.draw_elf(mut b, shrink(p, a.p, a.size * 0.86), q.z, w.coat) } else { draw_folk(mut b, shrink(p, a.p, a.size), q.z, w, a.size) }
+        draw_skis(mut b, snow, shrink(p, a.p, if i % 2 == 0 { a.size * 0.86 } else { a.size }), w.hat, a.size * 0.92, 0.0)
+    }
+    for i in 0..g.walkers.len() {
+        let a = g.walkers[i]
+        if g.eye.sub(a.p).len() > 170.0 { continue }
+        let q = santa.Frame.at(a.p, a.yaw)
+        let near = g.p.sub(a.p).len() < 3.4 && a.rest > 0.0
+        let go: f32 = if a.rest > 0.0 { 0.0 } else { 0.62 }
+        let p = shrink(pose(q, Act { stride: go, phase: a.phase, lift: if near { 0.42 + 0.10 * std.f32.sin(g.t * 9.0) } else { 0.0 }, lean: 0.05 }), a.p, a.size)
+        draw_folk(mut b, p, q.z, dressed(a.coat), a.size)
+    }
+    for i in 0..g.place.locals.len() {
+        let a = g.place.locals[i]
+        if g.eye.sub(a.f.p).len() > if a.how == 2 { 130.0f32 } else { 45.0 } { continue }
+        let w = g.t + i.to_f32() * 2.3
+        if a.how == 2 {
+            let p = santa.deer_pose(a.f, 0.35 + 0.05 * std.f32.sin(w * 0.8), 0.0)
+            // Now and then, a mouthful of straw.
+            let eat = smooth(0.2, 0.8, std.f32.sin(w * 0.45))
+            p[2] = p[2].add(santa.v3(0.0, -0.55 * eat, 0.0)).add(a.f.z.scale(0.20 * eat))
+            p[11] = p[11].add(santa.v3(0.0, -0.80 * eat + 0.02 * std.f32.sin(w * 6.0) * eat, 0.0)).add(a.f.z.scale(0.10 * eat))
+            santa.draw_deer(mut b, p, i % 3 == 0)
+        } else {
+            let sip = smooth(0.75, 0.98, std.f32.sin(w * 0.55))
+            let p = pose(a.f, Act { sit: if a.how == 1 { 1.0 } else { 0.0 }, reach: 0.62 + 0.10 * sip, lift: 0.12 * sip + 0.02 * std.f32.sin(w * 2.0), lean: 0.06 })
+            draw_folk(mut b, p, a.f.z, dressed(a.coat), 0.97)
+            mug(mut b, santa.Frame.at(p[4].add(santa.UP.scale(0.09)), 0.0), 1.1)
+        }
+    }
+    g.lift_chairs(mut b)
+    g.sails(mut b)
+    // Coffee that will not lie still.
+    for i in 0..g.place.cups.len() {
+        let c = g.place.cups[i]
+        if g.eye.sub(c.p).len() > 60.0 * c.r + 6.0 { continue }
+        for k in 0u32..6 {
+            let w = g.t * (1.7 + 0.5 * rnd(k, 41)) + rnd(i.to_u32(), 40 + k)
+            let n = std.f32.floor(w).to_i32().to_u32() + k * 7
+            let u = std.f32.fract(w)
+            let a = santa.TAU * rnd(n, 43)
+            let r = c.r * 0.78 * std.f32.sqrt(rnd(n, 44))
+            let s = c.r * (0.10 + 0.15 * rnd(n, 45)) * std.f32.sqrt(u)
+            b.put(santa.BALL, santa.Frame.at(c.p.add(santa.v3(r * std.f32.cos(a), -0.002, r * std.f32.sin(a))), 0.0), santa.v3(s, s * 0.8, s), 0.0, M_COFFEE, santa.v3(0.30, 0.13, 0.05))
+        }
+    }
+}
+
+priv fn Game.lift_chairs(g: Game, mut b: santa.Batch) {
+    let n: u32 = 30
+    for i in 0u32..=n {
+        let ours = i == n
+        if ours && !(g.mode is .Lift) { continue }
+        let k = std.f32.fract(i.to_f32() / n.to_f32() + g.haul) * 2.0
+        let up = k < 1.0
+        let at = if ours { g.ride } else if up { k } else { 2.0 - k }
+        if !ours && g.mode is .Lift && up && (at - g.ride).abs() < 0.018 { continue }
+        let side: f32 = if up || ours { -2.0 } else { 2.0 }
+        let s = g.seat(at, side)
+        let far = g.eye.sub(s.p).len()
+        if far > 330.0 { continue }
+        let f = if up || ours { s } else { s.spin(3.1415927) }
+        b.limb(f.world(santa.v3(0.75, 2.65, 0.0)).mix(f.world(santa.v3(-0.75, 2.65, 0.0)), 0.5), f.world(santa.v3(0.0, 1.1, -0.18)), 0.035, santa.M_PLAIN, DARK)
+        b.limb(f.world(santa.v3(-0.72, 1.1, -0.18)), f.world(santa.v3(0.72, 1.1, -0.18)), 0.03, santa.M_PLAIN, DARK)
+        for x in [-0.72f32, 0.72] { b.limb(f.world(santa.v3(x, 1.1, -0.18)), f.world(santa.v3(x, 0.0, -0.18)), 0.03, santa.M_PLAIN, DARK) }
+        b.put(santa.BOX, f.moved(santa.v3(0.0, 0.0, 0.05)), santa.v3(0.76, 0.045, 0.24), 0.03, santa.M_PLAIN, santa.v3(0.78, 0.10, 0.06))
+        b.put(santa.BOX, f.moved(santa.v3(0.0, 0.42, -0.20)).pitch(0.12), santa.v3(0.76, 0.24, 0.035), 0.03, santa.M_PLAIN, santa.v3(0.78, 0.10, 0.06))
+        if up && !ours && i % 3 != 0 && far < 140.0 {
+            let q = f.moved(santa.v3(if i % 3 == 1 { 0.34 } else { -0.3 }, -0.42, 0.0))
+            let p = shrink(pose(q, Act { sit: 1.0, reach: 0.2 }), q.p, 0.95)
+            draw_folk(mut b, p, q.z, dressed(i.to_u64()), 0.95)
+            draw_skis(mut b, q.pitch(0.2), p, dressed(i.to_u64()).hat, 0.9, 0.0)
+        }
+    }
+}
+
+priv fn Game.sails(g: Game, mut b: santa.Batch) {
+    let f = g.place.mill.roll(g.t * 0.55)
+    if g.eye.sub(f.p).len() > 900.0 { return }
+    b.put(santa.DRUM, g.place.mill.moved(santa.v3(0.0, 0.0, -0.1)).pitch(1.5707964), santa.v3(0.24, 0.42, 0.24), 0.0, santa.M_WOOD, santa.TIMBER)
+    for i in 0u32..4 {
+        let s = f.roll(1.5707964 * i.to_f32())
+        b.put(santa.BOX, s.moved(santa.v3(0.0, 2.9, 0.2)), santa.v3(0.09, 2.9, 0.07), 0.02, santa.M_WOOD, santa.TIMBER)
+        for k in 0u32..9 { b.put(santa.BOX, s.moved(santa.v3(0.50, 1.2 + 0.55 * k.to_f32(), 0.2)), santa.v3(0.55, 0.03, 0.03), 0.01, santa.M_WOOD, OAK) }
+        b.put(santa.BOX, s.moved(santa.v3(1.03, 3.4, 0.2)), santa.v3(0.03, 2.25, 0.03), 0.01, santa.M_WOOD, OAK)
+        b.put(santa.BOX, s.moved(santa.v3(0.55, 3.4, 0.17)), santa.v3(0.46, 2.2, 0.008), 0.004, santa.M_FUR, santa.v3(0.72, 0.62, 0.48))
+    }
+}
+
+/// One soft thing that faces the eye. `kind` 0 is smoke or snow, 1 a flame, 2 a spark.
+priv fn soft(mut b: santa.Batch, p: santa.V3, wide: f32, tall: f32, seed: f32, alpha: f32, kind: f32, hue: santa.V3) { b.put(PUFF, santa.Frame.at(p, 0.0), santa.v3(wide, tall, seed), alpha, kind, hue) }
+
+/// Smoke, steam, flames, sparks, spray and the last snow of the day.
+pub fn Game.airs(g: Game, mut b: santa.Batch) {
+    for i in 0..g.place.smokes.len() {
+        let q = g.place.smokes[i]
+        let far = g.eye.sub(q).len()
+        if far > 620.0 { continue }
+        let n: u32 = if far < 200.0 { 13 } else { 8 }
+        for k in 0..n {
+            let u = std.f32.fract(g.t * 0.075 + k.to_f32() / n.to_f32() + rnd(i.to_u32(), 51))
+            let w = 0.5 * std.f32.sin(u * 7.0 + i.to_f32() * 2.0 + g.t * 0.4) * u
+            let at = q.add(santa.v3(-2.6 * u * u + w, 0.2 + 8.5 * u, 1.4 * u * u + w * 0.6))
+            // Lit from below by the fire at first, then by the evening.
+            let hot = smooth(0.22, 0.0, u)
+            soft(mut b, at, 0.22 + 1.25 * u, 0.24 + 1.35 * u, i.to_f32() + k.to_f32() * 0.37, 0.62 * (1.0 - u) * smooth(0.0, 0.06, u), 0.0, santa.v3(0.62, 0.50, 0.55).mix(santa.v3(1.5, 0.62, 0.22), hot))
+        }
+        if far < 160.0 {
+            for k in 0u32..4 {
+                let u = std.f32.fract(g.t * (0.35 + 0.1 * k.to_f32()) + rnd(i.to_u32() * 5 + k, 52))
+                soft(mut b, q.add(santa.v3(0.4 * std.f32.sin(u * 9.0 + k.to_f32() * 2.0) * u, 2.4 * u, 0.3 * std.f32.cos(u * 8.0 + k.to_f32()) * u)), 0.035, 0.035, 0.0, 1.0 - u, 2.0, santa.v3(6.0, 2.2, 0.5))
+            }
+        }
+    }
+    for i in 0..g.place.fires.len() {
+        let q = g.place.fires[i]
+        if g.eye.sub(q).len() > 40.0 { continue }
+        for k in 0u32..6 {
+            let x = (k.to_f32() - 2.5) * 0.105
+            let tall = 0.40 - 1.2 * x * x + 0.07 * std.f32.sin(g.t * 9.0 + k.to_f32() * 2.4)
+            soft(mut b, q.add(santa.v3(0.0, tall * 0.72, 0.0)).add(santa.v3(x * 0.9, 0.0, x * 0.9)), 0.20, tall, k.to_f32() * 1.7 + i.to_f32(), 0.85, 1.0, santa.v3(4.4, 1.55, 0.30))
+        }
+        for k in 0u32..5 {
+            let u = std.f32.fract(g.t * 0.55 + rnd(i.to_u32() * 7 + k, 53))
+            soft(mut b, q.add(santa.v3(0.25 * std.f32.sin(k.to_f32() * 2.1 + u * 5.0), 0.75 * u, 0.12 * std.f32.cos(k.to_f32() * 3.0))), 0.010, 0.010, 0.0, 1.0 - u, 2.0, santa.v3(9.0, 3.2, 0.7))
+        }
+    }
+    for i in 0..g.place.cups.len() {
+        let c = g.place.cups[i]
+        if g.eye.sub(c.p).len() > 90.0 * c.r + 5.0 { continue }
+        g.steam(mut b, c.p, c.r, i.to_f32())
+    }
+    if g.mug > 0.0 && (g.inside > 0.55 || g.mode is .Sit) {
+        let ahead = g.look.sub(g.eye).unit(santa.v3(0.0, 0.0, 1.0))
+        let right = ahead.cross(santa.UP).unit(santa.v3(1.0, 0.0, 0.0))
+        g.steam(mut b, g.eye.add(ahead.scale(0.52)).add(right.scale(0.25)).add(santa.UP.scale(-0.21)), 0.035, 0.5)
+    }
+    for q in g.fluff { soft(mut b, q.p, q.size, q.size, q.full * 7.0, 0.85 * smooth(0.0, 0.6, q.life / q.full), 0.0, santa.v3(q.hue.x * 0.95, q.hue.y * 0.82, q.hue.z * 0.92)) }
+    // Breath.
+    if g.going && g.inside < 0.4 && !(g.mode is .Lift) {
+        let u = std.f32.fract(g.t * 0.42)
+        let f = santa.Frame.at(g.p, g.yaw)
+        soft(mut b, f.world(santa.v3(0.0, 1.80 + 0.12 * u, 0.35 + 0.35 * u)), 0.05 + 0.16 * u, 0.05 + 0.14 * u, g.t, 0.22 * (1.0 - u) * smooth(0.0, 0.1, u), 0.0, santa.v3(0.9, 0.85, 0.95))
+    }
+    // A few flakes that caught the sun, always round the eye.
+    if g.inside < 0.5 {
+        let wide: f32 = 26.0
+        for k in 0u32..80 {
+            let x = std.f32.fract(rnd(k, 61) + (0.5 * g.t + std.f32.sin(g.t * 0.6 + k.to_f32())) / wide - g.eye.x / wide) - 0.5
+            let y = std.f32.fract(rnd(k, 62) - g.t * (0.55 + 0.3 * rnd(k, 64)) / wide - g.eye.y / wide) - 0.5
+            let z = std.f32.fract(rnd(k, 63) + 0.3 * g.t / wide - g.eye.z / wide) - 0.5
+            soft(mut b, g.eye.add(santa.v3(x, y, z).scale(wide)), 0.022, 0.022, 0.0, 0.75 * smooth(0.5, 0.3, std.f32.max(x.abs(), std.f32.max(y.abs(), z.abs()))), 2.0, santa.v3(1.7, 1.25, 0.95))
+        }
+    }
+}
+priv fn Game.steam(g: Game, mut b: santa.Batch, p: santa.V3, r: f32, seed: f32) {
+    for k in 0u32..7 {
+        let u = std.f32.fract(g.t * 0.42 + k.to_f32() / 7.0 + seed * 0.37)
+        let w = r * 1.1 * std.f32.sin(u * 5.5 + seed * 3.0 + g.t * 0.9) * u
+        soft(mut b, p.add(santa.v3(w, r * (0.4 + 6.5 * u), w * 0.7)), r * (0.55 + 1.5 * u), r * (0.8 + 2.2 * u), seed + k.to_f32() * 0.6, 0.34 * (1.0 - u) * smooth(0.0, 0.12, u), 0.0, santa.v3(0.95, 0.88, 0.84))
+    }
+}
+
+/// The television is on when somebody could see it.
+pub fn Game.watched(g: Game) -> bool { g.place.screen.p.sub(g.eye).len() < 16.0 }
+
+priv fn glass(eye: santa.V3, look: santa.V3, half: f32, aspect: f32, near_: f32, far_: f32) -> Vec<f32> {
+    let fwd = look.sub(eye).unit(santa.v3(0.0, 0.0, 1.0))
+    let right = fwd.cross(santa.UP).unit(santa.v3(1.0, 0.0, 0.0))
+    let up = right.cross(fwd)
+    let proj: Vec<f32> = [1.0 / (half * aspect), 0.0, 0.0, 0.0, 0.0, 1.0 / half, 0.0, 0.0, 0.0, 0.0, (far_ + near_) / (near_ - far_), -1.0, 0.0, 0.0, 2.0 * far_ * near_ / (near_ - far_), 0.0]
+    santa.mul(proj, santa.view(eye, right, up, fwd.scale(-1.0)))
+}
+
+/// What the shaders need to know, in the order `v2/web/host.js` reads it.
+pub fn Game.lens(g: Game, aspect: f32) -> Vec<f32> {
+    let fwd = g.look.sub(g.eye).unit(santa.v3(0.0, 0.0, 1.0))
+    let right = fwd.cross(santa.UP).unit(santa.v3(1.0, 0.0, 0.0))
+    let up = right.cross(fwd)
+    let fast = if g.mode is .Ski { santa.clamp01(g.v.len() / 20.0) } else { 0.0 }
+    let base: f32 = if g.mode is .Sit { 0.46 } else { santa.mixf(0.54, 0.66, g.inside) }
+    let half = (base + 0.10 * fast) * if aspect < 1.0 { 1.35f32 } else { 1.0 }
+    let sun = SUN.unit(santa.UP)
+    let mid = g.middle()
+    let sr = santa.UP.cross(sun).unit(santa.v3(1.0, 0.0, 0.0))
+    let su = sun.cross(sr)
+    let wide: f32 = 32.0
+    // Steps of a whole texel, so shadows do not crawl.
+    let texel = wide * 2.0 / 2048.0
+    let a = std.f32.floor(mid.dot(sr) / texel) * texel
+    let c = std.f32.floor(mid.dot(su) / texel) * texel
+    let from = sr.scale(a).add(su.scale(c)).add(sun.scale(mid.dot(sun) + 100.0))
+    let box_: Vec<f32> = [1.0 / wide, 0.0, 0.0, 0.0, 0.0, 1.0 / wide, 0.0, 0.0, 0.0, 0.0, -2.0 / 150.0, 0.0, 0.0, 0.0, -1.0, 1.0]
+    let out: Vec<f32> = []
+    for x in glass(g.eye, g.look, half, aspect, santa.mixf(0.14, 0.05, g.inside), 4600.0) { out.push(x) }
+    for x in santa.mul(box_, santa.view(from, sr, su, sun)) { out.push(x) }
+    for x in [g.eye.x, g.eye.y, g.eye.z, g.t, right.x, right.y, right.z, aspect, up.x, up.y, up.z, half, fwd.x, fwd.y, fwd.z, g.inside, sun.x, sun.y, sun.z, 0.0] { out.push(x) }
+    g.lamps(mut out)
+    g.rooms(mut out)
+    let cut = shot(g.t)
+    for x in glass(cut.0, cut.1, 0.42, 16.0 / 9.0, 0.1, 60.0) { out.push(x) }
+    for x in [cut.0.x, cut.0.y, cut.0.z, if g.watched() { 1.0f32 } else { 0.0 }] { out.push(x) }
+    move out
+}
+
+/// The nearest lamps: place and reach, then colour.
+priv fn Game.lamps(g: Game, mut out: Vec<f32>) {
+    let at = g.eye.add(g.look.sub(g.eye).unit(santa.ZERO).scale(3.0))
+    let used: Vec<bool> = Vec.filled(g.place.lights.len(), false)
+    let from: u64 = 0
+    if g.watched() {
+        // The set lights the room, and never the same way for long.
+        let k = 0.8 + 0.25 * std.f32.sin(g.t * 5.3) * std.f32.sin(g.t * 2.1) + if std.f32.fract(g.t * 0.31) < 0.05 { 0.5f32 } else { 0.0 }
+        let p = g.place.screen.world(santa.v3(0.0, 0.0, 0.5))
+        for x in [p.x, p.y, p.z, 5.5, 0.75 * k, 0.95 * k, 1.5 * k, 0.0] { out.push(x) }
+        from = 1
+    }
+    for n in from..LAMPS {
+        let best: f32 = 75.0
+        let pick = g.place.lights.len()
+        for i in 0..g.place.lights.len() {
+            let d = g.place.lights[i].p.sub(at).len() - g.place.lights[i].reach
+            if !used[i] && d < best {
+                best = d
+                pick = i
+            }
+        }
+        if pick == g.place.lights.len() {
+            for k in 0u32..8 { out.push(0.0) }
+            continue
+        }
+        used[pick] = true
+        let l = g.place.lights[pick]
+        let w = g.t * 11.0 + pick.to_f32()
+        let k: f32 = if l.fire { 0.85 + 0.12 * std.f32.sin(w) + 0.08 * std.f32.sin(w * 2.3 + 1.0) } else { 1.0 }
+        for x in [l.p.x, l.p.y, l.p.z, l.reach, l.hue.x * k, l.hue.y * k, l.hue.z * k, 0.0] { out.push(x) }
+    }
+}
+/// The nearest houses, as boxes: middle, turn, half.
+priv fn Game.rooms(g: Game, mut out: Vec<f32>) {
+    let used: Vec<bool> = Vec.filled(g.place.rooms.len(), false)
+    for n in 0..ROOMS {
+        let best: f32 = 1.0e9
+        let pick: u64 = 0
+        for i in 0..g.place.rooms.len() {
+            let d = g.place.rooms[i].f.p.sub(g.eye).len()
+            if !used[i] && d < best {
+                best = d
+                pick = i
+            }
+        }
+        used[pick] = true
+        let r = g.place.rooms[pick]
+        for x in [r.f.p.x, r.f.p.y, r.f.p.z, r.f.x.x, r.half.x, r.half.y, r.half.z, r.f.z.x] { out.push(x) }
+    }
+}

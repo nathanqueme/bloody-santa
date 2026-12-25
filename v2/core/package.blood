@@ -1,0 +1,5 @@
+/// `valley`: the second game except the browser. A ski run at sunset, a river, a village and a farm. No blood in it.
+Package {
+    name: "valley"
+    deps: [Dep { name: "santa" }]
+}

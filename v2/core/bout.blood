@@ -1,0 +1,153 @@
+/// What is on television: the Yeti against the Red Comet, a match of 36 seconds, over and over.
+/// The next match, the other one wins.
+namespace valley
+
+pub const BOUT: f32 = 36.0
+
+/// Time, then x, z, y, yaw, pitch (1.5 on the back, -1.5 on the belly), crouch, lean, reach, lift, stride.
+priv struct Key { t: f32, x: f32, z: f32, y: f32, yaw: f32, pitch: f32, crouch: f32, lean: f32, reach: f32, lift: f32, stride: f32 }
+
+priv const FIRST: [[f32; 11]; 24] = [
+    [0.0, -2.3, 0.0, 0.0, 1.57, 0.0, 0.0, -0.1, 0.0, 1.0, 0.0]
+    [2.0, -2.2, 0.0, 0.0, 1.57, 0.0, 0.15, 0.2, 0.6, 0.1, 0.3]
+    [3.5, -1.1, -0.9, 0.0, 1.0, 0.0, 0.22, 0.3, 0.7, 0.1, 0.8]
+    [5.0, -0.48, 0.0, 0.0, 1.57, 0.0, 0.25, 0.45, 1.0, 0.0, 0.3]
+    [8.0, -0.10, 0.0, 0.0, 1.57, 0.0, 0.25, 0.50, 1.0, 0.0, 0.5]
+    [8.7, -0.70, 0.0, 0.0, 1.57, 0.0, 0.10, 0.2, 0.9, 0.2, 0.2]
+    [10.2, -0.80, 0.0, 0.0, 1.57, 0.0, 0.10, 0.1, 0.6, 0.5, 0.0]
+    [10.7, -0.40, 0.0, 0.0, 1.57, 0.0, 0.05, 0.4, 0.9, 0.3, 0.0]
+    [11.6, -0.90, 0.0, 0.0, 1.57, 0.0, 0.0, -0.1, 0.0, 1.0, 0.0]
+    [12.6, -2.3, 0.0, 0.0, 4.71, 0.0, 0.0, 0.1, 0.0, 0.0, 1.0]
+    [13.6, -2.75, 0.0, 1.25, 4.4, 0.0, 0.2, 0.2, 0.6, 0.0, 0.4]
+    [14.3, -2.75, 0.0, 1.30, 1.57, 0.0, 0.0, -0.1, 0.0, 1.0, 0.0]
+    [15.3, -2.75, 0.0, 1.30, 1.57, 0.0, 0.30, 0.5, 0.0, 0.0, 0.0]
+    [15.8, -1.4, 0.0, 2.35, 1.57, -1.1, 0.0, 0.0, 0.3, 0.8, 0.0]
+    [16.25, 0.15, 0.0, 0.62, 1.57, -1.52, 0.0, 0.0, 0.4, 0.3, 0.0]
+    [18.9, 0.15, 0.0, 0.58, 1.57, -1.52, 0.0, 0.0, 0.4, 0.3, 0.0]
+    [19.4, -0.5, 0.9, 0.34, 1.57, -1.5, 0.0, 0.0, 0.3, 0.4, 0.0]
+    [20.8, -1.0, 0.2, 0.0, 1.57, 0.0, 0.2, 0.4, 0.4, 0.0, 0.4]
+    [22.4, -0.45, 0.0, 0.0, 1.57, 0.0, 0.2, 0.4, 1.0, 0.0, 0.3]
+    [23.4, 1.45, 0.0, 2.25, 1.57, 1.5, 0.0, 0.0, 0.2, 0.7, 0.0]
+    [26.2, 1.45, 0.0, 2.25, 14.13, 1.5, 0.0, 0.0, 0.2, 0.7, 0.4]
+    [26.7, 2.15, 0.0, 0.32, 14.13, 1.5, 0.0, 0.0, 0.1, 0.6, 0.0]
+    [32.5, 2.15, 0.0, 0.32, 14.13, 1.5, 0.0, 0.0, 0.1, 0.4, 0.0]
+    [36.0, -2.3, 0.0, 0.0, 14.13, 0.0, 0.0, 0.2, 0.0, 0.0, 0.8]
+]
+priv const SECOND: [[f32; 11]; 23] = [
+    [0.0, 2.3, 0.0, 0.0, -1.57, 0.0, 0.0, -0.1, 0.0, 1.0, 0.0]
+    [2.0, 2.2, 0.0, 0.0, -1.57, 0.0, 0.15, 0.2, 0.6, 0.1, 0.3]
+    [3.5, 1.1, 0.9, 0.0, -2.1, 0.0, 0.22, 0.3, 0.7, 0.1, 0.8]
+    [5.0, 0.48, 0.0, 0.0, -1.57, 0.0, 0.25, 0.45, 1.0, 0.0, 0.3]
+    [8.0, 0.86, 0.0, 0.0, -1.57, 0.0, 0.25, 0.40, 1.0, 0.0, 0.5]
+    [8.7, 1.4, 0.0, 0.0, -4.71, 0.0, 0.05, 0.3, 0.2, 0.0, 1.2]
+    [9.5, 2.8, 0.0, 0.0, -4.71, 0.0, 0.05, -0.1, 0.2, 0.0, 1.5]
+    [9.75, 2.75, 0.0, 0.0, -1.57, 0.0, 0.05, 0.3, 0.2, 0.0, 1.2]
+    [10.65, 0.25, 0.0, 0.0, -1.57, 0.0, 0.0, 0.3, 0.2, 0.0, 1.6]
+    [10.95, -0.05, 0.0, 0.75, -1.57, 0.95, 0.0, 0.0, 0.2, 0.6, 0.3]
+    [11.3, 0.0, 0.0, 0.32, -1.57, 1.5, 0.0, 0.0, 0.0, 0.6, 0.0]
+    [18.8, 0.0, 0.0, 0.32, -1.57, 1.5, 0.0, 0.0, 0.0, 0.5, 0.0]
+    [19.1, 0.0, 0.0, 0.62, -1.57, 1.1, 0.1, 0.4, 0.8, 0.2, 0.4]
+    [20.8, 1.1, 0.0, 0.0, -1.57, 0.0, 0.2, 0.4, 0.4, 0.0, 0.3]
+    [22.4, 0.45, 0.0, 0.0, -1.57, 0.0, 0.3, 0.4, 1.0, 0.0, 0.3]
+    [23.4, 0.5, 0.0, 0.0, -1.57, 0.0, 0.0, -0.05, 0.0, 1.0, 0.0]
+    [26.2, 0.5, 0.0, 0.0, 10.99, 0.0, 0.05, 0.0, 0.0, 1.0, 0.7]
+    [26.7, 0.5, 0.0, 0.0, 14.13, 0.0, 0.35, 0.7, 0.9, 0.0, 0.0]
+    [28.0, 1.2, -0.95, 0.55, 12.57, -1.5, 0.0, 0.0, 0.4, 0.4, 0.0]
+    [30.6, 1.2, -0.95, 0.55, 12.57, -1.5, 0.0, 0.0, 0.4, 0.4, 0.0]
+    [31.8, 0.4, 0.6, 0.0, 12.57, 0.0, 0.0, -0.1, 0.0, 1.0, 0.2]
+    [35.0, 0.9, 0.6, 0.0, 12.57, 0.0, 0.0, -0.1, 0.0, 1.0, 0.2]
+    [36.0, 2.3, 0.0, 0.0, 10.99, 0.0, 0.0, 0.0, 0.0, 1.0, 0.6]
+]
+/// When somebody hits the mat, when the referee does, and when the bell goes.
+pub const SLAMS: [f32; 3] = [11.25, 16.2, 26.65]
+pub const COUNTS: [f32; 5] = [17.3, 18.1, 28.8, 29.6, 30.4]
+pub const GONGS: [f32; 2] = [0.7, 30.7]
+
+/// Where one of them is, between two rows.
+priv fn between(a: [f32; 11], b: [f32; 11], t: f32) -> Key {
+    let k = smooth(a[0], b[0], t)
+    // In the air things do not ease.
+    let l = if a[3] > 0.7 || b[3] > 0.7 { santa.clamp01((t - a[0]) / (b[0] - a[0])) } else { k }
+    Key { t, x: santa.mixf(a[1], b[1], l), z: santa.mixf(a[2], b[2], l), y: santa.mixf(a[3], b[3], l), yaw: santa.mixf(a[4], b[4], k), pitch: santa.mixf(a[5], b[5], k), crouch: santa.mixf(a[6], b[6], k), lean: santa.mixf(a[7], b[7], k), reach: santa.mixf(a[8], b[8], k), lift: santa.mixf(a[9], b[9], k), stride: santa.mixf(a[10], b[10], k) }
+}
+priv fn first(t: f32) -> Key {
+    let i: u64 = 0
+    while i + 2 < FIRST.len() && FIRST[i + 1][0] <= t { i += 1 }
+    let k = between(FIRST[i], FIRST[i + 1], t)
+    // Held overhead, flat on his back, and spun.
+    if t > 23.4 && t < 26.2 { return Key { x: 0.5 + 0.95 * std.f32.sin(k.yaw), z: 0.95 * std.f32.cos(k.yaw), ..k } }
+    k
+}
+priv fn second(t: f32) -> Key {
+    let i: u64 = 0
+    while i + 2 < SECOND.len() && SECOND[i + 1][0] <= t { i += 1 }
+    let k = between(SECOND[i], SECOND[i + 1], t)
+    if t > 31.8 && t < 35.0 { return Key { y: 0.45 * std.f32.sin((t - 31.8) * 5.89).abs(), ..k } }
+    k
+}
+
+priv fn wrestler(mut b: santa.Batch, k: Key, w: Look) {
+    let f = santa.Frame.at(santa.v3(k.x, k.y, k.z), k.yaw).pitch(k.pitch)
+    let p = pose(f, Act { crouch: k.crouch, lean: k.lean, reach: k.reach, lift: k.lift, stride: k.stride, phase: k.t * 9.0 })
+    draw_folk(mut b, p, f.z, w, 1.0)
+}
+
+/// The ring, the crowd and the match at time `t` of the evening.
+pub fn draw_bout(mut b: santa.Batch, clock: f32) {
+    let t = std.f32.rem_euclid(clock, BOUT)
+    let odd = std.f32.rem_euclid(clock, BOUT * 2.0) >= BOUT
+    wrestler(mut b, first(t), if odd { COMET } else { YETI })
+    wrestler(mut b, second(t), if odd { YETI } else { COMET })
+    // The referee keeps out of it until he has to count.
+    let pin = std.f32.max(smooth(16.4, 17.0, t) * (1.0 - smooth(18.9, 19.6, t)), smooth(28.0, 28.5, t) * (1.0 - smooth(30.7, 31.2, t)))
+    let slap: f32 = 0.0
+    for c in COUNTS { slap = std.f32.max(slap, 1.0 - (t - c + 0.12).abs() * 5.0) }
+    let r = santa.Frame.at(santa.v3(santa.mixf(0.6 * std.f32.sin(t * 0.7), 1.0, pin), 0.0, santa.mixf(-2.0, -1.65, pin)), 0.0)
+    draw_folk(mut b, pose(r, Act { crouch: 0.42 * pin, lean: 0.75 * pin, reach: 0.5 * pin, lift: 0.75 * slap * pin, stride: 0.4 * (1.0 - pin), phase: t * 5.0 }), r.z, REFEREE, 0.95)
+    let o = santa.Frame.at(santa.ZERO, 0.0)
+    b.put(santa.BOX, o.moved(santa.v3(0.0, -0.12, 0.0)), santa.v3(3.3, 0.12, 3.3), 0.03, santa.M_PLAIN, santa.v3(0.62, 0.70, 0.82))
+    b.put(santa.DRUM, o.moved(santa.v3(0.0, 0.004, 0.0)), santa.v3(1.3, 0.004, 1.3), 0.0, santa.M_PLAIN, santa.v3(0.70, 0.08, 0.08))
+    b.put(santa.DRUM, o.moved(santa.v3(0.0, 0.008, 0.0)), santa.v3(1.0, 0.004, 1.0), 0.0, santa.M_PLAIN, santa.v3(0.85, 0.85, 0.88))
+    b.put(santa.BOX, o.moved(santa.v3(0.0, -0.75, 0.0)), santa.v3(3.25, 0.52, 3.25), 0.02, santa.M_PLAIN, santa.v3(0.06, 0.10, 0.34))
+    b.put(santa.BOX, o.moved(santa.v3(0.0, -1.35, 0.0)), santa.v3(16.0, 0.10, 16.0), 0.02, santa.M_PLAIN, santa.v3(0.04, 0.04, 0.07))
+    for i in 0u32..4 {
+        let f = o.spin(1.5707964 * i.to_f32())
+        b.put(santa.DRUM, f.moved(santa.v3(3.1, 0.7, 3.1)), santa.v3(0.09, 0.85, 0.09), 0.0, santa.M_PLAIN, if i % 2 == 0 { santa.RED } else { santa.v3(0.05, 0.15, 0.7) })
+        for k in 0u32..3 { b.limb(f.world(santa.v3(-3.1, 0.55 + 0.40 * k.to_f32(), 3.1)), f.world(santa.v3(3.1, 0.55 + 0.40 * k.to_f32(), 3.1)), 0.035, santa.M_PLAIN, if k == 1 { santa.WHITE } else { santa.RED }) }
+        // Lamps over the ring.
+        b.put(santa.BALL, f.moved(santa.v3(2.5, 6.2, 2.5)), santa.v3(0.35, 0.14, 0.35), 0.0, santa.M_GLOW, santa.v3(1.0, 0.95, 0.85))
+    }
+    // The crowd gets up when somebody goes down.
+    let roar: f32 = 0.15
+    for s in SLAMS { if t > s { roar = std.f32.max(roar, 1.0 - (t - s) * 0.45) } }
+    if t > 30.7 { roar = 1.0 }
+    for i in 0u32..108 {
+        let f = o.spin(1.5707964 * (i % 4).to_f32())
+        let row = (i / 4 % 3).to_f32()
+        let col = (i / 12).to_f32()
+        let j = std.f32.rem_euclid(std.f32.sin(i.to_f32() * 12.99) * 4375.8, 1.0)
+        let y = -0.55 + 0.62 * row + roar * 0.28 * std.f32.sin(clock * (7.0 + 3.0 * j) + i.to_f32()).abs()
+        let g = f.moved(santa.v3(-5.0 + 1.22 * col + 0.4 * j, y, 5.4 + 1.1 * row))
+        let c = COATS[(i % 8).to_u64()]
+        b.put(FAR_BALL, g, santa.v3(0.40, 0.55, 0.30), 0.0, santa.M_FUR, c.0)
+        b.put(FAR_BALL, g.moved(santa.v3(0.0, 0.70, 0.0)), santa.v3(0.21, 0.24, 0.21), 0.0, santa.M_PLAIN, SKIN)
+        b.put(FAR_BALL, g.moved(santa.v3(0.0, 0.80, 0.03)), santa.v3(0.22, 0.20, 0.22), 0.0, santa.M_FUR, c.1)
+    }
+}
+
+/// The director: eye and look at time `clock`, cut like television. Never through a rope.
+pub fn shot(clock: f32) -> (santa.V3, santa.V3) {
+    let t = std.f32.rem_euclid(clock, BOUT)
+    let a = first(t)
+    let b = second(t)
+    if t < 3.0 { return (santa.v3(-1.5 + t, 2.4, 7.6 - 0.4 * t), santa.v3(0.0, 1.0, 0.0)) }
+    if t < 8.6 { return (santa.v3(2.4 - 0.35 * t, 2.25, 4.1), santa.v3((a.x + b.x) * 0.5, 1.15, 0.0)) }
+    if t < 11.2 { return (santa.v3(b.x * 0.5, 2.5, 5.6), santa.v3(b.x * 0.7, 1.0, 0.0)) }
+    if t < 13.0 { return (santa.v3(0.2, 4.6, 2.8), santa.v3(0.3, 0.2, 0.0)) }
+    if t < 16.15 { return (santa.v3(2.6, 0.9, 2.8), santa.v3(a.x * 0.8, 1.1 + a.y * 0.8, 0.0)) }
+    if t < 20.0 { return (santa.v3(0.6 + 0.1 * (t - 16.0), 2.3, 3.8), santa.v3(0.8, 0.45, -0.3)) }
+    if t < 23.0 { return (santa.v3(-1.0, 2.6, 5.6), santa.v3(0.0, 1.1, 0.0)) }
+    if t < 27.4 { return (santa.v3(0.5 + 5.6 * std.f32.sin(t * 0.55 - 12.6), 2.6, 5.6 * std.f32.cos(t * 0.55 - 12.6)), santa.v3(0.8, 1.4, 0.0)) }
+    if t < 31.2 { return (santa.v3(2.4, 2.3, 3.7), santa.v3(1.1, 0.4, -0.4)) }
+    (santa.v3(b.x + 1.1, 0.8, 2.9), santa.v3(b.x, 1.5 + b.y * 0.5, 0.0))
+}

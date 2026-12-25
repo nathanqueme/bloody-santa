@@ -1,0 +1,119 @@
+/// What the second page may call, and the few things it does for us.
+namespace valley.web
+
+pub extern service Page {
+    fn mesh(shape: u32, verts: [f32], idx: [u32]) = "page_mesh";
+    /// `layer` 0 what stands still, 1 what of it throws a shadow, 2 whatever moves, 3 tracks, 4 smoke and flames, 5 television.
+    fn rows(layer: u32, shape: u32, xs: [f32]) = "page_rows";
+    fn draw(lens: [f32]) = "page_draw";
+    fn hud(xs: [f32]) = "page_hud";
+    fn cue(id: u32, gain: f32, rate: f32) = "page_cue";
+    fn mix(id: u32, gain: f32, pan: f32) = "page_mix";
+    fn pcm(id: u32, xs: [f32]) = "page_pcm";
+}
+
+struct World {
+    game: valley.Game
+    batch: santa.Batch
+    /// Where the eye was when the scenery was last sent, and whether anything was.
+    at: santa.V3
+    sent: bool
+    marks: u64
+}
+
+@export("va_open")
+pub fn open() -> u64 needs { Page } {
+    let w = World { game: valley.Game.new(), batch: santa.Batch.of(valley.SHAPES), at: santa.ZERO, sent: false, marks: 0 }
+    for s in 0u32..valley.SHAPES.to_u32() {
+        let m = if s == valley.LAND { w.game.land.mesh() } else if s == valley.WATER { w.game.land.water() } else { valley.mesh(s) }
+        Page.mesh(s, m.verts, m.idx)
+    }
+    std.hot.box_new<World>(move w)
+}
+
+priv fn send(layer: u32, b: santa.Batch) needs { Page } {
+    for s in 0u32..valley.SHAPES.to_u32() { Page.rows(layer, s, b.rows[s.to_u64()]) }
+}
+
+@export("va_hands")
+pub fn hands(h: u64, turn: f32, push: f32, leap: u32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.game.want = valley.Hands { turn, push, leap: leap != 0 }
+    std.hot.box_put<World>(h, move w)
+}
+@export("va_look")
+pub fn look(h: u64, turn: f32, nod: f32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.game.turn_head(turn, nod)
+    std.hot.box_put<World>(h, move w)
+}
+
+/// 0: start over. 1: hand him to the player. 2: do what the prompt says. 3: skis off, or on.
+@export("va_tell")
+pub fn tell(h: u64, what: u32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    match what {
+        0 => w.game.start()
+        1 => w.game.going = true
+        2 => w.game.press()
+        _ => w.game.swap()
+    }
+    std.hot.box_put<World>(h, move w)
+}
+
+@export("va_frame")
+pub fn frame(h: u64, dt: f32, aspect: f32) needs { Page } {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.game.update(dt)
+    for c in w.game.cues { Page.cue(c.id, c.gain, c.rate) }
+    w.game.cues.clear()
+    for i in 0u64..6 { Page.mix(i.to_u32(), w.game.loops[i], w.game.pans[i]) }
+    if !w.sent || w.game.eye.sub(w.at).len() > 4.0 {
+        w.sent = true
+        w.at = w.game.eye
+        w.batch.clear()
+        w.game.scenery(mut w.batch)
+        send(0, w.batch)
+        w.batch.clear()
+        w.game.shades(mut w.batch)
+        send(1, w.batch)
+    }
+    if w.marks != w.game.oldest {
+        w.marks = w.game.oldest
+        w.batch.clear()
+        w.game.trails(mut w.batch)
+        send(3, w.batch)
+    }
+    w.batch.clear()
+    w.game.actors(mut w.batch)
+    send(2, w.batch)
+    w.batch.clear()
+    w.game.airs(mut w.batch)
+    send(4, w.batch)
+    if w.game.watched() {
+        w.batch.clear()
+        valley.draw_bout(mut w.batch, w.game.t)
+        send(5, w.batch)
+    }
+    Page.draw(w.game.lens(aspect))
+    let mode: f32 = match w.game.mode {
+        .Ski => 0.0
+        .Foot => 1.0
+        .Sit => 2.0
+        .Lift => 3.0
+    }
+    Page.hud([mode, w.game.v.len(), w.game.joys.to_f32(), w.game.offer.to_f32(), w.game.gates.to_f32(), w.game.inside, w.game.p.x, w.game.p.y, w.game.p.z, w.game.yaw])
+    std.hot.box_put<World>(h, move w)
+}
+
+/// For looking at one place.
+@export("va_visit")
+pub fn visit(h: u64, x: f32, z: f32, yaw: f32, foot: u32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.game.mode = if foot != 0 { .Foot } else { .Ski }
+    w.game.stand(santa.v3(x, 0.0, z), yaw)
+    std.hot.box_put<World>(h, move w)
+}
+
+@export("va_sound")
+pub fn sound(id: u32) needs { Page } { Page.pcm(id, valley.sound(id)) }

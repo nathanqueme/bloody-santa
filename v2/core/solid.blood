@@ -1,0 +1,145 @@
+/// The solids this game adds to the six it borrows, and what its surfaces are made of.
+namespace valley
+
+pub const LAND: u32 = 6
+pub const WATER: u32 = 7
+pub const PINE: u32 = 8
+/// A gable: a triangle standing on its base, as thick as it is told to be.
+pub const PRISM: u32 = 9
+/// Always turned to the eye: smoke, steam, flames, spray.
+pub const PUFF: u32 = 10
+/// The box, the ball and the pill again, with few corners: for what is far off, and for shadows.
+pub const FAR_BOX: u32 = 11
+pub const FAR_BALL: u32 = 12
+pub const FAR_PILL: u32 = 13
+pub const SHAPES: u64 = 14
+
+pub const M_LAND: f32 = 20.0
+pub const M_WATER: f32 = 21.0
+pub const M_THATCH: f32 = 22.0
+/// A lit window. From close by it is only a hole.
+pub const M_PANE: f32 = 23.0
+pub const M_SCREEN: f32 = 24.0
+pub const M_STONE: f32 = 25.0
+pub const M_COFFEE: f32 = 26.0
+/// Where a ski has been.
+pub const M_TRACK: f32 = 27.0
+
+pub const DARK: santa.V3 = santa.V3 { x: 0.02, y: 0.018, z: 0.018 }
+pub const GREY: santa.V3 = santa.V3 { x: 0.34, y: 0.32, z: 0.32 }
+pub const CHALK: santa.V3 = santa.V3 { x: 0.78, y: 0.72, z: 0.62 }
+pub const BARN: santa.V3 = santa.V3 { x: 0.50, y: 0.15, z: 0.09 }
+pub const STRAW: santa.V3 = santa.V3 { x: 0.78, y: 0.55, z: 0.22 }
+pub const OAK: santa.V3 = santa.V3 { x: 0.42, y: 0.23, z: 0.12 }
+pub const LARCH: santa.V3 = santa.V3 { x: 0.60, y: 0.34, z: 0.17 }
+pub const WARM: santa.V3 = santa.V3 { x: 1.0, y: 0.56, z: 0.20 }
+
+pub fn mesh(shape: u32) -> santa.Mesh {
+    if shape == PINE { return pine() }
+    if shape == PRISM { return prism() }
+    if shape == PUFF { return puff() }
+    if shape == FAR_BOX { return crate_() }
+    if shape == FAR_BALL || shape == FAR_PILL {
+        let m = santa.Mesh { verts: [], idx: [] }
+        santa.ball(mut m, 12, 8, shape == FAR_PILL)
+        return m
+    }
+    santa.mesh(shape)
+}
+
+/// Four skirts of drooping branches, a metre tall and a metre round, on a trunk.
+priv fn pine() -> santa.Mesh {
+    let m = santa.Mesh { verts: [], idx: [] }
+    let n: u32 = 18
+    let at: u32 = 0
+    for tier in 0u32..5 {
+        let k = tier.to_f32()
+        let low = 0.13 + 0.165 * k
+        let top = low + 0.30 - 0.012 * k
+        let wide = 1.0 - 0.19 * k
+        for i in 0..n {
+            let a = santa.TAU * (i.to_f32() + 0.4 * k) / n.to_f32()
+            // Long and short branches in turn; the long ones hang lower.
+            let r: f32 = if i % 2 == 0 { wide } else { wide * 0.66 }
+            let y = low + if i % 2 == 0 { 0.0f32 } else { 0.05 }
+            let c = std.f32.cos(a)
+            let s = std.f32.sin(a)
+            m.dot(santa.v3(c * r, y, s * r), santa.v3(c, 0.75, s).unit(santa.UP))
+            m.dot(santa.v3(c * 0.02, top, s * 0.02), santa.v3(c, 0.9, s).unit(santa.UP))
+            m.dot(santa.v3(c * r, y, s * r), santa.v3(c * 0.3, -1.0, s * 0.3).unit(santa.UP))
+            m.dot(santa.v3(0.0, low + 0.10, 0.0), santa.v3(0.0, -1.0, 0.0))
+        }
+        for i in 0..n {
+            let a = at + i * 4
+            let b = at + (i + 1) % n * 4
+            for v in [a, a + 1, b, a + 2, b + 2, a + 3] { m.idx.push(v) }
+        }
+        at += n * 4
+    }
+    for i in 0u32..7 {
+        let a = santa.TAU * i.to_f32() / 6.0
+        let c = std.f32.cos(a)
+        let s = std.f32.sin(a)
+        m.dot(santa.v3(c * 0.09, 0.0, s * 0.09), santa.v3(c, 0.0, s))
+        m.dot(santa.v3(c * 0.07, 0.25, s * 0.07), santa.v3(c, 0.0, s))
+    }
+    for i in 0u32..6 {
+        let a = at + i * 2
+        for v in [a, a + 1, a + 2, a + 2, a + 1, a + 3] { m.idx.push(v) }
+    }
+    move m
+}
+
+priv fn prism() -> santa.Mesh {
+    let m = santa.Mesh { verts: [], idx: [] }
+    for s in [1.0f32, -1.0] {
+        let n = santa.v3(0.0, 0.0, s)
+        m.dot(santa.v3(-s, -1.0, s), n)
+        m.dot(santa.v3(s, -1.0, s), n)
+        m.dot(santa.v3(0.0, 1.0, s), n)
+    }
+    for k in 0u32..6 { m.idx.push(k) }
+    let at: u32 = 6
+    for s in [1.0f32, -1.0] {
+        let n = santa.v3(s * 0.894, 0.447, 0.0)
+        for c in [santa.v3(s, -1.0, s), santa.v3(s, -1.0, -s), santa.v3(0.0, 1.0, s), santa.v3(0.0, 1.0, -s)] { m.dot(c, n) }
+        for k in [0u32, 1, 2, 2, 1, 3] { m.idx.push(at + k) }
+        at += 4
+    }
+    let n = santa.v3(0.0, -1.0, 0.0)
+    for c in [santa.v3(-1.0, -1.0, 1.0), santa.v3(-1.0, -1.0, -1.0), santa.v3(1.0, -1.0, 1.0), santa.v3(1.0, -1.0, -1.0)] { m.dot(c, n) }
+    for k in [0u32, 1, 2, 2, 1, 3] { m.idx.push(at + k) }
+    move m
+}
+
+priv fn puff() -> santa.Mesh {
+    let m = santa.Mesh { verts: [], idx: [] }
+    for c in [santa.v3(-1.0, -1.0, 0.0), santa.v3(1.0, -1.0, 0.0), santa.v3(-1.0, 1.0, 0.0), santa.v3(1.0, 1.0, 0.0)] { m.dot(c, santa.v3(0.0, 0.0, 1.0)) }
+    for k in [0u32, 1, 2, 2, 1, 3] { m.idx.push(k) }
+    move m
+}
+
+/// Which shape to draw at a distance `d`, for something `r` across with edges rounded by `bevel`.
+pub fn plain(shape: u32, d: f32, r: f32, bevel: f32) -> u32 {
+    if shape == santa.BOX && d > 6.0 + 70.0 * bevel { return FAR_BOX }
+    if d < 9.0 + 26.0 * r { return shape }
+    if shape == santa.BALL { FAR_BALL } else if shape == santa.PILL { FAR_PILL } else { shape }
+}
+/// The rounded box with one step at each edge instead of three.
+priv fn crate_() -> santa.Mesh {
+    let m = santa.Mesh { verts: [], idx: [] }
+    for face in 0u32..6 {
+        let s: f32 = if face % 2 == 0 { 1.0 } else { -1.0 }
+        for j in 0u32..4 {
+            for i in 0u32..4 {
+                let cu: f32 = if i < 2 { -1.0 } else { 1.0 }
+                let cv: f32 = if j < 2 { -1.0 } else { 1.0 }
+                let u = if i % 3 == 0 { cu } else { 0.0 }
+                let v = if j % 3 == 0 { cv } else { 0.0 }
+                m.dot(santa.turn_face(face / 2, cu, cv, s), santa.turn_face(face / 2, u, v, s).unit(santa.UP))
+            }
+        }
+        m.grid(face * 16, 4, 4)
+    }
+    move m
+}

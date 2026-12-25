@@ -3,18 +3,18 @@ namespace santa
 
 pub const RATE: f32 = 32000.0
 
-priv struct Tape {
-    s: Vec<f32>
+pub struct Tape {
+    pub s: Vec<f32>
     seed: u64
 }
-priv fn Tape.of(seconds: f32) -> Tape { Tape { s: Vec.filled((seconds * RATE).to_u64(), 0.0f32), seed: 77 } }
-priv fn Tape.hiss(mut t: Tape) -> f32 {
+pub fn Tape.of(seconds: f32) -> Tape { Tape { s: Vec.filled((seconds * RATE).to_u64(), 0.0f32), seed: 77 } }
+pub fn Tape.hiss(mut t: Tape) -> f32 {
     t.seed = t.seed * 48271 % 2147483647
     (t.seed % 20001).to_f32() / 10000.0 - 1.0
 }
 
 /// A decaying partial, gliding from `hz` to `to`.
-priv fn Tape.tone(mut t: Tape, at: f32, hold: f32, hz: f32, to: f32, gain: f32) {
+pub fn Tape.tone(mut t: Tape, at: f32, hold: f32, hz: f32, to: f32, gain: f32) {
     let first = (at * RATE).to_u64()
     let n = (hold * RATE).to_u64()
     let w: f32 = 0.0
@@ -27,7 +27,7 @@ priv fn Tape.tone(mut t: Tape, at: f32, hold: f32, hz: f32, to: f32, gain: f32) 
     }
 }
 /// Noise through a one-pole low-pass that closes from `open` to `shut`, both 0 to 1.
-priv fn Tape.wash(mut t: Tape, at: f32, hold: f32, open: f32, shut: f32, gain: f32) {
+pub fn Tape.wash(mut t: Tape, at: f32, hold: f32, open: f32, shut: f32, gain: f32) {
     let first = (at * RATE).to_u64()
     let n = (hold * RATE).to_u64()
     let y: f32 = 0.0
@@ -40,20 +40,20 @@ priv fn Tape.wash(mut t: Tape, at: f32, hold: f32, open: f32, shut: f32, gain: f
     }
 }
 /// A struck bell: partials that are nearly, not quite, in tune.
-priv fn Tape.bell(mut t: Tape, at: f32, hz: f32, hold: f32, gain: f32) {
+pub fn Tape.bell(mut t: Tape, at: f32, hz: f32, hold: f32, gain: f32) {
     t.tone(at, hold, hz, hz, gain)
     t.tone(at, hold * 0.6, hz * 2.01, hz * 2.01, gain * 0.45)
     t.tone(at, hold * 0.35, hz * 3.02, hz * 3.02, gain * 0.28)
     t.tone(at, hold * 0.16, hz * 5.4, hz * 5.4, gain * 0.16)
 }
-priv fn Tape.jingle(mut t: Tape, at: f32, gain: f32) {
+pub fn Tape.jingle(mut t: Tape, at: f32, gain: f32) {
     t.tone(at, 0.09, 6100.0, 6050.0, gain)
     t.tone(at + 0.006, 0.08, 7450.0, 7400.0, gain * 0.8)
     t.tone(at + 0.013, 0.07, 8900.0, 8820.0, gain * 0.6)
 }
 
 /// Santa's opinion: a rough voice through two moving vowels.
-priv fn Tape.voice(mut t: Tape, at: f32, hold: f32, hz: f32, to: f32, gain: f32) {
+pub fn Tape.voice(mut t: Tape, at: f32, hold: f32, hz: f32, to: f32, gain: f32) {
     let first = (at * RATE).to_u64()
     let n = (hold * RATE).to_u64()
     let w: f32 = 0.0

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cozy Santa</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Ski down to a village at sunset. There is coffee on the stove and wrestling on TV. A 3D game written in Blood, without any.">
+<meta property="og:title" content="Cozy Santa">
+<meta property="og:description" content="Ski down to a village at sunset. There is coffee on the stove and wrestling on TV. A 3D game written in Blood, without any.">
+<meta property="og:url" content="https://bloody-santa.vercel.app/v2">
+<meta property="og:image" content="https://bloody-santa.vercel.app/v2/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  html, body { margin: 0; height: 100%; background: #c98a78; overflow: hidden; }
+  body { font: 600 17px/1.3 ui-rounded, "SF Pro Rounded", "Avenir Next", system-ui, sans-serif; color: #fff; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  button { font: inherit; color: #fff; border: 0; cursor: pointer; } button:focus-visible, a:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; opacity: 0; transition: opacity .8s; }
+  .ready #view { opacity: 1; }
+  .hud { position: fixed; top: max(18px, env(safe-area-inset-top)); left: 22px; right: 22px; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; text-shadow: 0 1px 8px #3a1c2a99; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .4s; }
+  .play .hud { opacity: 1; } .play #count { pointer-events: auto; }
+  .hud b { font-size: 24px; font-weight: 700; } .hud span { opacity: .88; margin-left: 5px; }
+  #count { background: none; padding: 4px 6px; margin: -4px -6px; text-shadow: inherit; } #gauge { transition: opacity .3s; } .off { opacity: 0; pointer-events: none !important; }
+  #todo { position: fixed; top: calc(max(18px, env(safe-area-inset-top)) + 44px); left: 18px; padding: 14px 20px 14px 16px; border-radius: 18px; background: #3a1f33d9; opacity: 0; transform: translateY(-6px); transition: .2s; pointer-events: none; } #todo.on { opacity: 1; transform: none; }
+  #list { margin: 0; padding: 0; list-style: none; font-size: 15px; line-height: 1.75; } #list li::before { content: "○"; display: inline-block; width: 1.5em; opacity: .7; } #list .done { opacity: .6; } #list .done::before { content: "●"; color: #ffc46b; opacity: 1; }
+  #toast { position: fixed; top: 17vh; left: 20px; right: 20px; text-align: center; font-size: clamp(24px, 3.6vw, 46px); font-weight: 800; letter-spacing: -.02em; line-height: 1.1; text-shadow: 0 2px 18px #3a1c2acc; opacity: 0; pointer-events: none; transition: opacity .5s; } #toast.on { opacity: 1; } #toast::after { content: attr(data-small); display: block; margin-top: 8px; font-size: 17px; font-weight: 600; letter-spacing: 0; }
+  #offer { position: fixed; left: 50%; bottom: max(11vh, 64px); translate: -50% 0; padding: 11px 24px 11px 12px; border-radius: 99px; background: #3a1f33d9; display: flex; gap: 12px; align-items: center; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .2s; } #offer.on { opacity: 1; pointer-events: auto; } #offer:hover { background: #55304cee; } #offer kbd { font: inherit; font-weight: 800; width: 30px; height: 30px; border-radius: 9px; background: #ffc46b; color: #3a1f33; display: grid; place-items: center; }
+  #music { right: 98px !important; } #music, #sound { position: fixed; right: 18px; bottom: max(14px, env(safe-area-inset-bottom)); font-size: 14px; background: none; opacity: .8; padding: 8px; text-shadow: 0 1px 6px #3a1c2a99; }
+  #keys { position: fixed; left: 22px; bottom: max(22px, env(safe-area-inset-bottom)); font-size: 14px; opacity: 0; text-shadow: 0 1px 6px #3a1c2acc; pointer-events: none; transition: opacity .4s; } .play #keys { opacity: .8; } .play #keys.off { opacity: 0; } .walk #keys .s, body:not(.walk) #keys .w { display: none; }
+  .card { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding: 0 20px max(9vh, 40px); text-align: center; text-shadow: 0 2px 18px #3a1c2abb; transition: opacity .5s; pointer-events: none; }
+  h1 { margin: 0; font-size: clamp(58px, 13vw, 168px); line-height: .84; font-weight: 800; letter-spacing: -.045em; }
+  .card p { margin: 14px 0 22px; font-size: clamp(16px, 2vw, 21px); }
+  .card button { pointer-events: auto; font-size: 20px; font-weight: 700; background: #a83a24; border-radius: 99px; padding: 14px 34px; box-shadow: 0 8px 26px #4a1a1a66; } .card button:hover { background: #c04a30; }
+  .play #title { opacity: 0; } .play #title button { pointer-events: none; }
+  .by { display: inline-flex; align-items: center; gap: 11px; margin-top: clamp(14px, 2.6vh, 26px); padding: 6px 20px 6px 6px; border-radius: 99px; color: #fff; background: #3a1f33b8; box-shadow: 0 6px 20px #3a1f3355; font-size: clamp(16px, 1.7vw, 21px); font-weight: 700; text-decoration: none; text-shadow: none; white-space: nowrap; } .by:hover { background: #3a1f33f0; } .by img { width: 38px; height: 38px; border-radius: 50%; display: block; } body:not(.play) .by { pointer-events: auto; }
+  small { display: block; margin-top: 16px; font-size: 14px; opacity: .9; }
+  #note { position: fixed; inset: auto 20px 20px; text-align: center; pointer-events: none; }
+  #touch { display: none; } #stick { position: fixed; left: 26px; bottom: max(30px, env(safe-area-inset-bottom)); width: 132px; height: 132px; border-radius: 50%; background: #3a1f3355; border: 2px solid #ffffff55; box-sizing: border-box; touch-action: none; display: grid; place-items: center; } #stick i { width: 62px; height: 62px; border-radius: 50%; background: #ffffffcc; }
+  #touch button { position: fixed; border-radius: 50%; font-weight: 800; touch-action: none; transition: opacity .2s; } #touch button:active { transform: scale(.92); }
+  #jump { right: 26px; bottom: max(38px, env(safe-area-inset-bottom)); width: 104px; height: 104px; background: #a83a24dd; font-size: 20px; } #skis { right: 34px; bottom: calc(max(38px, env(safe-area-inset-bottom)) + 120px); width: 76px; height: 76px; background: #3a1f33bb; font-size: 14px; line-height: 1.1; }
+  @media (max-height: 500px) { h1 { font-size: 58px; } .card { padding-bottom: 14px; } .card p { margin: 8px 0 10px; font-size: 14px; } .card small { margin-top: 8px; font-size: 12px; } .card button { padding: 9px 26px; font-size: 17px; } .by { margin-top: 8px; font-size: 14px; padding: 4px 14px 4px 4px; } .by img { width: 28px; height: 28px; } #list { font-size: 13px; line-height: 1.5; } }
+  @media (max-width: 560px) { .hud { left: 16px; right: 16px; } h1 { font-size: 21vw; } }
+  @media (pointer: coarse) { .play #touch { display: block; } .keysonly, #offer kbd { display: none !important; } #offer { padding: 13px 24px; bottom: calc(max(38px, env(safe-area-inset-bottom)) + 150px); } .play #music, .play #sound { bottom: auto; top: calc(max(18px, env(safe-area-inset-top)) + 30px); } }
+  @media (pointer: coarse) and (min-width: 600px) { #offer { bottom: 40px; } }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div class="hud"><button id="count" title="What there is to do"><b id="joys">0/8</b><span>small joys</span></button><div id="gauge"><b id="speed">0</b><span>km/h</span></div></div>
+<div id="todo"><ul id="list"></ul></div>
+<div class="card" id="title"><h1>Cozy Santa</h1><a class="by" href="https://x.com/nathanqueme" target="_blank" rel="noopener"><img src="me.jpg" alt=""><span>by @nathanqueme on 𝕏</span></a><p>Ski down to the village. The coffee is hot and there is wrestling on TV.</p><button id="start">Play</button><small><span class="keysonly">← → to steer, ↑ to push, ↓ to brake, space to jump, drag to look around.</span></small></div>
+<div id="keys" class="keysonly"><span class="s">← → steer · ↑ push · ↓ brake · space jump · F skis off</span><span class="w">← → ↑ ↓ walk · space jump · drag to look · F skis on</span></div>
+<button id="offer"><kbd>E</kbd><span></span></button>
+<button id="music">music off</button><button id="sound">sound on</button>
+<div id="toast"></div>
+<div id="note"></div>
+<div id="touch"><div id="stick"><i></i></div><button id="skis">Skis off</button><button id="jump">Jump</button></div>
+<script>
+/*SCRIPT*/
+</script>
+<script defer src="/_vercel/insights/script.js"></script>
+</body>
+</html>

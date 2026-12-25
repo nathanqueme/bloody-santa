@@ -1,0 +1,952 @@
+/// What stands on the land and never moves, and what the player can do with it.
+namespace valley
+
+@derive(Copy)
+pub struct Item {
+    pub f: santa.Frame
+    pub half: santa.V3
+    pub bevel: f32
+    pub shape: u32
+    pub mat: f32
+    pub hue: santa.V3
+    /// Not worth drawing from further than this.
+    pub far: f32
+}
+
+/// An upright box nobody walks through.
+@derive(Copy)
+pub struct Wall {
+    pub f: santa.Frame
+    pub half: santa.V3
+}
+/// The top of a box you can stand on. It may slope.
+@derive(Copy)
+pub struct Deck {
+    pub f: santa.Frame
+    pub half: santa.V3
+}
+/// The inside of a house: no sky in there.
+@derive(Copy)
+pub struct Room {
+    pub f: santa.Frame
+    pub half: santa.V3
+}
+@derive(Copy)
+pub struct Light {
+    pub p: santa.V3
+    pub hue: santa.V3
+    pub reach: f32
+    /// A flame does not hold still.
+    pub fire: bool
+}
+/// A cup or a pot: where the coffee boils, and how wide it is.
+@derive(Copy)
+pub struct Cup {
+    pub p: santa.V3
+    pub r: f32
+}
+@derive(Copy)
+pub struct Gate {
+    pub p: santa.V3
+    pub half: f32
+}
+/// Loose straw, to be jumped in.
+@derive(Copy)
+pub struct Hay {
+    pub p: santa.V3
+    pub r: f32
+}
+/// Somebody who stays where they are: 0 stands, 1 sits, 2 is a reindeer.
+@derive(Copy)
+pub struct Local {
+    pub f: santa.Frame
+    pub how: u32
+    pub coat: u64
+}
+
+pub struct Place {
+    pub items: Vec<Item>
+    pub walls: Vec<Wall>
+    pub decks: Vec<Deck>
+    pub rooms: Vec<Room>
+    pub lights: Vec<Light>
+    pub fires: Vec<santa.V3>
+    pub smokes: Vec<santa.V3>
+    pub cups: Vec<Cup>
+    pub gates: Vec<Gate>
+    pub hays: Vec<Hay>
+    pub locals: Vec<Local>
+    /// The cable of the lift, bottom to top.
+    pub cable: Vec<santa.V3>
+    /// Where the sofa is and where it looks, and the television.
+    pub sofa: santa.Frame
+    pub screen: santa.Frame
+    /// Hub of the windmill.
+    pub mill: santa.Frame
+    pub bell: santa.V3
+    far: f32
+}
+
+priv struct Hole {
+    at: f32
+    half: f32
+    sill: f32
+    top: f32
+}
+/// How a house is built.
+priv struct Shell {
+    w: f32
+    d: f32
+    h: f32
+    /// Rise of the roof for every metre inward.
+    steep: f32
+    /// Flemish: brick, straw on the roof, and gables like stairs.
+    brick: bool
+    hue: santa.V3
+    door: Hole
+    front: Vec<f32>
+    back: Vec<f32>
+    left: Vec<f32>
+    right: Vec<f32>
+}
+
+priv const QUARTER: f32 = 1.5707964
+
+fn Place.put(mut p: Place, f: santa.Frame, shape: u32, half: santa.V3, bevel: f32, mat: f32, hue: santa.V3) { p.items.push(Item { f, half, bevel, shape, mat, hue, far: p.far }) }
+/// Something solid: drawn, and in the way.
+fn Place.block(mut p: Place, f: santa.Frame, half: santa.V3, bevel: f32, mat: f32, hue: santa.V3) {
+    p.put(f, santa.BOX, half, bevel, mat, hue)
+    p.walls.push(Wall { f, half })
+}
+fn Place.limb(mut p: Place, a: santa.V3, b: santa.V3, r: f32, mat: f32, hue: santa.V3) {
+    let d = b.sub(a)
+    p.put(santa.Frame.along(a.mix(b, 0.5), d, santa.v3(0.0, 0.0, 1.0)), santa.PILL, santa.v3(r, d.len() * 0.5 + r, r), r, mat, hue)
+}
+
+/// A wall along the frame's `x`, `out` the side the weather is on, with holes in it.
+priv fn Place.wall(mut p: Place, f: santa.Frame, len: f32, tall: f32, thick: f32, mat: f32, hue: santa.V3, holes: Vec<Hole>) {
+    let x: f32 = 0.0
+    for h in holes {
+        p.piece(f, x, h.at - h.half, 0.0, tall, thick, mat, hue)
+        if h.sill > 0.0 { p.piece(f, h.at - h.half, h.at + h.half, 0.0, std.f32.min(h.sill, tall), thick, mat, hue) }
+        if h.top < tall { p.piece(f, h.at - h.half, h.at + h.half, h.top, tall, thick, mat, hue) }
+        x = h.at + h.half
+    }
+    p.piece(f, x, len, 0.0, tall, thick, mat, hue)
+}
+priv fn Place.piece(mut p: Place, f: santa.Frame, a: f32, b: f32, low: f32, top: f32, thick: f32, mat: f32, hue: santa.V3) {
+    if b - a < 0.02 || top - low < 0.02 { return }
+    let g = f.moved(santa.v3((a + b) * 0.5, (low + top) * 0.5, 0.0))
+    let half = santa.v3((b - a) * 0.5, (top - low) * 0.5, thick)
+    if low < 1.8 { p.block(g, half, 0.02, mat, hue) } else { p.put(g, santa.BOX, half, 0.02, mat, hue) }
+}
+
+/// The frame, cross, sill, shutters and light of one window. `f` is its middle, `z` outward.
+priv fn Place.window(mut p: Place, f: santa.Frame, half: santa.V3, shut: santa.V3, trim: santa.V3, stone: bool) {
+    let keep = p.far
+    p.put(f, santa.BOX, santa.v3(half.x, half.y, 0.015), 0.005, M_PANE, WARM)
+    p.far = 130.0
+    let m = if stone { M_STONE } else { santa.M_PLAIN }
+    for s in [-1.0f32, 1.0] {
+        p.put(f.moved(santa.v3(s * half.x, 0.0, 0.05)), santa.BOX, santa.v3(0.055, half.y + 0.05, 0.16), 0.01, m, trim)
+        p.put(f.moved(santa.v3(0.0, s * half.y, 0.05)), santa.BOX, santa.v3(half.x + 0.10, 0.055, 0.18), 0.01, m, trim)
+        p.put(f.moved(santa.v3(s * (half.x * 1.5 + 0.09), 0.0, 0.19)), santa.BOX, santa.v3(half.x * 0.5, half.y, 0.025), 0.01, santa.M_PLAIN, shut)
+    }
+    p.put(f, santa.BOX, santa.v3(0.02, half.y, 0.02), 0.005, m, trim)
+    p.put(f.moved(santa.v3(0.0, half.y * 0.2, 0.0)), santa.BOX, santa.v3(half.x, 0.02, 0.02), 0.005, m, trim)
+    p.put(f.moved(santa.v3(0.0, -half.y + 0.09, 0.20)), santa.BOX, santa.v3(half.x + 0.08, 0.05, 0.10), 0.05, santa.M_SNOW, santa.WHITE)
+    p.far = keep
+}
+
+/// A house without its furniture. The door is in the front, which is `z`.
+priv fn Place.shell(mut p: Place, f: santa.Frame, k: Shell) {
+    p.far = 900.0
+    let mat = if k.brick { santa.M_BRICK } else { santa.M_WOOD }
+    let rise = k.steep * (k.w + 0.14)
+    let shut = if k.brick { santa.v3(0.05, 0.16, 0.12) } else { k.hue }
+    let trim = if k.brick { CHALK } else { santa.v3(0.86, 0.80, 0.70) }
+    let wide: f32 = 0.52
+    let tall: f32 = 0.55
+    let mid: f32 = 1.55
+    for side in 0u32..4 {
+        let long = side >= 2
+        let g = if side == 0 { f.moved(santa.v3(-k.w, 0.0, k.d)) } else if side == 1 { f.moved(santa.v3(-k.w, 0.0, -k.d)) } else if side == 2 { f.moved(santa.v3(-k.w, 0.0, -k.d)).spin(-QUARTER) } else { f.moved(santa.v3(k.w, 0.0, -k.d)).spin(-QUARTER) }
+        let out: f32 = if side == 0 || side == 2 { 1.0 } else { -1.0 }
+        let len = if long { k.d * 2.0 } else { k.w * 2.0 }
+        let at = if side == 0 { k.front.clone() } else if side == 1 { k.back.clone() } else if side == 2 { k.left.clone() } else { k.right.clone() }
+        let holes: Vec<Hole> = []
+        let low: Vec<Hole> = []
+        let door = side != 0
+        for a in at {
+            if !door && a > k.door.at {
+                holes.push(Hole { ..k.door })
+                low.push(Hole { ..k.door })
+                door = true
+            }
+            holes.push(Hole { at: a, half: wide, sill: mid - tall, top: mid + tall })
+        }
+        if !door {
+            holes.push(Hole { ..k.door })
+            low.push(Hole { ..k.door })
+        }
+        p.wall(g, len, k.h, 0.14, mat, if k.brick { k.hue } else { LARCH }, holes)
+        // A stone foot, a hand thicker than the wall.
+        p.wall(g, len, 0.72, 0.21, M_STONE, if k.brick { CHALK } else { GREY }, low)
+        for a in at { p.window(if out > 0.0 { g.moved(santa.v3(a, mid, 0.0)) } else { g.moved(santa.v3(a, mid, 0.0)).spin(3.1415927) }, santa.v3(wide, tall, 0.0), shut, trim, k.brick) }
+    }
+    // Gables.
+    for s in [-1.0f32, 1.0] {
+        p.put(f.moved(santa.v3(0.0, k.h + rise * 0.5, s * k.d)), PRISM, santa.v3(k.w + 0.14, rise * 0.5, 0.14), 0.0, mat, if k.brick { k.hue } else { LARCH })
+        if k.brick {
+            let n = std.f32.ceil(rise / 0.52)
+            for i in 0u32..n.to_u32() {
+                let half = (k.w + 0.14) * (1.0 - i.to_f32() / n) + 0.16
+                let y = k.h + rise * (i.to_f32() + 0.5) / n + 0.24
+                p.put(f.moved(santa.v3(0.0, y, s * (k.d + 0.05))), santa.BOX, santa.v3(half, rise * 0.5 / n + 0.02, 0.20), 0.01, mat, k.hue)
+                for e in [-1.0f32, 1.0] {
+                    p.put(f.moved(santa.v3(e * (half - 0.22), y + rise * 0.5 / n + 0.05, s * (k.d + 0.05))), santa.BOX, santa.v3(0.30, 0.05, 0.26), 0.01, M_STONE, CHALK)
+                    p.put(f.moved(santa.v3(e * (half - 0.22), y + rise * 0.5 / n + 0.13, s * (k.d + 0.05))), santa.BOX, santa.v3(0.27, 0.07, 0.22), 0.06, santa.M_SNOW, santa.WHITE)
+                }
+            }
+            // The iron anchors that hold the beams, as a date would be written.
+            for e in [-1.0f32, 0.0, 1.0] { p.put(f.moved(santa.v3(e * k.w * 0.45, k.h + 0.35, s * (k.d + 0.27))), santa.BOX, santa.v3(0.035, 0.24, 0.02), 0.01, santa.M_PLAIN, DARK) }
+        }
+    }
+    // Corner stones, long and short in turn.
+    if k.brick {
+        for i in 0u32..(k.h / 0.36).to_u32() {
+            for a in [-1.0f32, 1.0] { for b in [-1.0f32, 1.0] {
+                let r: f32 = if i % 2 == 0 { 0.34 } else { 0.22 }
+                p.put(f.moved(santa.v3(a * (k.w + 0.16 - r), 0.18 + 0.36 * i.to_f32(), b * (k.d + 0.16 - 0.56 + r))), santa.BOX, santa.v3(r, 0.165, 0.56 - r), 0.015, M_STONE, CHALK)
+            } }
+        }
+    }
+    let over: f32 = if k.brick { 0.35 } else { 0.95 }
+    let end: f32 = if k.brick { -0.12 } else { 1.0 }
+    let a = std.f32.atan(k.steep)
+    let run = (k.w + 0.14 + over) / std.f32.cos(a)
+    for s in [-1.0f32, 1.0] {
+        let g = f.moved(santa.v3(0.0, k.h + rise, 0.0)).roll(-s * a)
+        if k.brick {
+            p.put(g.moved(santa.v3(s * run * 0.5, 0.10, 0.0)), santa.BOX, santa.v3(run * 0.5, 0.20, k.d + end), 0.12, M_THATCH, STRAW)
+            p.put(g.moved(santa.v3(s * 0.62, 0.30, 0.0)), santa.BOX, santa.v3(0.85, 0.09, k.d + end - 0.1), 0.08, santa.M_SNOW, santa.WHITE)
+        } else {
+            p.put(g.moved(santa.v3(s * run * 0.5, 0.06, 0.0)), santa.BOX, santa.v3(run * 0.5, 0.06, k.d + end), 0.02, santa.M_WOOD, santa.TIMBER)
+            p.put(g.moved(santa.v3(s * (run * 0.5 - 0.02), 0.30, 0.0)), santa.BOX, santa.v3(run * 0.5 + 0.04, 0.20, k.d + end + 0.05), 0.17, santa.M_SNOW, santa.WHITE)
+            p.far = 90.0
+            for i in 0u32..9 {
+                let z = (i.to_f32() / 4.0 - 1.0) * (k.d + 0.8)
+                let l = 0.12 + 0.16 * std.f32.fract(i.to_f32() * 0.618 + k.d)
+                p.put(g.moved(santa.v3(s * run, 0.02 - l * 0.7, z)).roll(s * a).roll(3.1415927), santa.CONE, santa.v3(0.035, l, 0.035), 0.0, santa.M_ICE, santa.v3(0.62, 0.80, 1.0))
+            }
+            p.far = 900.0
+        }
+    }
+    // Beams under the roof, and the floor.
+    p.far = 45.0
+    for i in 0u32..3 { p.put(f.moved(santa.v3(0.0, k.h + 0.05, (i.to_f32() - 1.0) * k.d * 0.6)), santa.BOX, santa.v3(k.w, 0.10, 0.09), 0.02, santa.M_WOOD, santa.TIMBER) }
+    p.put(f.moved(santa.v3(0.0, -0.3, 0.0)), santa.BOX, santa.v3(k.w, 0.3, k.d), 0.01, if k.brick { santa.M_BRICK } else { santa.M_WOOD }, if k.brick { santa.v3(0.40, 0.20, 0.14) } else { OAK })
+    // What it stands on, deep enough for any slope.
+    p.far = 900.0
+    p.put(f.moved(santa.v3(0.0, -1.15, 0.0)), santa.BOX, santa.v3(k.w + 0.19, 1.05, k.d + 0.19), 0.02, M_STONE, if k.brick { CHALK } else { GREY })
+    p.decks.push(Deck { f, half: santa.v3(k.w, 0.3, k.d + 0.2) })
+    p.rooms.push(Room { f: f.moved(santa.v3(0.0, (k.h + rise) * 0.5, 0.0)), half: santa.v3(k.w + 0.05, (k.h + rise) * 0.5 + 0.1, k.d + 0.05) })
+    // A step, and a door that stands open.
+    p.far = 200.0
+    let dx = k.door.at - k.w
+    p.put(f.moved(santa.v3(dx, -0.24, k.d + 0.75)), santa.BOX, santa.v3(k.door.half + 0.35, 0.18, 0.62), 0.04, M_STONE, GREY)
+    p.decks.push(Deck { f: f.moved(santa.v3(dx, -0.06, k.d + 0.75)), half: santa.v3(k.door.half + 0.35, 0.18, 0.62) })
+    let leaf = f.moved(santa.v3(dx - k.door.half, k.door.top * 0.5, k.d + 0.10)).spin(0.35)
+    p.put(leaf.moved(santa.v3(0.0, 0.0, k.door.half * 0.9 + 0.08)), santa.BOX, santa.v3(0.04, k.door.top * 0.5 - 0.04, k.door.half * 0.9), 0.01, santa.M_WOOD, shut)
+    for s in [-1.0f32, 1.0] { p.put(f.moved(santa.v3(dx + s * (k.door.half + 0.05), k.door.top * 0.5, k.d)), santa.BOX, santa.v3(0.09, k.door.top * 0.5, 0.20), 0.02, if k.brick { M_STONE } else { santa.M_WOOD }, if k.brick { CHALK } else { santa.TIMBER }) }
+    p.put(f.moved(santa.v3(dx, k.door.top + 0.06, k.d)), santa.BOX, santa.v3(k.door.half + 0.16, 0.10, 0.22), 0.02, if k.brick { M_STONE } else { santa.M_WOOD }, if k.brick { CHALK } else { santa.TIMBER })
+    // A lantern beside it.
+    let q = f.moved(santa.v3(dx + k.door.half + 0.45, 2.0, k.d + 0.34))
+    p.put(q, santa.BOX, santa.v3(0.08, 0.12, 0.08), 0.02, santa.M_GLOW, WARM)
+    p.put(q.moved(santa.v3(0.0, 0.17, 0.0)), santa.CONE, santa.v3(0.14, 0.06, 0.14), 0.0, santa.M_PLAIN, DARK)
+    p.lights.push(Light { p: q.p.add(f.z.scale(0.25)), hue: WARM.scale(1.1), reach: 7.0, fire: false })
+}
+
+/// A hearth against a wall: `z` points into the room. Its stack goes out through the roof, `top` high.
+priv fn Place.hearth(mut p: Place, f: santa.Frame, top: f32, brick: bool) {
+    let mat = if brick { santa.M_BRICK } else { M_STONE }
+    let hue = if brick { BARN } else { GREY }
+    p.far = 60.0
+    for s in [-1.0f32, 1.0] { p.put(f.moved(santa.v3(s * 0.78, 0.55, 0.30)), santa.BOX, santa.v3(0.20, 0.56, 0.34), 0.02, mat, hue) }
+    p.put(f.moved(santa.v3(0.0, 1.18, 0.34)), santa.BOX, santa.v3(1.10, 0.10, 0.44), 0.02, santa.M_WOOD, santa.TIMBER)
+    p.put(f.moved(santa.v3(0.0, 0.55, 0.04)), santa.BOX, santa.v3(0.6, 0.56, 0.04), 0.01, santa.M_PLAIN, DARK)
+    p.put(f.moved(santa.v3(0.0, 0.03, 0.50)), santa.BOX, santa.v3(1.05, 0.05, 0.60), 0.02, M_STONE, GREY)
+    for s in [-1.0f32, 0.0, 1.0] { p.limb(f.world(santa.v3(-0.34, 0.15 + 0.10 * (1.0 - s.abs()), 0.32 + 0.13 * s)), f.world(santa.v3(0.34, 0.15 + 0.10 * (1.0 - s.abs()), 0.32 + 0.10 * s)), 0.065, santa.M_WOOD, santa.v3(0.16, 0.08, 0.05)) }
+    // Stockings.
+    for s in [-0.55f32, 0.0, 0.55] {
+        p.limb(f.world(santa.v3(s, 1.02, 0.80)), f.world(santa.v3(s, 0.84, 0.80)), 0.055, santa.M_FUR, santa.RED)
+        p.limb(f.world(santa.v3(s, 0.84, 0.80)), f.world(santa.v3(s + 0.09, 0.80, 0.80)), 0.055, santa.M_FUR, santa.RED)
+        p.put(f.moved(santa.v3(s, 1.06, 0.80)), santa.DRUM, santa.v3(0.07, 0.035, 0.07), 0.0, santa.M_SNOW, santa.WHITE)
+    }
+    p.walls.push(Wall { f: f.moved(santa.v3(0.0, 1.0, 0.32)), half: santa.v3(1.0, 1.0, 0.36) })
+    p.far = 900.0
+    p.put(f.moved(santa.v3(0.0, (1.28 + top) * 0.5, 0.24)), santa.BOX, santa.v3(0.62, (top - 1.28) * 0.5, 0.30), 0.02, mat, hue)
+    p.put(f.moved(santa.v3(0.0, top + 0.05, 0.24)), santa.BOX, santa.v3(0.70, 0.07, 0.38), 0.02, M_STONE, GREY)
+    p.put(f.moved(santa.v3(0.0, top + 0.17, 0.24)), santa.BOX, santa.v3(0.64, 0.07, 0.33), 0.06, santa.M_SNOW, santa.WHITE)
+    // From outside the fire shows at the top as well.
+    p.put(f.moved(santa.v3(0.0, top + 0.20, 0.24)), santa.BOX, santa.v3(0.30, 0.06, 0.14), 0.02, santa.M_GLOW, santa.v3(1.0, 0.26, 0.05))
+    p.fires.push(f.world(santa.v3(0.0, 0.24, 0.32)))
+    p.smokes.push(f.world(santa.v3(0.0, top + 0.4, 0.24)))
+    p.lights.push(Light { p: f.world(santa.v3(0.0, 0.62, 0.95)), hue: santa.v3(2.5, 1.12, 0.42), reach: 9.0, fire: true })
+}
+
+/// A mug of coffee, on the boil.
+fn Place.cup(mut p: Place, at: santa.V3, turn: f32, hue: santa.V3) {
+    let keep = p.far
+    p.far = 32.0
+    let f = santa.Frame.at(at, turn)
+    p.put(f.moved(santa.v3(0.0, 0.008, 0.0)), santa.DRUM, santa.v3(0.115, 0.008, 0.115), 0.0, santa.M_PLAIN, santa.WHITE)
+    p.put(f.moved(santa.v3(0.0, 0.082, 0.0)), santa.DRUM, santa.v3(0.066, 0.066, 0.066), 0.0, santa.M_PLAIN, hue)
+    p.put(f.moved(santa.v3(0.0, 0.148, 0.0)).pitch(QUARTER), santa.RING, santa.v3(0.070, 0.070, 0.036), 0.0, santa.M_PLAIN, santa.WHITE)
+    p.put(f.moved(santa.v3(0.0, 0.1492, 0.0)), santa.DRUM, santa.v3(0.058, 0.001, 0.058), 0.0, M_COFFEE, santa.v3(0.10, 0.035, 0.012))
+    p.put(f.moved(santa.v3(0.085, 0.085, 0.0)), santa.RING, santa.v3(0.040, 0.044, 0.036), 0.0, santa.M_PLAIN, hue)
+    p.cups.push(Cup { p: f.world(santa.v3(0.0, 0.152, 0.0)), r: 0.05 })
+    p.far = keep
+}
+/// An Italian coffee pot over a flame.
+priv fn Place.pot(mut p: Place, f: santa.Frame) {
+    p.put(f.moved(santa.v3(0.0, 0.07, 0.0)), santa.CONE, santa.v3(0.16, 0.15, 0.16), 0.0, santa.M_GOLD, santa.v3(0.62, 0.62, 0.66))
+    p.put(f.moved(santa.v3(0.0, 0.26, 0.0)).roll(3.1415927), santa.CONE, santa.v3(0.17, 0.15, 0.17), 0.0, santa.M_GOLD, santa.v3(0.70, 0.70, 0.74))
+    p.put(f.moved(santa.v3(0.0, 0.385, 0.0)), santa.DRUM, santa.v3(0.145, 0.012, 0.145), 0.0, M_COFFEE, santa.v3(0.10, 0.035, 0.012))
+    p.limb(f.world(santa.v3(0.14, 0.34, 0.0)), f.world(santa.v3(0.24, 0.16, 0.0)), 0.022, santa.M_PLAIN, DARK)
+    p.put(f.moved(santa.v3(0.0, -0.055, 0.0)), santa.RING, santa.v3(0.12, 0.12, 0.03), 0.0, santa.M_GLOW, santa.v3(0.10, 0.35, 1.0))
+    p.cups.push(Cup { p: f.world(santa.v3(0.0, 0.40, 0.0)), r: 0.11 })
+}
+
+const MUGS: [santa.V3; 4] = [santa.V3 { x: 0.72, y: 0.06, z: 0.05 }, santa.V3 { x: 0.06, y: 0.24, z: 0.52 }, santa.V3 { x: 0.90, y: 0.88, z: 0.82 }, santa.V3 { x: 0.05, y: 0.34, z: 0.18 }]
+
+/// A round table, `n` chairs and as many coffees.
+priv fn Place.table(mut p: Place, f: santa.Frame, n: u32) {
+    p.put(f.moved(santa.v3(0.0, 0.74, 0.0)), santa.DRUM, santa.v3(0.58, 0.03, 0.58), 0.0, santa.M_WOOD, OAK)
+    p.put(f.moved(santa.v3(0.0, 0.37, 0.0)), santa.DRUM, santa.v3(0.06, 0.36, 0.06), 0.0, santa.M_WOOD, santa.TIMBER)
+    p.put(f.moved(santa.v3(0.0, 0.03, 0.0)), santa.DRUM, santa.v3(0.30, 0.03, 0.30), 0.0, santa.M_WOOD, santa.TIMBER)
+    p.walls.push(Wall { f: f.moved(santa.v3(0.0, 0.4, 0.0)), half: santa.v3(0.40, 0.4, 0.40) })
+    for i in 0..n {
+        let g = f.spin(santa.TAU * i.to_f32() / n.to_f32() + 0.5)
+        p.chair(g.moved(santa.v3(0.0, 0.0, 0.95)).spin(3.1415927))
+        p.cup(g.world(santa.v3(0.0, 0.77, 0.34)), i.to_f32() * 2.1, MUGS[(i % 4).to_u64()])
+    }
+}
+priv fn Place.chair(mut p: Place, f: santa.Frame) {
+    p.put(f.moved(santa.v3(0.0, 0.45, 0.0)), santa.BOX, santa.v3(0.22, 0.025, 0.22), 0.02, santa.M_WOOD, OAK)
+    for s in [-1.0f32, 1.0] {
+        for z in [-1.0f32, 1.0] { p.limb(f.world(santa.v3(s * 0.18, 0.0, z * 0.18)), f.world(santa.v3(s * 0.17, 0.43, z * 0.17)), 0.02, santa.M_WOOD, santa.TIMBER) }
+        p.limb(f.world(santa.v3(s * 0.18, 0.45, -0.19)), f.world(santa.v3(s * 0.18, 0.95, -0.25)), 0.02, santa.M_WOOD, santa.TIMBER)
+    }
+    p.put(f.moved(santa.v3(0.0, 0.84, -0.235)).pitch(0.1), santa.BOX, santa.v3(0.20, 0.09, 0.015), 0.01, santa.M_WOOD, OAK)
+}
+priv fn Place.rug(mut p: Place, f: santa.Frame, w: f32, d: f32, hue: santa.V3) {
+    p.put(f.moved(santa.v3(0.0, 0.012, 0.0)), santa.BOX, santa.v3(w, 0.012, d), 0.01, santa.M_FUR, hue)
+    p.put(f.moved(santa.v3(0.0, 0.016, 0.0)), santa.BOX, santa.v3(w * 0.82, 0.012, d * 0.82), 0.01, santa.M_FUR, santa.v3(0.80, 0.70, 0.55))
+    p.put(f.moved(santa.v3(0.0, 0.020, 0.0)), santa.BOX, santa.v3(w * 0.70, 0.012, d * 0.70), 0.01, santa.M_FUR, hue)
+}
+priv fn Place.bed(mut p: Place, f: santa.Frame, hue: santa.V3) {
+    p.block(f.moved(santa.v3(0.0, 0.22, 0.0)), santa.v3(0.80, 0.22, 1.05), 0.04, santa.M_WOOD, santa.TIMBER)
+    p.put(f.moved(santa.v3(0.0, 0.50, 0.0)), santa.BOX, santa.v3(0.76, 0.12, 1.01), 0.10, santa.M_FUR, santa.WHITE)
+    p.put(f.moved(santa.v3(0.0, 0.56, 0.28)), santa.BOX, santa.v3(0.84, 0.13, 0.80), 0.12, santa.M_FUR, hue)
+    for s in [-0.38f32, 0.38] { p.put(f.moved(santa.v3(s, 0.68, -0.76)).pitch(0.2), santa.BOX, santa.v3(0.30, 0.09, 0.19), 0.09, santa.M_FUR, santa.WHITE) }
+    p.put(f.moved(santa.v3(0.0, 0.62, -1.08)), santa.BOX, santa.v3(0.84, 0.62, 0.05), 0.03, santa.M_WOOD, OAK)
+}
+/// Books, jars, and whatever else ends up on a shelf. `z` points into the room.
+priv fn Place.shelf(mut p: Place, f: santa.Frame) {
+    p.walls.push(Wall { f: f.moved(santa.v3(0.0, 1.0, 0.16)), half: santa.v3(0.75, 1.0, 0.16) })
+    for s in [-1.0f32, 1.0] { p.put(f.moved(santa.v3(s * 0.74, 1.0, 0.16)), santa.BOX, santa.v3(0.03, 1.0, 0.16), 0.01, santa.M_WOOD, santa.TIMBER) }
+    for k in 0u32..5 {
+        let y = 0.12 + 0.44 * k.to_f32()
+        p.put(f.moved(santa.v3(0.0, y, 0.16)), santa.BOX, santa.v3(0.74, 0.02, 0.16), 0.01, santa.M_WOOD, OAK)
+        if k == 4 { continue }
+        for i in 0u32..9 {
+            let r = std.f32.rem_euclid(std.f32.sin((k * 13 + i).to_f32() * 12.9898) * 437.585, 1.0)
+            if r < 0.18 { continue }
+            p.put(f.moved(santa.v3(-0.60 + 0.15 * i.to_f32(), y + 0.02 + 0.12 + 0.05 * r, 0.15)), santa.BOX, santa.v3(0.045 + 0.02 * r, 0.12 + 0.05 * r, 0.10), 0.01, santa.M_PLAIN, santa.v3(0.15 + 0.6 * r, 0.10 + 0.3 * std.f32.fract(r * 7.0), 0.08 + 0.4 * std.f32.fract(r * 13.0)))
+        }
+    }
+}
+/// The tree with the lights on. `n` baubles.
+priv fn Place.fir(mut p: Place, f: santa.Frame, tall: f32, wide: f32, n: u32) {
+    p.put(f, PINE, santa.v3(wide, tall, wide), 0.0, santa.M_PLAIN, santa.v3(0.03, 0.20, 0.08))
+    for i in 0..n {
+        let k = i.to_f32() / n.to_f32()
+        let a = i.to_f32() * 2.399
+        let r = wide * (0.90 - 0.80 * k)
+        let hue = if i % 4 == 0 { santa.v3(1.0, 0.10, 0.06) } else if i % 4 == 1 { santa.v3(1.0, 0.62, 0.12) } else if i % 4 == 2 { santa.v3(0.15, 0.55, 1.0) } else { santa.v3(1.0, 0.75, 0.4) }
+        let s = std.f32.max(0.035, wide * 0.032)
+        p.put(f.moved(santa.v3(r * std.f32.cos(a), tall * (0.17 + 0.72 * k), r * std.f32.sin(a))), santa.BALL, santa.v3(s, s, s), 0.0, santa.M_GLOW, hue)
+    }
+    let s = tall * 0.035
+    p.put(f.moved(santa.v3(0.0, tall * 1.05, 0.0)), santa.BALL, santa.v3(s, s * 1.5, s), 0.0, santa.M_GLOW, santa.v3(1.0, 0.75, 0.2))
+}
+priv fn Place.lamp(mut p: Place, f: santa.Frame, h: f32) {
+    p.put(f.moved(santa.v3(0.0, h, 0.0)), santa.BALL, santa.v3(0.11, 0.13, 0.11), 0.0, santa.M_GLOW, WARM)
+    p.put(f.moved(santa.v3(0.0, h + 0.14, 0.0)), santa.CONE, santa.v3(0.30, 0.12, 0.30), 0.0, santa.M_PLAIN, santa.v3(0.10, 0.28, 0.20))
+    p.limb(f.world(santa.v3(0.0, h + 0.2, 0.0)), f.world(santa.v3(0.0, h + 1.0, 0.0)), 0.012, santa.M_PLAIN, DARK)
+    p.lights.push(Light { p: f.world(santa.v3(0.0, h - 0.25, 0.0)), hue: santa.v3(1.55, 1.08, 0.66), reach: 9.0, fire: false })
+}
+
+priv fn Place.gift(mut p: Place, f: santa.Frame, r: f32, hue: santa.V3) {
+    p.put(f.moved(santa.v3(0.0, r, 0.0)), santa.BOX, santa.v3(r, r, r), 0.02, santa.M_GIFT, hue)
+    p.put(f.moved(santa.v3(0.0, r * 2.2, 0.0)), santa.RING, santa.v3(r * 0.5, r * 0.4, r * 0.3), 0.0, santa.M_GOLD, santa.GOLD)
+}
+
+/// Yours: the fire on the left, the wrestling on the television, and coffee on the table.
+priv fn Place.home(mut p: Place, f: santa.Frame) {
+    let w: f32 = 4.6
+    let d: f32 = 5.4
+    p.shell(f, Shell { w, d, h: 2.9, steep: 0.52, brick: false, hue: santa.RED, door: Hole { at: w + 1.6, half: 0.72, sill: 0.0, top: 2.35 }, front: [1.7, 3.9], back: [1.5, 7.7], left: [8.6], right: [2.4, 5.0, 7.6] })
+    p.hearth(f.moved(santa.v3(-w + 0.12, 0.0, -1.6)).spin(QUARTER), 6.0, false)
+    p.far = 40.0
+    // The television on its cabinet, against the back wall.
+    let t = f.moved(santa.v3(0.0, 0.0, -d + 0.45))
+    p.block(t.moved(santa.v3(0.0, 0.30, 0.0)), santa.v3(1.15, 0.30, 0.28), 0.02, santa.M_WOOD, santa.TIMBER)
+    p.put(t.moved(santa.v3(0.0, 1.28, 0.0)), santa.BOX, santa.v3(1.08, 0.64, 0.05), 0.03, santa.M_PLAIN, DARK)
+    p.put(t.moved(santa.v3(0.0, 0.62, 0.0)), santa.BOX, santa.v3(0.30, 0.03, 0.16), 0.01, santa.M_PLAIN, DARK)
+    p.screen = t.moved(santa.v3(0.0, 1.29, 0.052))
+    p.put(p.screen, santa.BOX, santa.v3(1.02, 0.575, 0.004), 0.0, M_SCREEN, santa.WHITE)
+    for s in [-1.0f32, 1.0] { p.put(t.moved(santa.v3(s * 1.42, 0.55, 0.0)), santa.BOX, santa.v3(0.16, 0.55, 0.16), 0.02, santa.M_WOOD, santa.v3(0.12, 0.07, 0.05)) }
+    // Sofa, looking at it.
+    let s = f.moved(santa.v3(0.0, 0.0, -1.15)).spin(3.1415927)
+    p.sofa = s
+    let hue = santa.v3(0.10, 0.22, 0.18)
+    p.block(s.moved(santa.v3(0.0, 0.20, 0.0)), santa.v3(1.15, 0.20, 0.46), 0.05, santa.M_FUR, hue)
+    p.put(s.moved(santa.v3(0.0, 0.62, -0.42)).pitch(0.14), santa.BOX, santa.v3(1.15, 0.42, 0.14), 0.12, santa.M_FUR, hue)
+    for k in [-1.0f32, 1.0] {
+        p.put(s.moved(santa.v3(k * 1.12, 0.42, 0.02)), santa.BOX, santa.v3(0.15, 0.26, 0.46), 0.12, santa.M_FUR, hue)
+        p.put(s.moved(santa.v3(k * 0.50, 0.44, 0.06)), santa.BOX, santa.v3(0.49, 0.10, 0.40), 0.09, santa.M_FUR, santa.v3(0.13, 0.28, 0.22))
+        p.put(s.moved(santa.v3(k * 0.82, 0.68, -0.16)).pitch(0.35).roll(k * 0.2), santa.BOX, santa.v3(0.20, 0.20, 0.07), 0.07, santa.M_FUR, if k > 0.0 { santa.RED } else { santa.v3(0.85, 0.60, 0.20) })
+    }
+    // Low table, and three coffees that will not calm down.
+    let c = f.moved(santa.v3(0.0, 0.0, -2.75))
+    p.rug(c, 1.9, 1.4, santa.v3(0.45, 0.05, 0.05))
+    p.block(c.moved(santa.v3(0.0, 0.40, 0.0)), santa.v3(0.72, 0.03, 0.36), 0.02, santa.M_WOOD, OAK)
+    for x in [-1.0f32, 1.0] { for z in [-1.0f32, 1.0] { p.limb(c.world(santa.v3(x * 0.62, 0.0, z * 0.28)), c.world(santa.v3(x * 0.60, 0.38, z * 0.26)), 0.03, santa.M_WOOD, santa.TIMBER) } }
+    p.cup(c.world(santa.v3(0.05, 0.43, 0.14)), 0.4, MUGS[0])
+    p.cup(c.world(santa.v3(-0.42, 0.43, 0.02)), 2.4, MUGS[1])
+    p.cup(c.world(santa.v3(0.46, 0.43, -0.08)), 1.2, MUGS[2])
+    // Kitchen along the right.
+    let k = f.moved(santa.v3(w - 0.46, 0.0, -1.6))
+    p.block(k.moved(santa.v3(0.0, 0.44, 0.0)), santa.v3(0.32, 0.44, 1.7), 0.02, santa.M_WOOD, santa.v3(0.16, 0.26, 0.24))
+    p.put(k.moved(santa.v3(0.0, 0.91, 0.0)), santa.BOX, santa.v3(0.36, 0.03, 1.74), 0.02, santa.M_WOOD, OAK)
+    p.put(k.moved(santa.v3(0.0, 0.95, 0.5)), santa.BOX, santa.v3(0.28, 0.02, 0.55), 0.01, santa.M_PLAIN, DARK)
+    p.pot(k.moved(santa.v3(0.0, 1.03, 0.28)))
+    p.pot(k.moved(santa.v3(0.0, 1.03, 0.78)))
+    p.cup(k.world(santa.v3(-0.12, 0.94, -0.35)), 0.0, MUGS[3])
+    p.cup(k.world(santa.v3(-0.05, 0.94, -0.75)), 1.0, MUGS[2])
+    p.table(f.moved(santa.v3(1.9, 0.0, 1.7)), 3)
+    p.shelf(f.moved(santa.v3(-w + 0.14, 0.0, 1.0)).spin(QUARTER))
+    p.fir(f.moved(santa.v3(-3.2, 0.0, 3.9)), 2.5, 0.95, 34)
+    p.walls.push(Wall { f: f.moved(santa.v3(-3.2, 1.0, 3.9)), half: santa.v3(0.5, 1.0, 0.5) })
+    p.gift(f.moved(santa.v3(-2.2, 0.0, 3.6)).spin(0.4), 0.20, santa.RED)
+    p.gift(f.moved(santa.v3(-2.5, 0.0, 3.0)).spin(1.0), 0.15, santa.v3(0.10, 0.22, 0.62))
+    p.gift(f.moved(santa.v3(-3.3, 0.0, 2.8)).spin(0.2), 0.24, santa.GREEN)
+    p.lamp(f.moved(santa.v3(1.9, 0.0, 1.7)), 1.95)
+    p.lamp(f.moved(santa.v3(-1.8, 0.0, 1.0)), 2.15)
+}
+
+/// Somebody else's: a fire, a table, a bed.
+priv fn Place.chalet(mut p: Place, f: santa.Frame, w: f32, d: f32, hue: santa.V3) {
+    p.shell(f, Shell { w, d, h: 2.6, steep: 0.55, brick: false, hue, door: Hole { at: w, half: 0.70, sill: 0.0, top: 2.2 }, front: [w - 1.9, w + 1.9], back: [w], left: [d * 1.55], right: [d * 0.55, d * 1.45] })
+    p.hearth(f.moved(santa.v3(-w + 0.12, 0.0, -0.8)).spin(QUARTER), 5.4, false)
+    p.far = 32.0
+    p.rug(f.moved(santa.v3(-0.8, 0.0, -0.8)), 1.2, 0.9, hue)
+    p.table(f.moved(santa.v3(1.2, 0.0, 0.6)), 2)
+    p.bed(f.moved(santa.v3(w - 1.05, 0.0, -d + 1.3)), hue)
+    p.shelf(f.moved(santa.v3(-w * 0.45, 0.0, -d + 0.14)))
+    p.lamp(f.moved(santa.v3(0.7, 0.0, 0.3)), 1.95)
+}
+
+/// The café: four tables, a long counter, and everything on the boil.
+priv fn Place.cafe(mut p: Place, f: santa.Frame) {
+    let w: f32 = 4.8
+    let d: f32 = 5.6
+    p.shell(f, Shell { w, d, h: 3.0, steep: 0.52, brick: false, hue: santa.v3(0.06, 0.22, 0.42), door: Hole { at: w, half: 0.85, sill: 0.0, top: 2.35 }, front: [1.1, 2.8, 6.8, 8.5], back: [], left: [8.8], right: [2.6, 5.6, 8.6] })
+    p.hearth(f.moved(santa.v3(-w + 0.12, 0.0, 0.3)).spin(QUARTER), 6.1, false)
+    p.far = 40.0
+    let c = f.moved(santa.v3(0.0, 0.0, -d + 1.7))
+    p.block(c.moved(santa.v3(-0.4, 0.52, 0.0)), santa.v3(3.2, 0.52, 0.34), 0.03, santa.M_WOOD, santa.TIMBER)
+    p.put(c.moved(santa.v3(-0.4, 1.07, 0.0)), santa.BOX, santa.v3(3.3, 0.03, 0.42), 0.02, santa.M_WOOD, OAK)
+    for i in 0u32..5 { p.cup(c.world(santa.v3(-3.0 + 0.55 * i.to_f32(), 1.10, 0.1)), i.to_f32(), MUGS[(i % 4).to_u64()]) }
+    p.put(c.moved(santa.v3(1.7, 1.40, -0.05)), santa.BOX, santa.v3(0.55, 0.30, 0.26), 0.06, santa.M_GOLD, santa.v3(0.85, 0.42, 0.22))
+    for s in [-0.3f32, 0.3] { p.pot(c.moved(santa.v3(1.7 + s, 1.78, -0.05))) }
+    p.shelf(c.moved(santa.v3(-2.0, 0.0, -1.55)))
+    p.shelf(c.moved(santa.v3(0.0, 0.0, -1.55)))
+    p.shelf(c.moved(santa.v3(2.0, 0.0, -1.55)))
+    p.locals.push(Local { f: c.moved(santa.v3(0.2, 0.0, -0.75)), how: 0, coat: 5 })
+    for i in 0u64..4 {
+        let g = f.moved(santa.v3(if i % 2 == 0 { 2.7 } else { -1.6 }, 0.0, if i < 2 { -0.9 } else { 2.9 }))
+        p.table(g, 2)
+        if i != 2 { p.locals.push(Local { f: g.spin(0.5).moved(santa.v3(0.0, 0.0, 0.95)).spin(3.1415927), how: 1, coat: i }) }
+    }
+    p.lamp(f.moved(santa.v3(0.6, 0.0, 1.2)), 2.1)
+    p.lamp(f.moved(santa.v3(-0.4, 0.0, -2.9)), 2.1)
+    // A cup the size of a barrel over the door.
+    p.far = 200.0
+    let s = f.moved(santa.v3(0.0, 3.45, d + 1.05))
+    p.put(s, santa.DRUM, santa.v3(0.42, 0.34, 0.42), 0.0, santa.M_PLAIN, santa.WHITE)
+    p.put(s.moved(santa.v3(0.0, 0.34, 0.0)), santa.DRUM, santa.v3(0.37, 0.01, 0.37), 0.0, M_COFFEE, santa.v3(0.10, 0.035, 0.012))
+    p.put(s.moved(santa.v3(0.50, 0.02, 0.0)), santa.RING, santa.v3(0.22, 0.24, 0.20), 0.0, santa.M_PLAIN, santa.WHITE)
+    p.put(s.moved(santa.v3(0.0, -0.38, 0.0)), santa.DRUM, santa.v3(0.70, 0.035, 0.70), 0.0, santa.M_PLAIN, santa.WHITE)
+    p.cups.push(Cup { p: s.world(santa.v3(0.0, 0.36, 0.0)), r: 0.34 })
+}
+
+priv fn Place.church(mut p: Place, f: santa.Frame) {
+    p.far = 1200.0
+    let slate = santa.v3(0.16, 0.17, 0.22)
+    p.block(f.moved(santa.v3(0.0, 2.4, -6.0)), santa.v3(3.8, 2.9, 7.0), 0.04, M_STONE, CHALK)
+    p.put(f.moved(santa.v3(0.0, 7.3, -6.0)), PRISM, santa.v3(3.8, 2.2, 7.0), 0.0, M_STONE, CHALK)
+    for s in [-1.0f32, 1.0] {
+        let g = f.moved(santa.v3(0.0, 9.5, -6.0)).roll(-s * 0.858)
+        p.put(g.moved(santa.v3(s * 3.1, 0.12, 0.0)), santa.BOX, santa.v3(3.2, 0.12, 7.3), 0.03, santa.M_PLAIN, slate)
+        p.put(g.moved(santa.v3(s * 3.1, 0.32, 0.0)), santa.BOX, santa.v3(3.2, 0.13, 7.35), 0.11, santa.M_SNOW, santa.WHITE)
+        for i in 0u32..4 {
+            let q = f.moved(santa.v3(s * 3.82, 2.9, -11.0 + 3.3 * i.to_f32()))
+            p.put(q, santa.BOX, santa.v3(0.03, 1.1, 0.42), 0.02, santa.M_GLOW, santa.v3(0.72, 0.36, 0.13))
+            p.put(q.moved(santa.v3(0.0, 1.1, 0.0)).roll(QUARTER), santa.DRUM, santa.v3(0.42, 0.03, 0.42), 0.0, santa.M_GLOW, santa.v3(0.55, 0.20, 0.30))
+        }
+    }
+    p.block(f.moved(santa.v3(0.0, 6.0, 1.6)), santa.v3(1.9, 6.6, 1.9), 0.04, M_STONE, CHALK)
+    p.put(f.moved(santa.v3(0.0, 12.7, 1.6)), santa.BOX, santa.v3(2.15, 0.16, 2.15), 0.03, M_STONE, GREY)
+    p.put(f.moved(santa.v3(0.0, 17.3, 1.6)), santa.CONE, santa.v3(2.2, 4.6, 2.2), 0.0, santa.M_TREE, slate)
+    p.put(f.moved(santa.v3(0.0, 22.1, 1.6)), santa.BALL, santa.v3(0.22, 0.22, 0.22), 0.0, santa.M_GOLD, santa.GOLD)
+    for i in 0u32..4 {
+        let g = f.moved(santa.v3(0.0, 0.0, 1.6)).spin(QUARTER * i.to_f32())
+        p.put(g.moved(santa.v3(0.0, 11.2, 1.9)), santa.BOX, santa.v3(0.55, 0.9, 0.04), 0.02, santa.M_PLAIN, DARK)
+        p.put(g.moved(santa.v3(0.0, 8.7, 1.91)).pitch(QUARTER), santa.DRUM, santa.v3(0.85, 0.04, 0.85), 0.0, santa.M_GLOW, santa.v3(0.42, 0.34, 0.22))
+        p.limb(g.world(santa.v3(0.0, 8.7, 1.97)), g.world(santa.v3(0.0, 9.32, 1.97)), 0.035, santa.M_PLAIN, DARK)
+        p.limb(g.world(santa.v3(0.0, 8.7, 1.97)), g.world(santa.v3(0.34, 8.45, 1.97)), 0.045, santa.M_PLAIN, DARK)
+    }
+    p.put(f.moved(santa.v3(0.0, 1.35, 3.5)), santa.BOX, santa.v3(0.85, 1.35, 0.06), 0.03, santa.M_WOOD, santa.v3(0.34, 0.13, 0.08))
+    p.put(f.moved(santa.v3(0.0, 2.7, 3.5)).pitch(QUARTER), santa.DRUM, santa.v3(0.85, 0.06, 0.85), 0.0, santa.M_WOOD, santa.v3(0.34, 0.13, 0.08))
+    p.put(f.moved(santa.v3(0.0, -0.1, 4.2)), santa.BOX, santa.v3(1.4, 0.18, 0.8), 0.03, M_STONE, GREY)
+    p.bell = f.world(santa.v3(0.0, 11.0, 1.6))
+}
+
+// ---- the farm: a Flemish cense, as they built them round Lille in the 1600s ---
+
+/// A rick of straw on its pole.
+priv fn Place.rick(mut p: Place, f: santa.Frame, r: f32, tall: f32) {
+    p.put(f.moved(santa.v3(0.0, tall * 0.26, 0.0)), santa.DRUM, santa.v3(r * 0.92, tall * 0.26, r * 0.92), 0.0, M_THATCH, STRAW)
+    p.put(f.moved(santa.v3(0.0, tall * 0.48, 0.0)), santa.BALL, santa.v3(r * 1.10, tall * 0.16, r * 1.10), 0.0, M_THATCH, STRAW)
+    p.put(f.moved(santa.v3(0.0, tall * 0.74, 0.0)), santa.CONE, santa.v3(r * 1.05, tall * 0.25, r * 1.05), 0.0, M_THATCH, STRAW.scale(0.92))
+    p.put(f.moved(santa.v3(0.0, tall * 0.85, 0.0)), santa.CONE, santa.v3(r * 0.66, tall * 0.16, r * 0.66), 0.0, santa.M_SNOW, santa.WHITE)
+    p.limb(f.world(santa.v3(0.0, tall * 0.9, 0.0)), f.world(santa.v3(0.0, tall * 1.12, 0.0)), 0.05, santa.M_WOOD, santa.TIMBER)
+    p.walls.push(Wall { f: f.moved(santa.v3(0.0, tall * 0.5, 0.0)), half: santa.v3(r * 0.78, tall * 0.5, r * 0.78) })
+}
+/// A sheaf, tied at the waist.
+priv fn Place.sheaf(mut p: Place, f: santa.Frame) {
+    p.put(f.moved(santa.v3(0.0, 0.36, 0.0)), santa.CONE, santa.v3(0.34, 0.40, 0.34), 0.0, M_THATCH, STRAW)
+    p.put(f.moved(santa.v3(0.0, 0.86, 0.0)).roll(3.1415927), santa.CONE, santa.v3(0.30, 0.36, 0.30), 0.0, M_THATCH, STRAW.scale(1.12))
+    p.put(f.moved(santa.v3(0.0, 0.62, 0.0)).pitch(QUARTER), santa.RING, santa.v3(0.15, 0.15, 0.12), 0.0, M_THATCH, STRAW.scale(0.7))
+}
+priv fn Place.heap(mut p: Place, at: santa.V3, r: f32) {
+    let f = santa.Frame.at(at, r * 3.0)
+    p.put(f, santa.BALL, santa.v3(r, r * 0.62, r), 0.0, M_THATCH, STRAW)
+    p.put(f.moved(santa.v3(r * 0.55, -0.05, r * 0.4)), santa.BALL, santa.v3(r * 0.7, r * 0.40, r * 0.6), 0.0, M_THATCH, STRAW.scale(1.08))
+    p.put(f.moved(santa.v3(-r * 0.6, -0.05, r * 0.2)), santa.BALL, santa.v3(r * 0.6, r * 0.36, r * 0.7), 0.0, M_THATCH, STRAW.scale(0.94))
+    p.hays.push(Hay { p: at, r })
+}
+priv fn Place.wheel(mut p: Place, f: santa.Frame, r: f32) {
+    p.put(f, santa.RING, santa.v3(r, r, r * 0.35), 0.0, santa.M_WOOD, santa.TIMBER)
+    p.put(f.pitch(QUARTER), santa.DRUM, santa.v3(r * 0.16, 0.13, r * 0.16), 0.0, santa.M_WOOD, OAK)
+    for i in 0u32..5 {
+        let g = f.roll(i.to_f32() * 0.6283)
+        p.limb(g.world(santa.v3(-r * 0.86, 0.0, 0.0)), g.world(santa.v3(r * 0.86, 0.0, 0.0)), 0.035, santa.M_WOOD, OAK)
+    }
+}
+priv fn Place.cart(mut p: Place, f: santa.Frame) {
+    p.put(f.moved(santa.v3(0.0, 0.95, 0.0)), santa.BOX, santa.v3(0.80, 0.05, 1.7), 0.02, santa.M_WOOD, OAK)
+    for s in [-1.0f32, 1.0] {
+        p.put(f.moved(santa.v3(s * 0.88, 1.28, 0.0)).roll(-s * 0.22), santa.BOX, santa.v3(0.03, 0.32, 1.7), 0.01, santa.M_WOOD, OAK)
+        p.wheel(f.moved(santa.v3(s * 1.05, 0.68, -0.2)).spin(QUARTER), 0.68)
+        p.limb(f.world(santa.v3(s * 0.45, 0.92, 1.6)), f.world(santa.v3(s * 0.40, 0.45, 3.9)), 0.05, santa.M_WOOD, OAK)
+    }
+    p.put(f.moved(santa.v3(0.0, 1.45, -0.1)), santa.BALL, santa.v3(1.0, 0.75, 1.65), 0.0, M_THATCH, STRAW)
+    p.put(f.moved(santa.v3(0.1, 2.05, -0.3)), santa.BALL, santa.v3(0.72, 0.18, 1.1), 0.0, santa.M_SNOW, santa.WHITE)
+    p.walls.push(Wall { f: f.moved(santa.v3(0.0, 1.0, 0.0)), half: santa.v3(1.05, 1.0, 1.75) })
+}
+/// A low wall of brick under a stone cap, from `a` to `b`.
+priv fn Place.fence(mut p: Place, a: santa.V3, b: santa.V3) {
+    let d = b.sub(a)
+    let f = santa.Frame.at(a.mix(b, 0.5), std.f32.atan2(d.x, d.z))
+    let half = santa.v3(d.x, 0.0, d.z).len() * 0.5
+    p.block(f.moved(santa.v3(0.0, 0.35, 0.0)), santa.v3(0.20, 0.75, half), 0.02, santa.M_BRICK, BARN)
+    p.put(f.moved(santa.v3(0.0, 1.13, 0.0)), santa.BOX, santa.v3(0.27, 0.05, half + 0.05), 0.02, M_STONE, CHALK)
+    p.put(f.moved(santa.v3(0.0, 1.23, 0.0)), santa.BOX, santa.v3(0.24, 0.09, half + 0.03), 0.08, santa.M_SNOW, santa.WHITE)
+}
+
+priv fn Place.farm(mut p: Place, f: santa.Frame) {
+    // The great barn, its doors open, straw to the beams.
+    let b = f.moved(santa.v3(13.5, 0.0, -2.0)).spin(-QUARTER)
+    p.shell(b, Shell { w: 5.4, d: 8.4, h: 3.5, steep: 1.0, brick: true, hue: BARN, door: Hole { at: 5.4, half: 1.7, sill: 0.0, top: 3.1 }, front: [1.5, 9.3], back: [5.4], left: [3.0, 13.8], right: [3.0, 8.4, 13.8] })
+    p.far = 70.0
+    p.heap(b.world(santa.v3(-2.6, 0.2, -5.0)), 2.3)
+    p.heap(b.world(santa.v3(2.4, 0.2, -5.4)), 2.5)
+    p.heap(b.world(santa.v3(3.4, 0.1, 0.0)), 1.5)
+    for i in 0u32..6 { p.sheaf(b.moved(santa.v3(-4.4 + 0.5 * (i % 3).to_f32(), 0.0, 1.0 + 0.75 * i.to_f32())).pitch(-0.10)) }
+    p.lamp(b.moved(santa.v3(0.0, 0.0, 1.0)), 3.0)
+    p.lights.push(Light { p: b.world(santa.v3(0.0, 2.4, -4.2)), hue: santa.v3(1.6, 0.95, 0.42), reach: 9.0, fire: false })
+    // The farmhouse.
+    let h = f.moved(santa.v3(-12.0, 0.0, -3.0)).spin(QUARTER)
+    p.shell(h, Shell { w: 4.0, d: 6.4, h: 2.9, steep: 1.05, brick: true, hue: BARN, door: Hole { at: 4.0, half: 0.75, sill: 0.0, top: 2.25 }, front: [1.6, 6.4], back: [2.4, 5.6], left: [9.6], right: [2.4, 6.4, 10.4] })
+    p.hearth(h.moved(santa.v3(-4.0 + 0.12, 0.0, -1.0)).spin(QUARTER), 7.9, true)
+    p.far = 32.0
+    p.table(h.moved(santa.v3(0.7, 0.0, 0.9)), 4)
+    p.bed(h.moved(santa.v3(2.7, 0.0, -4.9)), santa.v3(0.10, 0.22, 0.42))
+    p.shelf(h.moved(santa.v3(-1.6, 0.0, -6.26)))
+    p.sheaf(h.moved(santa.v3(3.3, 0.0, 5.5)))
+    p.lamp(h.moved(santa.v3(0.7, 0.0, 0.9)), 2.0)
+    // The stable: open to the yard, for the reindeer.
+    p.far = 500.0
+    let s = f.moved(santa.v3(0.0, 0.0, 14.0)).spin(3.1415927)
+    p.block(s.moved(santa.v3(0.0, 1.4, -2.6)), santa.v3(6.4, 1.7, 0.18), 0.02, santa.M_BRICK, BARN)
+    for x in [-6.4f32, 6.4] { p.block(s.moved(santa.v3(x, 1.4, 0.0)), santa.v3(0.18, 1.7, 2.7), 0.02, santa.M_BRICK, BARN) }
+    for x in [-2.2f32, 2.2] { p.block(s.moved(santa.v3(x, 1.3, 2.5)), santa.v3(0.13, 1.7, 0.13), 0.02, santa.M_WOOD, santa.TIMBER) }
+    p.put(s.moved(santa.v3(0.0, 3.35, 0.2)).pitch(0.24), santa.BOX, santa.v3(6.9, 0.18, 3.4), 0.14, M_THATCH, STRAW)
+    p.put(s.moved(santa.v3(0.0, 3.62, -0.6)).pitch(0.24), santa.BOX, santa.v3(6.8, 0.10, 2.2), 0.09, santa.M_SNOW, santa.WHITE)
+    p.put(s.moved(santa.v3(0.0, 0.03, 0.0)), santa.BOX, santa.v3(6.2, 0.05, 2.5), 0.02, M_THATCH, STRAW)
+    for i in 0u32..3 {
+        let x = -4.2 + 4.2 * i.to_f32()
+        p.locals.push(Local { f: s.moved(santa.v3(x, 0.08, -0.4)).spin(0.5 - 0.5 * i.to_f32()), how: 2, coat: i.to_u64() })
+        p.put(s.moved(santa.v3(x, 0.4, 1.75)), santa.BOX, santa.v3(0.9, 0.22, 0.28), 0.03, santa.M_WOOD, OAK)
+        p.put(s.moved(santa.v3(x, 0.62, 1.75)), santa.BALL, santa.v3(0.8, 0.18, 0.24), 0.0, M_THATCH, STRAW)
+    }
+    p.lights.push(Light { p: s.world(santa.v3(0.0, 2.6, 1.0)), hue: santa.v3(1.4, 0.85, 0.4), reach: 8.0, fire: false })
+    // The yard: ricks, sheaves, a cart, and one heap in the open.
+    p.rick(f.moved(santa.v3(-19.0, 0.0, 10.0)), 1.9, 4.6)
+    p.rick(f.moved(santa.v3(-14.5, 0.0, 14.0)), 1.6, 3.9)
+    p.rick(f.moved(santa.v3(-20.0, 0.0, 16.0)), 1.4, 3.4)
+    p.cart(f.moved(santa.v3(4.4, 0.0, 4.6)).spin(0.7))
+    p.heap(f.world(santa.v3(-3.6, 0.0, 5.0)), 2.0)
+    for i in 0u32..9 { p.sheaf(f.moved(santa.v3(-9.0 + 1.1 * (i % 3).to_f32(), 0.0, 8.2 + 0.9 * (i / 3).to_f32())).pitch(-0.12).spin(i.to_f32())) }
+    p.fence(f.world(santa.v3(-20.0, 0.0, -14.0)), f.world(santa.v3(-3.4, 0.0, -14.0)))
+    p.fence(f.world(santa.v3(3.4, 0.0, -14.0)), f.world(santa.v3(22.0, 0.0, -14.0)))
+    // Gate posts, wearing stone balls.
+    for x in [-3.0f32, 3.0] {
+        let g = f.moved(santa.v3(x, 1.1, -14.0))
+        p.block(g, santa.v3(0.42, 1.5, 0.42), 0.02, santa.M_BRICK, BARN)
+        p.put(g.moved(santa.v3(0.0, 1.58, 0.0)), santa.BOX, santa.v3(0.52, 0.09, 0.52), 0.02, M_STONE, CHALK)
+        p.put(g.moved(santa.v3(0.0, 1.95, 0.0)), santa.BALL, santa.v3(0.30, 0.30, 0.30), 0.0, M_STONE, CHALK)
+        p.put(g.moved(santa.v3(0.0, 2.17, 0.0)), santa.BALL, santa.v3(0.22, 0.12, 0.22), 0.0, santa.M_SNOW, santa.WHITE)
+    }
+    p.windmill(f.moved(santa.v3(24.0, 0.0, 14.0)).spin(3.6))
+}
+
+/// A post mill: the whole house of it stands on one leg and turns to the wind.
+priv fn Place.windmill(mut p: Place, f: santa.Frame) {
+    p.far = 900.0
+    p.limb(f.world(santa.v3(0.0, 0.0, 0.0)), f.world(santa.v3(0.0, 4.0, 0.0)), 0.34, santa.M_WOOD, santa.TIMBER)
+    for i in 0u32..4 {
+        let g = f.spin(QUARTER * i.to_f32() + 0.785)
+        p.limb(g.world(santa.v3(0.0, 0.45, 2.6)), g.world(santa.v3(0.0, 2.9, 0.2)), 0.18, santa.M_WOOD, santa.TIMBER)
+        p.limb(g.world(santa.v3(0.0, 0.35, 0.0)), g.world(santa.v3(0.0, 0.35, 2.9)), 0.18, santa.M_WOOD, santa.TIMBER)
+        p.put(g.moved(santa.v3(0.0, 0.0, 2.6)), santa.BOX, santa.v3(0.4, 0.4, 0.4), 0.03, santa.M_BRICK, BARN)
+    }
+    p.walls.push(Wall { f: f.moved(santa.v3(0.0, 1.0, 0.0)), half: santa.v3(1.6, 1.5, 1.6) })
+    let b = f.moved(santa.v3(0.0, 5.9, 0.0))
+    p.put(b, santa.BOX, santa.v3(1.6, 2.2, 2.0), 0.03, santa.M_WOOD, santa.v3(0.36, 0.22, 0.14))
+    p.put(b.moved(santa.v3(0.0, 2.95, 0.0)), PRISM, santa.v3(1.6, 0.78, 2.0), 0.0, santa.M_WOOD, santa.v3(0.36, 0.22, 0.14))
+    for s in [-1.0f32, 1.0] {
+        let g = b.moved(santa.v3(0.0, 3.75, 0.0)).roll(-s * 0.77)
+        p.put(g.moved(santa.v3(s * 1.25, 0.06, 0.0)), santa.BOX, santa.v3(1.3, 0.08, 2.2), 0.02, santa.M_WOOD, santa.TIMBER)
+        p.put(g.moved(santa.v3(s * 1.15, 0.24, 0.0)), santa.BOX, santa.v3(1.15, 0.12, 2.2), 0.10, santa.M_SNOW, santa.WHITE)
+    }
+    p.put(b.moved(santa.v3(0.0, 0.3, -2.02)), santa.BOX, santa.v3(0.35, 0.5, 0.03), 0.01, santa.M_GLOW, santa.v3(0.75, 0.42, 0.15))
+    for i in 0u32..9 { p.put(f.moved(santa.v3(0.0, 0.35 + 0.42 * i.to_f32(), -4.9 + 0.33 * i.to_f32())), santa.BOX, santa.v3(0.55, 0.04, 0.16), 0.01, santa.M_WOOD, OAK) }
+    for s in [-1.0f32, 1.0] { p.limb(f.world(santa.v3(s * 0.55, 0.1, -5.1)), f.world(santa.v3(s * 0.55, 3.9, -2.1)), 0.06, santa.M_WOOD, santa.TIMBER) }
+    p.mill = b.moved(santa.v3(0.0, 1.2, 2.35))
+}
+
+// ---- out of doors ----------------------------------------------------------
+
+priv fn Place.post(mut p: Place, at: santa.V3) {
+    let f = santa.Frame.at(at, 0.0)
+    p.far = 260.0
+    p.limb(at, at.add(santa.UP.scale(3.0)), 0.07, santa.M_PLAIN, DARK)
+    p.put(f.moved(santa.v3(0.0, 3.25, 0.0)), santa.BOX, santa.v3(0.15, 0.22, 0.15), 0.03, santa.M_GLOW, WARM)
+    p.put(f.moved(santa.v3(0.0, 3.55, 0.0)), santa.CONE, santa.v3(0.28, 0.12, 0.28), 0.0, santa.M_PLAIN, DARK)
+    p.put(f.moved(santa.v3(0.0, 3.62, 0.0)), santa.BALL, santa.v3(0.20, 0.08, 0.20), 0.0, santa.M_SNOW, santa.WHITE)
+    p.lights.push(Light { p: at.add(santa.UP.scale(2.9)), hue: santa.v3(2.0, 1.15, 0.45), reach: 12.0, fire: false })
+    p.walls.push(Wall { f: f.moved(santa.v3(0.0, 1.5, 0.0)), half: santa.v3(0.10, 1.5, 0.10) })
+}
+priv fn Place.snowman(mut p: Place, f: santa.Frame) {
+    p.far = 200.0
+    p.put(f.moved(santa.v3(0.0, 0.45, 0.0)), santa.BALL, santa.v3(0.58, 0.54, 0.58), 0.0, santa.M_SNOW, santa.WHITE)
+    p.put(f.moved(santa.v3(0.0, 1.18, 0.0)), santa.BALL, santa.v3(0.42, 0.40, 0.42), 0.0, santa.M_SNOW, santa.WHITE)
+    p.put(f.moved(santa.v3(0.0, 1.74, 0.0)), santa.BALL, santa.v3(0.28, 0.27, 0.28), 0.0, santa.M_SNOW, santa.WHITE)
+    p.put(f.moved(santa.v3(0.0, 1.73, 0.38)).pitch(QUARTER), santa.CONE, santa.v3(0.05, 0.16, 0.05), 0.0, santa.M_PLAIN, santa.v3(0.95, 0.36, 0.05))
+    for s in [-1.0f32, 1.0] {
+        p.put(f.moved(santa.v3(s * 0.10, 1.83, 0.24)), santa.BALL, santa.v3(0.035, 0.035, 0.035), 0.0, santa.M_PLAIN, DARK)
+        p.limb(f.world(santa.v3(s * 0.36, 1.28, 0.0)), f.world(santa.v3(s * 0.92, 1.62, 0.12)), 0.022, santa.M_WOOD, santa.TIMBER)
+    }
+    p.put(f.moved(santa.v3(0.0, 1.50, 0.0)).pitch(QUARTER), santa.RING, santa.v3(0.27, 0.27, 0.25), 0.0, santa.M_FUR, santa.RED)
+    p.put(f.moved(santa.v3(0.0, 2.10, 0.0)), santa.DRUM, santa.v3(0.19, 0.16, 0.19), 0.0, santa.M_PLAIN, DARK)
+    p.put(f.moved(santa.v3(0.0, 1.96, 0.0)), santa.DRUM, santa.v3(0.30, 0.02, 0.30), 0.0, santa.M_PLAIN, DARK)
+    p.walls.push(Wall { f: f.moved(santa.v3(0.0, 1.0, 0.0)), half: santa.v3(0.4, 1.0, 0.4) })
+}
+priv fn Place.bench(mut p: Place, f: santa.Frame) {
+    p.far = 120.0
+    p.block(f.moved(santa.v3(0.0, 0.42, 0.0)), santa.v3(0.85, 0.04, 0.22), 0.02, santa.M_WOOD, OAK)
+    p.put(f.moved(santa.v3(0.0, 0.78, -0.22)).pitch(0.15), santa.BOX, santa.v3(0.85, 0.14, 0.03), 0.02, santa.M_WOOD, OAK)
+    p.put(f.moved(santa.v3(0.0, 0.49, 0.02)), santa.BOX, santa.v3(0.80, 0.05, 0.18), 0.05, santa.M_SNOW, santa.WHITE)
+    for s in [-0.65f32, 0.65] { p.put(f.moved(santa.v3(s, 0.2, 0.0)), santa.BOX, santa.v3(0.05, 0.22, 0.20), 0.01, santa.M_PLAIN, DARK) }
+}
+/// Lamps on a wire between two places, hanging in the middle.
+priv fn Place.string(mut p: Place, a: santa.V3, b: santa.V3, n: u32) {
+    let last = a
+    for i in 0u32..=n {
+        let k = i.to_f32() / n.to_f32()
+        let q = a.mix(b, k).sub(santa.UP.scale(4.0 * k * (1.0 - k) * 1.1))
+        p.far = 90.0
+        if i > 0 { p.limb(last, q, 0.012, santa.M_PLAIN, DARK) }
+        p.far = 260.0
+        p.put(santa.Frame.at(q.sub(santa.UP.scale(0.10)), 0.0), santa.BALL, santa.v3(0.07, 0.09, 0.07), 0.0, santa.M_GLOW, WARM)
+        last = q
+    }
+}
+
+/// A stone arch over the river, from bank to bank.
+priv fn Place.bridge(mut p: Place, l: Land, at: santa.V3, yaw: f32) {
+    p.far = 700.0
+    let n: u32 = 12
+    let half: f32 = 12.0
+    let f = santa.Frame.at(at, yaw)
+    let a = l.height(f.world(santa.v3(0.0, 0.0, -half)).x, f.world(santa.v3(0.0, 0.0, -half)).z)
+    let b = l.height(f.world(santa.v3(0.0, 0.0, half)).x, f.world(santa.v3(0.0, 0.0, half)).z)
+    let last = santa.v3(at.x, 0.0, at.z)
+    for i in 0u32..=n {
+        let k = i.to_f32() / n.to_f32()
+        let q = f.world(santa.v3(0.0, 0.0, half * (2.0 * k - 1.0)))
+        let here = santa.v3(q.x, santa.mixf(a, b, k) + 1.9 * std.f32.sin(3.1415927 * k) * std.f32.sin(3.1415927 * k) + 0.03, q.z)
+        if i > 0 {
+            let d = here.sub(last)
+            let len = santa.v3(d.x, 0.0, d.z).len()
+            let g = santa.Frame.at(last.mix(here, 0.5), yaw).pitch(std.f32.atan2(d.y, len))
+            p.decks.push(Deck { f: g, half: santa.v3(2.1, 0.3, d.len() * 0.5 + 0.1) })
+            p.put(g.moved(santa.v3(0.0, -0.25, 0.0)), santa.BOX, santa.v3(2.1, 0.25, d.len() * 0.5 + 0.05), 0.02, santa.M_SNOW, santa.WHITE)
+            for s in [-1.0f32, 1.0] {
+                p.block(g.moved(santa.v3(s * 2.3, 0.10, 0.0)), santa.v3(0.22, 0.72, d.len() * 0.5 + 0.06), 0.03, M_STONE, GREY)
+                p.put(g.moved(santa.v3(s * 2.3, 0.90, 0.0)), santa.BOX, santa.v3(0.26, 0.10, d.len() * 0.5 + 0.06), 0.09, santa.M_SNOW, santa.WHITE)
+            }
+        }
+        // The arch: stones that follow the inside of a circle.
+        if i > 0 && i < n {
+            let w = 3.1415927 * k
+            let c = f.moved(santa.v3(0.0, at.y - f.p.y - 0.7, -4.9 * std.f32.cos(w))).moved(santa.v3(0.0, 2.35 * std.f32.sin(w), 0.0))
+            p.put(c.pitch(QUARTER - w), santa.BOX, santa.v3(2.5, 0.34, 0.80), 0.04, M_STONE, GREY.scale(0.85))
+        }
+        last = here
+    }
+    for s in [-1.0f32, 1.0] {
+        p.put(f.moved(santa.v3(0.0, -0.3, s * 6.4)), santa.BOX, santa.v3(2.45, 1.4, 1.5), 0.05, M_STONE, GREY)
+        for x in [-2.35f32, 2.35] { p.post(santa.v3(f.world(santa.v3(x, 0.0, s * 12.2)).x, l.height(f.world(santa.v3(x, 0.0, s * 12.2)).x, f.world(santa.v3(x, 0.0, s * 12.2)).z), f.world(santa.v3(x, 0.0, s * 12.2)).z)) }
+        p.far = 700.0
+    }
+}
+
+/// Bottom and top of the lift, and the masts between.
+pub const LOW: santa.V3 = santa.V3 { x: -60.0, y: 0.0, z: 426.0 }
+pub const HIGH: santa.V3 = santa.V3 { x: -34.0, y: 0.0, z: 2.0 }
+priv fn Place.lift(mut p: Place, l: Land) {
+    let d = HIGH.sub(LOW)
+    let yaw = std.f32.atan2(d.x, d.z)
+    let masts: u32 = 10
+    for i in 0u32..=masts {
+        let q = LOW.mix(HIGH, i.to_f32() / masts.to_f32())
+        let f = santa.Frame.at(santa.v3(q.x, l.height(q.x, q.z), q.z), yaw)
+        let end = i == 0 || i == masts
+        let tall: f32 = if end { 3.7 } else { 8.6 }
+        p.far = 1200.0
+        p.cable.push(f.world(santa.v3(0.0, tall, 0.0)))
+        if end {
+            for x in [-2.6f32, 2.6] { p.block(f.moved(santa.v3(x, 2.1, if i == 0 { -1.2 } else { 1.2 })), santa.v3(0.16, 2.6, 0.16), 0.02, santa.M_WOOD, santa.TIMBER) }
+            p.put(f.moved(santa.v3(0.0, 4.75, 0.0)), santa.BOX, santa.v3(3.4, 0.12, 2.8), 0.04, santa.M_WOOD, santa.RED)
+            p.put(f.moved(santa.v3(0.0, 5.02, 0.0)), santa.BOX, santa.v3(3.4, 0.18, 2.8), 0.15, santa.M_SNOW, santa.WHITE)
+            p.put(f.moved(santa.v3(0.0, 3.75, 0.0)), santa.DRUM, santa.v3(2.0, 0.10, 2.0), 0.0, santa.M_PLAIN, santa.v3(0.12, 0.14, 0.16))
+            p.put(f.moved(santa.v3(0.0, 4.2, 0.0)), santa.DRUM, santa.v3(0.22, 0.5, 0.22), 0.0, santa.M_PLAIN, GREY)
+            p.lights.push(Light { p: f.world(santa.v3(0.0, 3.4, 0.0)), hue: santa.v3(1.8, 1.1, 0.5), reach: 10.0, fire: false })
+            // The hut of whoever is in charge.
+            let h = f.moved(santa.v3(4.9, 1.1, 0.0))
+            p.block(h, santa.v3(1.1, 1.3, 1.3), 0.03, santa.M_WOOD, LARCH)
+            p.put(h.moved(santa.v3(0.0, 1.42, 0.0)), santa.BOX, santa.v3(1.4, 0.16, 1.6), 0.13, santa.M_SNOW, santa.WHITE)
+            p.put(h.moved(santa.v3(-1.11, 0.35, 0.0)), santa.BOX, santa.v3(0.02, 0.4, 0.7), 0.01, santa.M_GLOW, santa.v3(0.8, 0.45, 0.16))
+        } else {
+            p.limb(f.world(santa.v3(0.0, -0.5, 0.0)), f.world(santa.v3(0.0, tall, 0.0)), 0.20, santa.M_PLAIN, santa.v3(0.20, 0.24, 0.26))
+            p.put(f.moved(santa.v3(0.0, tall + 0.05, 0.0)), santa.BOX, santa.v3(2.5, 0.13, 0.16), 0.03, santa.M_PLAIN, santa.v3(0.20, 0.24, 0.26))
+            for s in [-2.0f32, 2.0] { p.put(f.moved(santa.v3(s, tall + 0.02, 0.0)), santa.BOX, santa.v3(0.08, 0.10, 0.9), 0.03, santa.M_PLAIN, DARK) }
+            p.walls.push(Wall { f: f.moved(santa.v3(0.0, 1.0, 0.0)), half: santa.v3(0.25, 2.0, 0.25) })
+        }
+        if i > 0 {
+            let a = p.cable[i.to_u64() - 1]
+            let b = p.cable[i.to_u64()]
+            for s in [-2.0f32, 2.0] { p.limb(a.add(f.x.scale(s)), b.add(f.x.scale(s)), 0.028, santa.M_PLAIN, DARK) }
+        }
+    }
+}
+
+/// Poles along the edges, gates to pass through, snow to jump off, and the arch at the top.
+priv fn Place.slope(mut p: Place, l: Land) {
+    p.far = 420.0
+    for i in 0u32..23 {
+        let z = 14.0 + 18.5 * i.to_f32()
+        for s in [-1.0f32, 1.0] {
+            let x = piste(z) + s * (WIDE + 0.6)
+            let at = santa.v3(x, l.height(x, z), z)
+            let hue = if s > 0.0 { santa.v3(0.80, 0.10, 0.05) } else { santa.v3(0.05, 0.20, 0.75) }
+            p.limb(at, at.add(santa.UP.scale(1.7)), 0.04, santa.M_CANDY, santa.WHITE)
+            p.put(santa.Frame.at(at.add(santa.UP.scale(1.75)), 0.0).pitch(QUARTER), santa.DRUM, santa.v3(0.24, 0.03, 0.24), 0.0, santa.M_PLAIN, hue)
+        }
+    }
+    for i in 0u32..10 {
+        let z = 78.0 + 30.0 * i.to_f32()
+        let c = piste(z) + if i % 2 == 0 { 4.6f32 } else { -4.6 }
+        let hue = if i % 2 == 0 { santa.v3(0.85, 0.05, 0.05) } else { santa.v3(0.04, 0.20, 0.85) }
+        for s in [-1.0f32, 1.0] {
+            let x = c + s * 2.5
+            let at = santa.v3(x, l.height(x, z), z)
+            for k in [0.0f32, 0.75] { p.limb(at.add(santa.v3(s * k, 0.0, 0.0)), at.add(santa.v3(s * k, 1.75, 0.0)), 0.028, santa.M_PLAIN, hue) }
+            p.put(santa.Frame.at(at.add(santa.v3(s * 0.375, 1.30, 0.0)), 0.0), santa.BOX, santa.v3(0.375, 0.32, 0.012), 0.005, santa.M_FUR, hue)
+        }
+        p.gates.push(Gate { p: santa.v3(c, l.height(c, z), z), half: 2.5 })
+    }
+    for k in [(134.0f32, -5.5f32), (222.0, 5.0), (322.0, -4.0)] {
+        let x = piste(k.0) + k.1
+        let y = l.height(x, k.0)
+        let slope = (l.height(x, k.0 + 3.0) - l.height(x, k.0 - 3.0)) / 6.0
+        let f = santa.Frame.at(santa.v3(x, y + 0.42, k.0), 0.0).pitch(std.f32.atan(slope) + 0.21)
+        p.decks.push(Deck { f, half: santa.v3(2.2, 0.8, 3.2) })
+        p.put(f.moved(santa.v3(0.0, -0.8, 0.0)), santa.BOX, santa.v3(2.2, 0.8, 3.2), 0.20, santa.M_SNOW, santa.WHITE)
+        for s in [-1.0f32, 1.0] { p.put(f.moved(santa.v3(s * 2.1, 0.45, 3.0)), santa.PILL, santa.v3(0.035, 0.6, 0.035), 0.035, santa.M_CANDY, santa.RED) }
+    }
+    // The start.
+    let y = l.height(0.0, 6.0)
+    for s in [-1.0f32, 1.0] { p.block(santa.Frame.at(santa.v3(s * 4.2, y + 1.9, 6.0), 0.0), santa.v3(0.17, 2.3, 0.17), 0.16, santa.M_CANDY, santa.WHITE) }
+    p.put(santa.Frame.at(santa.v3(0.0, y + 4.1, 6.0), 0.0), santa.BOX, santa.v3(4.6, 0.42, 0.12), 0.05, santa.M_PLAIN, santa.RED)
+    p.put(santa.Frame.at(santa.v3(0.0, y + 4.60, 6.0), 0.0), santa.BOX, santa.v3(4.6, 0.10, 0.20), 0.09, santa.M_SNOW, santa.WHITE)
+    for i in 0u32..13 { p.put(santa.Frame.at(santa.v3(-3.9 + 0.65 * i.to_f32(), y + 3.60, 6.0), 0.0), santa.BALL, santa.v3(0.08, 0.10, 0.08), 0.0, santa.M_GLOW, WARM) }
+}
+
+priv fn rnd(i: u32, k: u32) -> f32 { std.f32.rem_euclid(std.f32.sin(i.to_f32() * 12.9898 + k.to_f32() * 78.233) * 4375.8547, 1.0) }
+
+/// The forest: thick on both sides of the piste and up the valley walls, and out of everything's way.
+priv fn Place.woods(mut p: Place, l: Land) {
+    p.far = 2000.0
+    let i: u32 = 0
+    for row in 0u32..88 {
+        for col in 0u32..36 {
+            i += 1
+            let x = -205.0 + 11.6 * (col.to_f32() + 0.9 * rnd(i, 1))
+            let z = -40.0 + 9.4 * (row.to_f32() + 0.9 * rnd(i, 2))
+            let off = (x - piste(z)).abs()
+            if noise(x * 0.028 + 3.0, z * 0.028) < 0.33 { continue }
+            if z < RUN + 26.0 && off < WIDE + 5.0 + 5.0 * rnd(i, 3) { continue }
+            if z > RUN - 12.0 && x.abs() < 108.0 + 14.0 * rnd(i, 4) && !(x < -78.0 && z < 640.0 && rnd(i, 7) > 0.6) { continue }
+            let b = l.bank(x, z)
+            if b.off < b.half + 3.0 { continue }
+            // Nothing under the cable.
+            let t = santa.clamp01((LOW.z - z) / (LOW.z - HIGH.z))
+            if (x - santa.mixf(LOW.x, HIGH.x, t)).abs() < 5.5 && z < LOW.z + 12.0 { continue }
+            if santa.v3(x - 24.0, 0.0, z + 8.0).len() < 12.0 { continue }
+            let y = l.height(x, z)
+            let tall = 6.0 + 7.5 * rnd(i, 5) * rnd(i, 6) + 3.0 * rnd(i, 8)
+            let g = 0.05 + 0.05 * rnd(i, 9)
+            let f = santa.Frame.at(santa.v3(x, y - 0.2, z), santa.TAU * rnd(i, 10))
+            p.put(f, PINE, santa.v3(tall * 0.24, tall, tall * 0.24), 0.0, santa.M_TREE, santa.v3(0.035 + g * 0.3, 0.10 + g, 0.07 + g * 0.4))
+            if x.abs() < REACH { p.walls.push(Wall { f: f.moved(santa.v3(0.0, 2.0, 0.0)), half: santa.v3(0.28, 2.2, 0.28) }) }
+        }
+    }
+    // Stones in and beside the river.
+    p.far = 260.0
+    for k in 0..l.river.len() {
+        let b = l.river[k]
+        if b.p.z > DEEP { continue }
+        for s in 0u32..3 {
+            let j = k.to_u32() * 3 + s
+            let a = rnd(j, 11)
+            let side: f32 = if rnd(j, 12) > 0.5 { 1.0 } else { -1.0 }
+            let x = b.p.x + b.way.z * side * b.half * (0.45 + 0.75 * a) + 3.0 * (rnd(j, 13) - 0.5)
+            let z = b.p.z - b.way.x * side * b.half * (0.45 + 0.75 * a) + 3.0 * (rnd(j, 14) - 0.5)
+            if santa.v3(x - 6.0, 0.0, z - 474.0).len() < 9.0 { continue }
+            let r = 0.35 + 0.75 * rnd(j, 15) * rnd(j, 16)
+            let f = santa.Frame.at(santa.v3(x, std.f32.max(l.height(x, z), b.p.y - 0.35) + r * 0.15, z), a * 6.0)
+            p.put(f, santa.BALL, santa.v3(r, r * 0.68, r * 0.8), 0.0, M_STONE, santa.v3(0.22, 0.21, 0.23))
+            p.put(f.moved(santa.v3(0.0, r * 0.30, 0.0)), santa.BALL, santa.v3(r * 0.82, r * 0.48, r * 0.66), 0.0, santa.M_SNOW, santa.WHITE)
+        }
+    }
+}
+
+/// The middle of the village.
+pub const SQUARE: santa.V3 = santa.V3 { x: 12.0, y: 0.0, z: 566.0 }
+pub const FARM: santa.V3 = santa.V3 { x: 80.0, y: 0.0, z: 646.0 }
+
+pub fn yards() -> Vec<Yard> {
+    [Yard { x: SQUARE.x, z: SQUARE.z, r: 60.0 }, Yard { x: FARM.x, z: FARM.z, r: 30.0 }, Yard { x: LOW.x, z: LOW.z, r: 8.0 }, Yard { x: HIGH.x, z: HIGH.z, r: 7.0 }, Yard { x: 24.0, z: -8.0, r: 8.0 }]
+}
+/// Pairs of ends; `y` is half the width.
+pub fn paths() -> Vec<santa.V3> {
+    [
+        santa.v3(0.0, 2.2, 426.0), santa.v3(-1.0, 1.9, 463.0)
+        santa.v3(-1.0, 1.9, 463.0), santa.v3(13.0, 1.9, 485.0)
+        santa.v3(13.0, 1.9, 485.0), santa.v3(12.0, 2.2, 556.0)
+        santa.v3(12.0, 6.5, 562.0), santa.v3(12.0, 6.5, 570.0)
+        santa.v3(12.0, 2.0, 570.0), santa.v3(16.0, 2.0, 612.0)
+        santa.v3(16.0, 1.7, 574.0), santa.v3(50.0, 1.7, 578.0)
+        santa.v3(50.0, 1.7, 578.0), santa.v3(73.0, 1.9, 630.0)
+        santa.v3(73.0, 2.4, 630.0), santa.v3(80.0, 3.0, 646.0)
+        santa.v3(-1.0, 1.4, 440.0), santa.v3(-56.0, 1.4, 428.0)
+        santa.v3(12.0, 1.5, 534.0), santa.v3(28.0, 1.5, 535.0)
+        santa.v3(12.0, 1.5, 548.0), santa.v3(-7.0, 1.5, 548.0)
+    ]
+}
+
+/// A frame on the ground at `x`, `z` whose `z` points at `to`.
+priv fn spot(l: Land, x: f32, z: f32, to: santa.V3) -> santa.Frame { santa.Frame.at(santa.v3(x, l.height(x, z), z), std.f32.atan2(to.x - x, to.z - z)) }
+
+pub fn Place.new(l: Land) -> Place {
+    let none = santa.Frame.at(santa.ZERO, 0.0)
+    let p = Place { items: [], walls: [], decks: [], rooms: [], lights: [], fires: [], smokes: [], cups: [], gates: [], hays: [], locals: [], cable: [], sofa: none, screen: none, mill: none, bell: santa.ZERO, far: 900.0 }
+    let floor = santa.v3(0.0, 0.28, 0.0)
+    p.home(spot(l, 36.0, 536.0, santa.v3(12.0, 0.0, 533.0)).moved(floor))
+    p.cafe(spot(l, -15.0, 548.0, santa.v3(12.0, 0.0, 550.0)).moved(floor))
+    p.chalet(spot(l, -20.0, 518.0, santa.v3(12.0, 0.0, 530.0)).moved(floor), 3.5, 4.1, santa.v3(0.06, 0.26, 0.14))
+    p.chalet(spot(l, 34.0, 593.0, santa.v3(14.0, 0.0, 586.0)).moved(floor), 3.7, 4.3, santa.v3(0.55, 0.20, 0.04))
+    p.chalet(spot(l, -18.0, 580.0, santa.v3(12.0, 0.0, 574.0)).moved(floor), 3.6, 4.4, santa.v3(0.52, 0.05, 0.08))
+    p.chalet(spot(l, -12.0, 606.0, santa.v3(14.0, 0.0, 594.0)).moved(floor), 3.4, 4.0, santa.v3(0.10, 0.22, 0.45))
+    p.chalet(spot(l, 60.0, 556.0, santa.v3(40.0, 0.0, 574.0)).moved(floor), 3.6, 4.2, santa.v3(0.06, 0.26, 0.14))
+    p.chalet(spot(l, 34.0, 508.0, santa.v3(13.0, 0.0, 512.0)).moved(floor), 3.4, 4.0, santa.v3(0.45, 0.28, 0.05))
+    p.chalet(spot(l, 24.0, -8.0, santa.v3(6.0, 0.0, -2.0)).moved(floor), 3.4, 4.0, santa.RED)
+    p.church(spot(l, 18.0, 622.0, santa.v3(16.0, 0.0, 600.0)))
+    p.far = 500.0
+    p.farm(spot(l, FARM.x, FARM.z, FARM.add(santa.v3(6.0, 0.0, 14.0))))
+    // The square: the big tree and its strings of lamps.
+    let c = spot(l, SQUARE.x, SQUARE.z + 2.0, santa.v3(12.0, 0.0, 700.0))
+    p.far = 700.0
+    p.fir(c, 9.5, 3.0, 90)
+    p.walls.push(Wall { f: c.moved(santa.v3(0.0, 1.5, 0.0)), half: santa.v3(1.0, 1.5, 1.0) })
+    for i in 0u32..6 {
+        let a = 0.5 + santa.TAU * i.to_f32() / 6.0
+        let at = c.world(santa.v3(10.5 * std.f32.sin(a), 0.0, 10.5 * std.f32.cos(a)))
+        p.post(at)
+        p.string(c.world(santa.v3(0.0, 9.0, 0.0)), at.add(santa.UP.scale(3.4)), 14)
+        p.far = 60.0
+        p.gift(c.moved(santa.v3(2.6 * std.f32.cos(a), 0.0, 2.6 * std.f32.sin(a))).spin(a), 0.22 + 0.05 * (i % 3).to_f32(), if i % 3 == 0 { santa.RED } else if i % 3 == 1 { santa.GREEN } else { santa.v3(0.10, 0.22, 0.62) })
+    }
+    p.bench(c.moved(santa.v3(6.0, 0.0, -5.0)).spin(-0.9))
+    p.bench(c.moved(santa.v3(-6.0, 0.0, -5.0)).spin(0.9))
+    for q in [(15.6f32, 494.0f32), (9.4, 512.0), (15.4, 530.0), (9.0, 584.0), (19.0, 600.0), (34.0, 574.0), (54.0, 590.0), (66.0, 612.0), (-3.4, 446.0)] { p.post(santa.v3(q.0, l.height(q.0, q.1), q.1)) }
+    p.snowman(spot(l, 21.0, 526.0, santa.v3(12.0, 0.0, 500.0)))
+    p.snowman(spot(l, 2.0, 556.0, santa.v3(12.0, 0.0, 530.0)))
+    p.snowman(spot(l, -9.0, 8.0, santa.v3(0.0, 0.0, -4.0)))
+    // Coffee before the first run.
+    let t = spot(l, 9.0, -3.0, santa.v3(0.0, 0.0, 0.0))
+    p.far = 60.0
+    p.table(t, 2)
+    p.bridge(l, santa.v3(6.0, l.bank(6.0, 474.0).y + 0.9, 474.0), 0.61)
+    p.lift(l)
+    p.slope(l)
+    p.woods(l)
+    move p
+}

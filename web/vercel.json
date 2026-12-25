@@ -1,5 +1,5 @@
 {
   "framework": null,
   "outputDirectory": "out",
-  "buildCommand": "mkdir -p out && cp index.html card.jpg out/ && P=$(node -p 'JSON.parse(process.env.VERCEL_OBSERVABILITY_CLIENT_CONFIG).analytics.scriptSrc') && sed -i \"s#/_vercel/insights/script.js#/$P#\" out/index.html && grep -q \"src=./$P\" out/index.html"
+  "buildCommand": "bash site.sh"
 }

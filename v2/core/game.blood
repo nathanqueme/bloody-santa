@@ -1,0 +1,893 @@
+/// The afternoon: skiing, walking, sitting down, and everybody else on the mountain.
+namespace valley
+
+pub const STEP: f32 = 0.008333334
+priv const GRAVITY: f32 = 13.0
+/// Feet to shoulder, for walls.
+priv const R: f32 = 0.34
+
+pub enum Mode {
+    Ski
+    Foot
+    /// On the sofa.
+    Sit
+    /// On a chair of the lift.
+    Lift
+}
+
+/// What the key by the prompt would do now.
+pub const O_NONE: u32 = 0
+pub const O_LIFT: u32 = 1
+pub const O_SIT: u32 = 2
+pub const O_COFFEE: u32 = 3
+pub const O_SIP: u32 = 4
+pub const O_TOP: u32 = 5
+
+/// The eight small joys.
+pub const J_PISTE: u32 = 0
+pub const J_GATES: u32 = 1
+pub const J_BRIDGE: u32 = 2
+pub const J_COFFEE: u32 = 3
+pub const J_FIRE: u32 = 4
+pub const J_BOUT: u32 = 5
+pub const J_HAY: u32 = 6
+pub const J_LIFT: u32 = 7
+pub const JOYS: u32 = 8
+/// Gates to pass before it counts.
+pub const SLALOM: u32 = 5
+
+@derive(Copy)
+pub struct Cue {
+    pub id: u32
+    pub gain: f32
+    pub rate: f32
+}
+
+/// `turn` 1 is left, `push` 1 is forward and -1 is back or a snowplough.
+@derive(Copy)
+pub struct Hands {
+    pub turn: f32
+    pub push: f32
+    pub leap: bool
+}
+
+/// Something light in the air: snow, straw, water.
+@derive(Copy)
+pub struct Fluff {
+    pub p: santa.V3
+    pub v: santa.V3
+    pub size: f32
+    pub grow: f32
+    pub life: f32
+    pub full: f32
+    pub hue: santa.V3
+}
+/// A mark left in the snow.
+@derive(Copy)
+pub struct Track {
+    pub f: santa.Frame
+    pub half: santa.V3
+}
+
+/// Somebody else with skis on: they know the piste, and swing down it from side to side.
+@derive(Copy)
+pub struct Skier {
+    pub p: santa.V3
+    pub yaw: f32
+    pub lean: f32
+    pub wave: f32
+    pub swing: f32
+    pub pace: f32
+    pub speed: f32
+    pub size: f32
+    pub coat: u64
+    /// Room made for the player, in metres to the side.
+    pub dodge: f32
+    /// Seconds of surprise left.
+    pub shock: f32
+}
+/// Somebody going about the village along a line, there and back.
+@derive(Copy)
+pub struct Walker {
+    pub p: santa.V3
+    pub yaw: f32
+    pub way: u64
+    pub s: f32
+    pub back: bool
+    pub phase: f32
+    pub coat: u64
+    pub size: f32
+    pub pace: f32
+    pub rest: f32
+}
+
+pub struct Game {
+    pub land: Land
+    pub place: Place
+    pub mode: Mode
+    pub p: santa.V3
+    pub v: santa.V3
+    pub yaw: f32
+    pub up: santa.V3
+    pub lean: f32
+    /// Seconds since it last touched the ground.
+    pub air: f32
+    pub stride: f32
+    pub phase: f32
+    /// Knocked over, seconds left.
+    pub shock: f32
+    pub want: Hands
+    was_leap: bool
+    use_: bool
+    pub going: bool
+    /// Rides down the piste by itself: the tests, and the picture behind the title.
+    pub auto: bool
+    pub t: f32
+    left: f32
+    pub joys: u32
+    pub gates: u32
+    passed: Vec<bool>
+    pub offer: u32
+    near_cup: santa.V3
+    /// Seconds a coffee lasts, and how far it is to the mouth.
+    pub mug: f32
+    pub sip: f32
+    warm: f32
+    sat: f32
+    /// How far up the lift the player is, 0 to 1.
+    pub ride: f32
+    pub haul: f32
+    /// 0 out of doors, 1 in: the camera moves into his head.
+    pub inside: f32
+    pub gaze: f32
+    pub nod: f32
+    calm: f32
+    pub wet: Bank
+    soaked: bool
+    pub brake: f32
+    pub skid: f32
+    pub skiers: Vec<Skier>
+    pub walkers: Vec<Walker>
+    pub fluff: Vec<Fluff>
+    pub tracks: Vec<Track>
+    pub oldest: u64
+    trail: santa.V3
+    foot: bool
+    close: Vec<u64>
+    floors: Vec<u64>
+    around: santa.V3
+    pub cues: Vec<Cue>
+    pub loops: [f32; 6]
+    pub pans: [f32; 6]
+    pub eye: santa.V3
+    pub look: santa.V3
+    toll: f32
+    pub seed: u64
+}
+
+priv const WAYS: [[(f32, f32); 6]; 6] = [
+    [(12.6, 496.0), (12.0, 530.0), (11.6, 552.0), (4.6, 563.0), (9.0, 582.0), (15.0, 604.0)]
+    [(19.6, 562.0), (18.6, 574.0), (28.0, 576.6), (50.0, 578.4), (66.0, 610.0), (73.0, 628.0)]
+    [(-6.0, 549.0), (0.0, 552.0), (3.0, 566.0), (1.0, 578.0), (-6.0, 588.0), (-2.0, 598.0)]
+    [(15.0, 610.0), (13.0, 590.0), (18.0, 576.0), (21.0, 566.0), (17.0, 557.0), (26.0, 536.4)]
+    [(76.0, 640.0), (80.0, 650.0), (74.0, 656.0), (68.0, 652.0), (70.0, 645.0), (76.0, 636.0)]
+    [(-4.0, 438.0), (-20.0, 434.0), (-40.0, 430.0), (-46.0, 432.0), (-30.0, 437.0), (-8.0, 441.0)]
+]
+
+pub fn Game.new() -> Game {
+    let land = Land.new(yards(), paths())
+    let place = Place.new(land)
+    let g = Game {
+        land: move land, place: move place, mode: .Ski, p: santa.ZERO, v: santa.ZERO, yaw: 0.0, up: santa.UP, lean: 0.0, air: 0.0, stride: 0.0, phase: 0.0, shock: 0.0
+        want: Hands { turn: 0.0, push: 0.0, leap: false }, was_leap: false, use_: false, going: false, auto: false, t: 0.0, left: 0.0, joys: 0, gates: 0, passed: [], offer: O_NONE, near_cup: santa.ZERO
+        mug: 0.0, sip: 0.0, warm: 0.0, sat: 0.0, ride: 0.0, haul: 0.0, inside: 0.0, gaze: 0.0, nod: 0.0, calm: 0.0, wet: Bank { off: 1000.0, y: 0.0, half: 1.0, at: santa.ZERO }, soaked: false, brake: 0.0, skid: 0.0
+        skiers: [], walkers: [], fluff: [], tracks: [], oldest: 0, trail: santa.ZERO, foot: false, close: [], floors: [], around: santa.v3(0.0, 0.0, -9999.0), cues: [], loops: [0.0; 6], pans: [0.0; 6]
+        eye: santa.ZERO, look: santa.ZERO, toll: 14.0, seed: 20261225
+    }
+    for i in 0u32..13 {
+        let k = i.to_f32()
+        // Four of them are a ski school: small, slow, and all in one line.
+        let small = i >= 9
+        let z = if small { 96.0 - 5.0 * (k - 9.0) } else { 30.0 + 31.0 * k }
+        g.skiers.push(Skier { p: santa.v3(piste(z), g.land.height(piste(z), z), z), yaw: 0.0, lean: 0.0, wave: if small { z * 0.11 } else { k * 1.9 }, swing: if small { 6.0 } else { 3.5 + 5.0 * rnd(i, 21) }, pace: if small { 4.6 } else { 6.6 + 4.2 * rnd(i, 22) }, speed: 0.0, size: if small { 0.66 } else { 0.92 + 0.12 * rnd(i, 23) }, coat: i.to_u64(), dodge: 0.0, shock: 0.0 })
+    }
+    for i in 0u64..11 {
+        let k = i.to_u32()
+        g.walkers.push(Walker { p: santa.ZERO, yaw: 0.0, way: i % 6, s: 70.0 * rnd(k, 31), back: rnd(k, 32) > 0.5, phase: k.to_f32(), coat: i + 3, size: if i % 4 == 3 { 0.68 } else { 0.95 + 0.1 * rnd(k, 33) }, pace: 1.0 + 0.5 * rnd(k, 34), rest: 0.0 })
+    }
+    g.start()
+    g.crowd(0.016)
+    g.eye = santa.v3(-6.0, 30.0, 452.0)
+    g.look = santa.v3(24.0, 4.0, 560.0)
+    move g
+}
+
+/// Back to the top, with everything to do again.
+pub fn Game.start(mut g: Game) {
+    g.mode = .Ski
+    g.stand(santa.v3(0.0, 0.0, -4.0), 0.0)
+    g.joys = 0
+    g.gates = 0
+    g.passed.clear()
+    for q in g.place.gates { g.passed.push(false) }
+    g.mug = 0.0
+    g.warm = 0.0
+    g.sat = 0.0
+    g.shock = 0.0
+    g.tracks.clear()
+    g.oldest = 0
+}
+/// Puts him on the ground at a place, looking along `yaw`.
+pub fn Game.stand(mut g: Game, at: santa.V3, yaw: f32) {
+    g.p = at
+    g.gather()
+    g.p.y = g.ground(at.x, at.z, 1000.0)
+    g.v = santa.ZERO
+    g.yaw = yaw
+    g.gaze = 0.0
+    g.nod = 0.0
+    g.air = 0.0
+    g.trail = g.p
+}
+pub fn Game.press(mut g: Game) { g.use_ = true }
+/// Skis off, or on again. Nobody skis indoors.
+pub fn Game.swap(mut g: Game) {
+    if g.mode is .Ski {
+        g.mode = .Foot
+        g.cue(S_CLICK, 0.6, 1.0)
+    } else if g.mode is .Foot && g.inside < 0.2 {
+        g.mode = .Ski
+        g.cue(S_CLICK, 0.6, 1.2)
+    }
+}
+pub fn Game.turn_head(mut g: Game, a: f32, b: f32) {
+    if g.mode is .Foot { g.yaw += a } else { g.gaze = std.f32.clamp(g.gaze + a, -2.6, 2.6) }
+    g.nod = std.f32.clamp(g.nod + b, -0.9, 0.9)
+    g.calm = 1.6
+}
+
+priv fn Game.cue(mut g: Game, id: u32, gain: f32, rate: f32) { g.cues.push(Cue { id, gain, rate }) }
+priv fn Game.rnd(mut g: Game) -> f32 {
+    g.seed = g.seed * 48271 % 2147483647
+    (g.seed % 100000).to_f32() / 100000.0
+}
+pub fn Game.has(g: Game, joy: u32) -> bool { (g.joys >> joy) & 1 == 1 }
+priv fn Game.joy(mut g: Game, joy: u32) {
+    if g.has(joy) || !g.going { return }
+    g.joys = g.joys | (1u32 << joy)
+    g.cue(S_JOY, 0.7, 1.0)
+}
+priv fn Game.puff(mut g: Game, p: santa.V3, v: santa.V3, size: f32, life: f32, hue: santa.V3) {
+    if g.fluff.len() < 420 { g.fluff.push(Fluff { p, v, size, grow: size * 1.6, life, full: life, hue }) }
+}
+/// `n` puffs thrown up from `p`.
+priv fn Game.burst(mut g: Game, p: santa.V3, v: santa.V3, n: u32, wild_: f32, size: f32, hue: santa.V3) {
+    for i in 0..n {
+        let a = g.rnd() * santa.TAU
+        let r = g.rnd() * wild_
+        let h = g.rnd() * wild_
+        g.puff(p.add(santa.v3(std.f32.cos(a) * 0.3, 0.05, std.f32.sin(a) * 0.3)), v.add(santa.v3(std.f32.cos(a) * r, h, std.f32.sin(a) * r)), size * (0.6 + 0.8 * g.rnd()), 0.5 + 0.5 * g.rnd(), hue)
+    }
+}
+
+/// The walls and floors near enough to matter.
+priv fn Game.gather(mut g: Game) {
+    if g.around.sub(santa.v3(g.p.x, 0.0, g.p.z)).len() < 4.0 { return }
+    g.around = santa.v3(g.p.x, 0.0, g.p.z)
+    g.close.clear()
+    g.floors.clear()
+    for i in 0..g.place.walls.len() {
+        let w = g.place.walls[i]
+        let d = santa.v3(w.f.p.x - g.p.x, 0.0, w.f.p.z - g.p.z).len()
+        if d < 16.0 + std.f32.max(w.half.x, w.half.z) { g.close.push(i) }
+    }
+    for i in 0..g.place.decks.len() {
+        let w = g.place.decks[i]
+        let d = santa.v3(w.f.p.x - g.p.x, 0.0, w.f.p.z - g.p.z).len()
+        if d < 9.0 + w.half.x + w.half.z { g.floors.push(i) }
+    }
+}
+/// How high the top of a floor is under `x`, `z`; far below when it is not there.
+priv fn Deck.top(k: Deck, x: f32, z: f32) -> f32 {
+    let n = k.f.y
+    let y = k.f.p.y - (n.x * (x - k.f.p.x) + n.z * (z - k.f.p.z)) / n.y
+    let l = k.f.local(santa.v3(x, y, z))
+    if l.x.abs() <= k.half.x && l.z.abs() <= k.half.z { y } else { -1.0e6 }
+}
+/// The highest thing to stand on that a foot at `y` can step up to.
+pub fn Game.ground(g: Game, x: f32, z: f32, y: f32) -> f32 {
+    let h = g.land.height(x, z)
+    for i in g.floors {
+        let t = g.place.decks[i].top(x, z)
+        if t > h && t < y + 0.62 { h = t }
+    }
+    h
+}
+/// The same for people who are not the player, wherever they are.
+pub fn Game.tread(g: Game, x: f32, z: f32) -> f32 {
+    let h = g.land.height(x, z)
+    for k in g.place.decks {
+        if (k.f.p.x - x).abs() > 14.0 || (k.f.p.z - z).abs() > 14.0 { continue }
+        h = std.f32.max(h, k.top(x, z))
+    }
+    h
+}
+priv fn Game.normal(g: Game) -> santa.V3 {
+    let e: f32 = 0.55
+    let y = g.p.y
+    let dx = g.ground(g.p.x + e, g.p.z, y) - g.ground(g.p.x - e, g.p.z, y)
+    let dz = g.ground(g.p.x, g.p.z + e, y) - g.ground(g.p.x, g.p.z - e, y)
+    // A step or a kerb is not a slope.
+    if dx.abs() > 1.4 || dz.abs() > 1.4 { return santa.UP }
+    santa.v3(-dx, 2.0 * e, -dz).unit(santa.UP)
+}
+
+pub fn Game.update(mut g: Game, dt: f32) {
+    g.t += dt
+    g.gather()
+    g.wet = g.land.bank(g.p.x, g.p.z)
+    if g.auto { g.self_steer() }
+    g.left = std.f32.min(g.left + dt, 0.12)
+    while g.left >= STEP {
+        g.left -= STEP
+        if g.going || g.auto {
+            if g.mode is .Ski || g.mode is .Foot { g.step() }
+        }
+    }
+    g.leave_marks()
+    g.inside += ((if g.roofed(g.p) { 1.0f32 } else { 0.0 }) - g.inside) * santa.ease(7.0, dt)
+    if g.mode is .Ski && g.roofed(g.p) {
+        g.mode = .Foot
+        g.cue(S_CLICK, 0.6, 1.0)
+    }
+    g.haul = std.f32.fract(g.haul + dt * 9.0 / 850.0)
+    if g.mode is .Lift { g.hauled(dt) }
+    g.mug = std.f32.max(0.0, g.mug - dt)
+    g.sip = std.f32.max(0.0, g.sip - dt)
+    g.shock = std.f32.max(0.0, g.shock - dt)
+    g.offers()
+    g.pleasures(dt)
+    if g.use_ { g.act() }
+    g.use_ = false
+    g.crowd(dt)
+    let kept: Vec<Fluff> = Vec.with_capacity(g.fluff.len())
+    for q in g.fluff {
+        if q.life > dt { kept.push(Fluff { p: q.p.add(q.v.scale(dt)), v: q.v.scale(1.0 - 1.8 * dt).add(santa.UP.scale(-3.6 * dt)), size: q.size + q.grow * dt, life: q.life - dt, ..q }) }
+    }
+    g.fluff = move kept
+    g.camera(dt)
+    g.listen(dt)
+    g.was_leap = g.want.leap
+}
+
+pub fn Game.roofed(g: Game, p: santa.V3) -> bool {
+    for r in g.place.rooms {
+        let l = r.f.local(p.add(santa.UP))
+        if l.x.abs() < r.half.x && l.y.abs() < r.half.y && l.z.abs() < r.half.z { return true }
+    }
+    false
+}
+
+priv fn Game.step(mut g: Game) {
+    let on = g.air < 0.09
+    let n = if on { g.normal() } else { santa.UP }
+    g.up = g.up.mix(if on { n } else { santa.UP }, santa.ease(if on { 14.0 } else { 2.0 }, STEP)).unit(santa.UP)
+    let want = if g.shock > 0.0 { Hands { turn: 0.0, push: 0.0, leap: false } } else { g.want }
+    let ski = g.mode is .Ski
+    let deep = g.wet.off < g.wet.half && g.p.y < g.wet.y - 0.15
+    if want.leap && !g.was_leap && on && g.air < 0.08 {
+        g.v.y = std.f32.max(g.v.y, 0.0) + if ski { 4.9 } else { 4.6 }
+        g.air = 0.1
+        g.was_leap = true
+        g.cue(S_JUMP, 0.35, 1.0)
+    }
+    let f = santa.Frame.at(g.p, g.yaw)
+    if ski {
+        let run = santa.v3(g.v.x, 0.0, g.v.z).len()
+        // Slow skis turn on the spot; fast ones draw a curve.
+        g.yaw += want.turn * STEP * (2.5 / (1.0 + run * 0.055)) * if on { 1.0f32 } else { 0.55 }
+        g.lean += (want.turn * santa.clamp01(run / 9.0) - g.lean) * santa.ease(6.0, STEP)
+        if on {
+            let ahead = f.z.sub(n.scale(f.z.dot(n))).unit(f.z)
+            let side = n.cross(ahead)
+            let vf = g.v.dot(ahead)
+            let vs = g.v.dot(side)
+            let slip = vs * (1.0 - std.f32.exp(-4.2 * STEP))
+            // What an edge takes from the slide it gives back to the run.
+            vf += slip.abs() * 0.42 * if vf < 0.0 { -1.0f32 } else { 1.0 }
+            vs -= slip
+            let slow = STEP * (0.34 + 0.0105 * vf * vf + if want.push < 0.0 && vf > 0.0 { -want.push * 7.5 } else { 0.0 } + if g.brakes_here() { 3.0f32 } else { 0.0 })
+            vf = if vf.abs() < slow { 0.0 } else if vf > 0.0 { vf - slow } else { vf + slow }
+            if want.push > 0.0 && vf < 6.0 { vf += want.push * STEP * (7.5 + 13.0 * std.f32.max(0.0, ahead.y)) }
+            if want.push < 0.0 && vf <= 0.2 && vf > -1.5 { vf += want.push * STEP * 7.0 }
+            g.skid = santa.clamp01(vs.abs() * 0.25)
+            g.brake = if want.push < 0.0 { santa.clamp01(vf * 0.12) } else { 0.0 }
+            let vn = g.v.dot(n)
+            g.v = ahead.scale(vf).add(side.scale(vs)).add(n.scale(vn))
+        }
+        g.stride += ((if want.push > 0.0 && run < 6.2 { 1.0f32 } else { 0.0 }) - g.stride) * santa.ease(6.0, STEP)
+        g.phase += STEP * 4.6
+    } else {
+        g.yaw += want.turn * STEP * 2.5
+        g.lean += (0.0 - g.lean) * santa.ease(8.0, STEP)
+        let pace: f32 = if deep { 1.8 } else if g.inside > 0.5 { 3.0 } else { 5.0 }
+        let goal = f.z.scale(want.push * pace * if want.push < 0.0 { 0.6f32 } else { 1.0 })
+        let k = santa.ease(if on { 11.0 } else { 1.5 }, STEP)
+        g.v.x += (goal.x - g.v.x) * k
+        g.v.z += (goal.z - g.v.z) * k
+        let run = santa.v3(g.v.x, 0.0, g.v.z).len()
+        let was = std.f32.sin(g.phase)
+        g.stride += (santa.clamp01(run / 3.0) - g.stride) * santa.ease(9.0, STEP)
+        g.phase += STEP * (1.0 + run * 2.0)
+        if on && run > 0.6 && was * std.f32.sin(g.phase) < 0.0 { g.footfall() }
+        g.skid = 0.0
+        g.brake = 0.0
+    }
+    if deep {
+        g.v = santa.v3(g.v.x * (1.0 - 2.6 * STEP), g.v.y, g.v.z * (1.0 - 2.6 * STEP))
+        if !g.soaked {
+            g.cue(S_SPLASH, 0.8, 1.0)
+            g.burst(santa.v3(g.p.x, g.wet.y, g.p.z), santa.v3(g.v.x * 0.2, 1.5, g.v.z * 0.2), 22, 2.6, 0.22, santa.v3(0.75, 0.82, 0.95))
+        }
+    }
+    g.soaked = deep
+    g.v.y -= GRAVITY * STEP
+    g.p = g.p.add(g.v.scale(STEP))
+    g.air += STEP
+    g.bump_walls()
+    // Nobody leaves the valley.
+    let x = std.f32.clamp(g.p.x, -116.0, 118.0)
+    let z = std.f32.clamp(g.p.z, -24.0, 742.0)
+    if x != g.p.x { g.v.x *= 0.2 }
+    if z != g.p.z { g.v.z *= 0.2 }
+    g.p.x = x
+    g.p.z = z
+    let y = g.ground(x, z, g.p.y)
+    if g.p.y <= y {
+        let hard = -g.v.dot(n)
+        if g.air > 0.28 {
+            g.cue(if g.inside > 0.5 { S_WOOD } else { S_LAND }, santa.clamp01(0.15 + g.air * 0.7), 1.0)
+            if g.inside < 0.5 { g.burst(santa.v3(x, y, z), santa.v3(g.v.x * 0.3, 0.6, g.v.z * 0.3), (6.0 + g.air * 14.0).to_u32(), 1.8, 0.28, santa.WHITE) }
+        }
+        g.p.y = y
+        g.air = 0.0
+        let m = g.normal()
+        let vn = g.v.dot(m)
+        if vn < 0.0 { g.v = g.v.sub(m.scale(vn)) }
+        if hard > 11.0 && ski { g.tumble(santa.UP.scale(1.5)) }
+    }
+    g.hay_there()
+}
+/// Skis do not slide on stone and straw, nor through a village.
+priv fn Game.brakes_here(g: Game) -> bool { g.p.z > 500.0 && g.p.x > -45.0 }
+
+priv fn Game.footfall(mut g: Game) {
+    if g.inside > 0.5 {
+        g.cue(S_WOOD, 0.28, 0.9 + 0.2 * g.rnd())
+        return
+    }
+    g.cue(S_SNOW, 0.42, 0.85 + 0.3 * g.rnd())
+    let f = santa.Frame.along(g.p, g.up, santa.Frame.at(santa.ZERO, g.yaw).z)
+    g.foot = !g.foot
+    g.mark(Track { f: f.moved(santa.v3(if g.foot { 0.16 } else { -0.16 }, 0.012, 0.0)), half: santa.v3(0.07, 0.008, 0.15) })
+}
+priv fn Game.mark(mut g: Game, k: Track) {
+    if g.tracks.len() < 1100 { g.tracks.push(k) } else { g.tracks[g.oldest % 1100] = k }
+    g.oldest += 1
+}
+/// Two lines in the snow, and what the edges throw up.
+priv fn Game.leave_marks(mut g: Game) {
+    if !(g.mode is .Ski) || g.air > 0.05 {
+        g.trail = g.p
+        return
+    }
+    let d = g.p.sub(g.trail)
+    let run = g.v.len()
+    if d.len() > 0.9 {
+        if d.len() < 4.0 && g.p.y - g.land.height(g.p.x, g.p.z) < 0.05 {
+            let f = santa.Frame.along(g.trail.add(d.scale(0.5)), g.up, d)
+            for s in [-0.17f32, 0.17] { g.mark(Track { f: f.moved(santa.v3(s, 0.010, 0.0)), half: santa.v3(0.045 + 0.10 * g.skid, 0.006, d.len() * 0.52) }) }
+        }
+        g.trail = g.p
+    }
+    let spray = std.f32.max(g.skid * santa.clamp01(run / 6.0), g.brake)
+    if spray > 0.12 && g.rnd() < spray * 1.6 {
+        let f = santa.Frame.at(g.p, g.yaw)
+        let k: f32 = if g.v.dot(f.x) > 0.0 { 1.0 } else { -1.0 }
+        g.burst(g.p.add(f.x.scale(k * 0.3)), g.v.scale(0.35).add(f.x.scale(k * 1.2)).add(santa.UP.scale(1.0)), 2, 1.3, 0.20 + 0.16 * spray, santa.WHITE)
+    }
+}
+
+priv fn Game.bump_walls(mut g: Game) {
+    for i in g.close {
+        let w = g.place.walls[i]
+        let l = w.f.local(g.p.add(santa.UP.scale(0.9)))
+        if l.y.abs() > w.half.y + 0.75 { continue }
+        let qx = std.f32.clamp(l.x, -w.half.x, w.half.x)
+        let qz = std.f32.clamp(l.z, -w.half.z, w.half.z)
+        let dx = l.x - qx
+        let dz = l.z - qz
+        let d2 = dx * dx + dz * dz
+        if d2 >= R * R { continue }
+        let out = santa.ZERO
+        let deep: f32 = 0.0
+        if d2 > 0.000001 {
+            let d = std.f32.sqrt(d2)
+            out = w.f.x.scale(dx / d).add(w.f.z.scale(dz / d))
+            deep = R - d
+        } else {
+            // Inside it: the short way out.
+            let ox = w.half.x - l.x.abs()
+            let oz = w.half.z - l.z.abs()
+            if ox < oz { out = w.f.x.scale(if l.x < 0.0 { -1.0 } else { 1.0 }) } else { out = w.f.z.scale(if l.z < 0.0 { -1.0 } else { 1.0 }) }
+            deep = std.f32.min(ox, oz) + R
+        }
+        g.p = g.p.add(santa.v3(out.x, 0.0, out.z).scale(deep))
+        let vn = g.v.dot(out)
+        if vn < 0.0 {
+            g.v = g.v.sub(out.scale(vn))
+            if vn < -4.5 && g.mode is .Ski { g.tumble(out.scale(2.2)) }
+        }
+    }
+}
+/// Sat down in the snow. Nothing hurt but his pride.
+priv fn Game.tumble(mut g: Game, v: santa.V3) {
+    if g.shock > 0.0 { return }
+    g.shock = 1.3
+    g.v = g.v.scale(0.12).add(v)
+    g.cue(S_BUMP, 0.9, 1.0)
+    g.burst(g.p.add(santa.UP.scale(0.4)), santa.UP.scale(1.2), 34, 3.4, 0.34, santa.WHITE)
+}
+priv fn Game.hay_there(mut g: Game) {
+    if g.v.y > -1.2 { return }
+    for i in 0..g.place.hays.len() {
+        let h = g.place.hays[i]
+        let d = g.p.sub(h.p)
+        let r = santa.v3(d.x, d.y * 1.5, d.z).len()
+        if r > h.r || g.air < 0.12 { continue }
+        g.v = santa.v3(g.v.x * 0.7, std.f32.min(6.4, 2.2 - g.v.y * 0.75), g.v.z * 0.7)
+        g.air = 0.1
+        g.cue(S_HAY, 0.8, 0.9 + 0.2 * g.rnd())
+        g.burst(g.p, santa.UP.scale(1.5), 26, 2.8, 0.09, santa.v3(0.95, 0.66, 0.24))
+        g.joy(J_HAY)
+        return
+    }
+}
+
+// ---- things to do ----------------------------------------------------------
+
+priv fn Game.offers(mut g: Game) {
+    g.offer = O_NONE
+    if g.mode is .Sit {
+        g.offer = O_SIP
+        return
+    }
+    if g.mode is .Lift {
+        g.offer = O_TOP
+        return
+    }
+    let low = santa.v3(LOW.x - g.p.x, 0.0, LOW.z - g.p.z).len()
+    if low < 6.5 { g.offer = O_LIFT }
+    let s = g.place.sofa.p.sub(g.p)
+    if s.len() < 1.9 { g.offer = O_SIT }
+    if g.mug <= 0.0 && g.offer == O_NONE {
+        for c in g.place.cups {
+            let d = c.p.sub(g.p)
+            if santa.v3(d.x, 0.0, d.z).len() < 1.25 && d.y > 0.0 && d.y < 1.7 {
+                g.offer = O_COFFEE
+                g.near_cup = c.p
+            }
+        }
+    }
+}
+priv fn Game.act(mut g: Game) {
+    match g.offer {
+        O_LIFT => {
+            g.mode = .Lift
+            g.ride = 0.0
+            g.gaze = 0.0
+            g.nod = 0.0
+            g.cue(S_CLICK, 0.7, 0.8)
+        }
+        O_SIT => {
+            g.mode = .Sit
+            g.gaze = 0.0
+            g.nod = 0.0
+            g.mug = 100000.0
+            g.sat = 0.0
+            g.stride = 0.0
+            g.cue(S_HAY, 0.3, 0.6)
+        }
+        O_COFFEE => {
+            g.mug = 26.0
+            g.drink()
+        }
+        O_SIP => g.drink()
+        O_TOP => g.arrive()
+        _ => {}
+    }
+}
+priv fn Game.drink(mut g: Game) {
+    if g.sip > 0.0 { return }
+    g.sip = 1.7
+    g.cue(S_SIP, 0.7, 1.0)
+    g.joy(J_COFFEE)
+}
+priv fn Game.arrive(mut g: Game) {
+    g.mode = .Ski
+    g.stand(santa.v3(HIGH.x + 3.0, 0.0, HIGH.z + 3.0), 0.9)
+    g.joy(J_LIFT)
+}
+/// Up in a chair, facing the mountain: turn your head for the valley.
+priv fn Game.hauled(mut g: Game, dt: f32) {
+    g.ride += dt * 9.0 / 425.0
+    g.p = g.seat(g.ride, -2.0).p.sub(santa.UP.scale(0.55))
+    g.yaw = std.f32.atan2(HIGH.x - LOW.x, HIGH.z - LOW.z)
+    g.v = santa.ZERO
+    if g.ride > 0.995 { g.arrive() }
+}
+/// Where the seat of a chair is, `k` of the way up on the side `x` of the cable.
+pub fn Game.seat(g: Game, k: f32, x: f32) -> santa.Frame {
+    let n = g.place.cable.len() - 1
+    let at = santa.clamp01(k) * n.to_f32()
+    let i = std.num.min(at.to_u64(), n - 1)
+    let q = g.place.cable[i].mix(g.place.cable[i + 1], at - i.to_f32())
+    let f = santa.Frame.at(q, std.f32.atan2(HIGH.x - LOW.x, HIGH.z - LOW.z))
+    f.moved(santa.v3(x, -2.65, 0.0))
+}
+
+priv fn Game.pleasures(mut g: Game, dt: f32) {
+    if g.mode is .Sit && (g.want.push.abs() > 0.4 || (g.want.leap && !g.was_leap)) && g.sat > 0.6 {
+        g.mode = .Foot
+        g.mug = 0.0
+        g.stand(g.place.sofa.world(santa.v3(1.75, 0.0, 0.4)), g.yaw)
+        g.p.y = g.ground(g.p.x, g.p.z, g.place.sofa.p.y + 0.3)
+    }
+    if g.mode is .Lift && g.want.leap && !g.was_leap && g.ride > 0.01 { g.arrive() }
+    if g.mode is .Sit {
+        g.sat += dt
+        if g.sat > 9.0 { g.joy(J_BOUT) }
+    }
+    if g.mode is .Ski && g.p.z > RUN && g.p.z < 480.0 && g.oldest > 100 { g.joy(J_PISTE) }
+    if g.p.z > 484.0 && g.p.z < 492.0 && g.p.x > 6.0 && g.p.x < 24.0 { g.joy(J_BRIDGE) }
+    for i in 0..g.place.gates.len() {
+        let q = g.place.gates[i]
+        if g.passed[i] || (g.p.z - q.p.z).abs() > 1.0 || (g.p.x - q.p.x).abs() > q.half { continue }
+        g.passed[i] = true
+        g.gates += 1
+        g.cue(S_GATE, 0.6, 1.0 + 0.06 * g.gates.to_f32())
+        if g.gates >= SLALOM { g.joy(J_GATES) }
+    }
+    let hot = false
+    for q in g.place.fires { if q.sub(g.p).len() < 2.9 { hot = true } }
+    g.warm = if hot { g.warm + dt } else { 0.0 }
+    if g.warm > 1.6 { g.joy(J_FIRE) }
+}
+
+// ---- everybody else --------------------------------------------------------
+
+priv fn Game.crowd(mut g: Game, dt: f32) {
+    let here = g.p
+    let on = g.mode is .Ski || g.mode is .Foot
+    for i in 0..g.skiers.len() {
+        let a = g.skiers[i]
+        a.shock = std.f32.max(0.0, a.shock - dt)
+        let go = if a.shock > 0.0 { 0.0 } else { a.pace * (0.75 + 0.45 * smooth(20.0, 120.0, a.p.z)) * (1.0 - 0.92 * smooth(RUN - 24.0, RUN + 6.0, a.p.z)) }
+        a.speed += (go - a.speed) * santa.ease(1.4, dt)
+        a.wave += dt * a.speed * 0.115
+        let z = a.p.z + a.speed * dt * (1.0 - 0.25 * std.f32.cos(a.wave).abs())
+        // At the bottom they go round again, when nobody is looking.
+        if z > RUN - 1.0 {
+            z = if santa.v3(here.x - a.p.x, 0.0, here.z - a.p.z).len() > 60.0 && here.z > 70.0 { 10.0 } else { RUN - 1.0 }
+        }
+        let away = a.p.sub(here)
+        let near = santa.v3(away.x, 0.0, away.z).len()
+        let side: f32 = if away.x + 0.01 > 0.0 { 1.0 } else { -1.0 }
+        let shy: f32 = if on && near < 7.0 && away.y.abs() < 4.0 { side * (7.0 - near) * 0.55 } else { 0.0 }
+        a.dodge += (shy - a.dodge) * santa.ease(2.2, dt)
+        let x = piste(z) + std.f32.clamp(a.swing * std.f32.sin(a.wave) + a.dodge, -12.5, 12.5)
+        let dx = x - a.p.x
+        let dz = z - a.p.z
+        let yaw = if a.speed > 0.4 && dz.abs() < 5.0 { std.f32.atan2(dx, std.f32.max(dz, 0.001)) } else { a.yaw }
+        a.lean += (std.f32.clamp((yaw - a.yaw) / std.f32.max(dt, 0.004) * 0.5, -1.0, 1.0) - a.lean) * santa.ease(3.0, dt)
+        a.yaw += (yaw - a.yaw) * santa.ease(9.0, dt)
+        let y = g.tread(x, z)
+        a.p = santa.v3(x, if (a.p.y - y).abs() > 6.0 { y } else { std.f32.max(y, a.p.y - 7.0 * dt) }, z)
+        if on && near < 0.85 && away.y.abs() < 1.6 && a.shock <= 0.0 && g.shock <= 0.0 {
+            a.shock = 1.4
+            g.cue(S_BUMP, 0.6, 1.25)
+            g.burst(a.p.add(santa.UP.scale(0.4)), santa.UP, 14, 2.4, 0.28, santa.WHITE)
+            g.v = g.v.scale(0.45).add(santa.v3(-side * 1.8, 0.8, 0.0))
+        }
+        if a.lean.abs() > 0.55 && near < 60.0 && a.speed > 5.0 && g.rnd() < 0.25 { g.puff(a.p, santa.v3(-a.lean * 1.4, 0.9, a.speed * 0.3), 0.22, 0.6, santa.WHITE) }
+        g.skiers[i] = a
+    }
+    for i in 0..g.walkers.len() {
+        let a = g.walkers[i]
+        let way = WAYS[a.way]
+        let total: f32 = 0.0
+        for k in 0u64..5 { total += santa.v3(way[k + 1].0 - way[k].0, 0.0, way[k + 1].1 - way[k].1).len() }
+        let d = here.sub(a.p)
+        // They stop for a word when he comes close.
+        let meet = on && d.len() < 2.6
+        if meet { a.rest = 1.0 }
+        a.rest = std.f32.max(0.0, a.rest - dt)
+        let go: f32 = if a.rest > 0.0 { 0.0 } else { a.pace }
+        a.s += (if a.back { -go } else { go }) * dt
+        if a.s >= total {
+            a.back = true
+            a.rest = 3.0
+            a.s = total
+        }
+        if a.s <= 0.0 {
+            a.back = false
+            a.rest = 3.0
+            a.s = 0.0
+        }
+        a.phase += go * dt * 4.2
+        let left = a.s
+        let k: u64 = 0
+        let u: f32 = 0.0
+        while k < 5 {
+            let len = santa.v3(way[k + 1].0 - way[k].0, 0.0, way[k + 1].1 - way[k].1).len()
+            if left <= len || k == 4 {
+                u = santa.clamp01(left / len)
+                break
+            }
+            left -= len
+            k += 1
+        }
+        let x = santa.mixf(way[k].0, way[k + 1].0, u) + 0.7 * std.f32.sin(a.coat.to_f32() * 2.3)
+        let z = santa.mixf(way[k].1, way[k + 1].1, u)
+        let sign: f32 = if a.back { -1.0 } else { 1.0 }
+        let yaw = if meet { std.f32.atan2(d.x, d.z) } else { std.f32.atan2((way[k + 1].0 - way[k].0) * sign, (way[k + 1].1 - way[k].1) * sign) }
+        a.yaw += wrap(yaw - a.yaw) * santa.ease(5.0, dt)
+        a.p = santa.v3(x, g.tread(x, z), z)
+        g.walkers[i] = a
+    }
+}
+priv fn wrap(a: f32) -> f32 { std.f32.atan2(std.f32.sin(a), std.f32.cos(a)) }
+
+/// Down the middle, for the tests.
+priv fn Game.self_steer(mut g: Game) {
+    let z = g.p.z + 14.0
+    let to = std.f32.atan2(piste(z) - g.p.x, 14.0)
+    g.want = Hands { turn: std.f32.clamp(wrap(to - g.yaw) * 3.0, -1.0, 1.0), push: if g.v.len() < 5.0 { 1.0 } else if g.v.len() > 17.0 { -0.5 } else { 0.0 }, leap: false }
+}
+
+// ---- eyes and ears ---------------------------------------------------------
+
+priv fn Game.camera(mut g: Game, dt: f32) {
+    g.calm = std.f32.max(0.0, g.calm - dt)
+    if !g.going {
+        // Behind the title: the village from the hill, and the sun going down.
+        let a = g.t * 0.05
+        g.eye = santa.v3(-9.0 + 14.0 * std.f32.sin(a), 21.0 + 3.0 * std.f32.sin(a * 1.7), 470.0 + 8.0 * std.f32.cos(a))
+        g.look = santa.v3(30.0, 7.5, 570.0)
+        return
+    }
+    if g.calm <= 0.0 && !(g.mode is .Sit) && g.v.len() > 1.0 {
+        g.gaze += (0.0 - g.gaze) * santa.ease(2.0, dt)
+        g.nod += (0.0 - g.nod) * santa.ease(1.2, dt)
+    }
+    if g.mode is .Sit {
+        let f = g.place.sofa
+        let eye = f.world(santa.v3(0.0, 1.16, 0.12))
+        let to = g.place.screen.p.sub(eye)
+        let yaw = std.f32.atan2(to.x, to.z) + g.gaze
+        let up = std.f32.atan2(to.y, santa.v3(to.x, 0.0, to.z).len()) - 0.03 + g.nod
+        g.eye = g.eye.mix(eye, santa.ease(7.0, dt))
+        g.look = g.eye.add(santa.v3(std.f32.sin(yaw) * std.f32.cos(up), std.f32.sin(up), std.f32.cos(yaw) * std.f32.cos(up)))
+        return
+    }
+    if g.mode is .Lift {
+        let f = santa.Frame.at(g.p, g.yaw + g.gaze)
+        // Beside the cable, not under it.
+        let eye = g.p.add(f.z.scale(-4.6)).add(f.x.scale(2.6)).add(santa.v3(0.0, 1.5 - 2.0 * g.nod, 0.0))
+        g.eye = g.eye.mix(santa.v3(eye.x, std.f32.max(eye.y, g.land.height(eye.x, eye.z) + 1.0), eye.z), santa.ease(4.5, dt))
+        g.look = g.look.mix(g.p.add(f.z.scale(3.0)).add(santa.UP.scale(1.0 + 1.5 * g.nod)), santa.ease(8.0, dt))
+        return
+    }
+    let run = santa.v3(g.v.x, 0.0, g.v.z)
+    let ski = g.mode is .Ski
+    let fast = santa.clamp01(run.len() / 18.0)
+    let way = santa.Frame.at(santa.ZERO, g.yaw).z
+    if ski && run.len() > 2.0 { way = way.mix(run.unit(way), 0.55).unit(way) }
+    let turned = santa.Frame.at(santa.ZERO, std.f32.atan2(way.x, way.z) + g.gaze)
+    let head = g.p.add(santa.UP.scale(1.45))
+    let far = if ski { 5.0 + 2.2 * fast } else { 4.0 }
+    let drop = g.p.y - g.land.height(g.p.x - turned.z.x * 6.0, g.p.z - turned.z.z * 6.0)
+    let back = turned.z.scale(-far).add(santa.UP.scale(1.25 - std.f32.clamp(drop, -4.0, 2.0) * 0.55 - 2.6 * g.nod))
+    // Nothing solid between him and the lens.
+    let k: f32 = 1.0
+    for i in 1u32..=12 {
+        let q = head.add(back.scale(i.to_f32() / 12.0))
+        if g.solid(q) {
+            k = (i.to_f32() - 1.4) / 12.0
+            break
+        }
+    }
+    let eye = head.add(back.scale(std.f32.max(k, 0.12)))
+    eye.y = std.f32.max(eye.y, g.land.height(eye.x, eye.z) + 0.9)
+    let look = head.add(turned.z.scale(5.0)).add(santa.UP.scale(std.f32.clamp(g.v.y * 0.10, -0.9, 0.3) + if ski { -0.35 } else { 0.0 } + 5.0 * g.nod))
+    // Indoors the picture is what he sees.
+    let mine = g.p.add(santa.UP.scale(1.62 + 0.03 * g.stride * std.f32.sin(g.phase * 2.0)))
+    let view = santa.v3(std.f32.sin(g.yaw) * std.f32.cos(g.nod), std.f32.sin(g.nod - 0.10), std.f32.cos(g.yaw) * std.f32.cos(g.nod))
+    let w = smooth(0.15, 0.85, g.inside)
+    let to = eye.mix(mine, w)
+    let gap = g.eye.sub(to).len()
+    let quick = if gap > 60.0 { 1.4 } else { santa.mixf(if ski { 9.0 } else { 8.0 }, 30.0, w) }
+    g.eye = g.eye.mix(to, santa.ease(quick, dt))
+    g.look = g.look.mix(look.mix(mine.add(view.scale(4.0)), w), santa.ease(if gap > 60.0 { 1.4 } else { santa.mixf(11.0, 30.0, w) }, dt))
+}
+priv fn Game.solid(g: Game, q: santa.V3) -> bool {
+    for i in g.close {
+        let w = g.place.walls[i]
+        // Trunks and posts may pass before the lens.
+        if w.half.x < 0.3 && w.half.z < 0.3 { continue }
+        let l = w.f.local(q)
+        if l.x.abs() < w.half.x + 0.15 && l.y.abs() < w.half.y + 0.15 && l.z.abs() < w.half.z + 0.15 { return true }
+    }
+    false
+}
+
+/// How loud each loop is, and from which side.
+priv fn Game.listen(mut g: Game, dt: f32) {
+    let ear = if g.going { g.p.add(santa.UP) } else { g.eye }
+    let in_ = 1.0 - 0.72 * g.inside
+    let goal: [f32; 6] = [0.0; 6]
+    let from: [santa.V3; 6] = [ear; 6]
+    let b = if g.going { g.wet } else { g.land.bank(ear.x, ear.z) }
+    let far = std.f32.max(ear.sub(b.at).len() - b.half * 0.6, 0.0)
+    goal[0] = 0.95 / (1.0 + far * far / 330.0) * in_
+    from[0] = b.at
+    let run = g.v.len()
+    goal[1] = (0.10 + 0.10 * smooth(20.0, 110.0, ear.y) + 0.55 * santa.clamp01((run - 5.0) / 14.0) + if g.mode is .Lift { 0.12f32 } else { 0.0 }) * (1.0 - 0.9 * g.inside)
+    let near: f32 = 1.0e9
+    for q in g.place.fires {
+        let d = q.sub(ear).len()
+        if d < near {
+            near = d
+            from[2] = q
+        }
+    }
+    goal[2] = 0.85 / (1.0 + near * near / 7.0) * smooth(0.0, 0.8, if near < 9.0 { 0.25 + g.inside } else { 0.0 })
+    let tv = g.place.screen.p.sub(ear).len()
+    from[3] = g.place.screen.p
+    let t = std.f32.rem_euclid(g.t, BOUT)
+    let roar: f32 = 0.45
+    for s in SLAMS { if t > s && t < s + 3.0 { roar = 1.0 } }
+    if t > 30.7 { roar = 0.95 }
+    let hear = 1.0 / (1.0 + tv * tv / 16.0) * if g.inside > 0.4 { 1.0f32 } else { 0.18 }
+    goal[3] = roar * hear * 0.75
+    if tv < 14.0 {
+        let was = std.f32.rem_euclid(g.t - dt, BOUT)
+        for s in SLAMS { if was < s && t >= s { g.cue(S_SLAM, hear, 1.0) } }
+        for s in COUNTS { if was < s && t >= s { g.cue(S_SLAP, hear * 0.7, 1.0) } }
+        for s in GONGS { if was < s && t >= s { g.cue(S_GONG, hear * 0.8, 1.0) } }
+        if g.mode is .Sit { for s in SLAMS { if was < s && t >= s { g.joy(J_BOUT) } } }
+    }
+    if g.mode is .Ski && g.air < 0.1 { goal[4] = santa.clamp01(run / 15.0) * (0.22 + 0.6 * std.f32.max(g.skid, g.brake)) }
+    near = 1.0e9
+    for c in g.place.cups {
+        let d = c.p.sub(ear).len()
+        if d < near {
+            near = d
+            from[5] = c.p
+        }
+    }
+    goal[5] = 0.75 / (1.0 + near * near / 2.2) * if near < 8.0 { 1.0f32 } else { 0.0 }
+    let right = g.look.sub(g.eye).cross(santa.UP).unit(santa.v3(1.0, 0.0, 0.0))
+    for i in 0u64..6 {
+        g.loops[i] += (goal[i] - g.loops[i]) * santa.ease(6.0, dt)
+        let d = from[i].sub(ear)
+        g.pans[i] = d.unit(santa.ZERO).dot(right) * 0.7 * santa.clamp01(d.len() / 4.0)
+    }
+    // The church tells the hour, roughly.
+    g.toll -= dt
+    if g.toll < 0.0 {
+        g.toll = 52.0
+        let d = g.place.bell.sub(ear).len()
+        for i in 0u32..1 { g.cue(S_CHURCH, 0.55 / (1.0 + d * d / 24000.0) * in_, 1.0) }
+    }
+}

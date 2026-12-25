@@ -1,0 +1,137 @@
+/// People: one body for everybody, posed by a few numbers, and dressed.
+namespace valley
+
+/// What a body is doing. All zero stands at ease.
+@derive(Copy)
+pub struct Act {
+    /// How far the hips drop, in metres.
+    pub crouch: f32 = 0.0
+    /// How far the back bends forward, in radians.
+    pub lean: f32 = 0.0
+    /// Hands in front, and hands in the air, 0 to 1.
+    pub reach: f32 = 0.0
+    pub lift: f32 = 0.0
+    pub stride: f32 = 0.0
+    pub phase: f32 = 0.0
+    pub sit: f32 = 0.0
+}
+
+/// The eleven points `santa.draw_santa` dresses: hips, chest, head, then elbow and hand, knee and foot, left first.
+pub fn pose(f: santa.Frame, a: Act) -> Vec<santa.V3> {
+    let bob = 0.035 * a.stride * std.f32.sin(a.phase * 2.0).abs()
+    let up = santa.v3(0.0, std.f32.cos(a.lean), std.f32.sin(a.lean))
+    let hips = santa.v3(0.0, 0.92 - a.crouch - 0.42 * a.sit + bob, -0.45 * a.crouch - 0.10 * a.sit)
+    let chest = hips.add(up.scale(0.50))
+    let head = chest.add(up.mix(santa.UP, 0.6).unit(santa.UP).scale(0.50)).add(santa.v3(0.0, 0.0, 0.03))
+    let out: Vec<santa.V3> = [f.world(hips), f.world(chest), f.world(head)]
+    let s = std.f32.sin(a.phase) * a.stride
+    let c = std.f32.cos(a.phase) * a.stride
+    for k in [1.0f32, -1.0] {
+        let root = chest.add(santa.v3(k * 0.30, 0.10, 0.0))
+        let down = root.add(santa.v3(k * 0.16, -0.60, 0.10 - k * 0.34 * s))
+        let fore = root.add(santa.v3(-k * 0.08, -0.06, 0.60))
+        let high = root.add(santa.v3(k * 0.14, 0.72, 0.10))
+        let hand = down.add(fore.sub(down).scale(a.reach)).add(high.sub(down).scale(a.lift))
+        out.push(f.world(root.mix(hand, 0.5).add(santa.v3(k * 0.13, -0.07, -0.05))))
+        out.push(f.world(hand))
+    }
+    for k in [1.0f32, -1.0] {
+        let foot = santa.v3(k * 0.17, 0.08 + 0.20 * std.f32.max(0.0, k * c) * (1.0 - a.sit), k * 0.40 * s + 0.44 * a.sit)
+        let hip = hips.add(santa.v3(k * 0.17, 0.0, 0.0))
+        let knee = hip.mix(foot, 0.5).add(santa.v3(k * 0.03, 0.27 * a.sit, 0.06 + 0.55 * a.crouch + 0.24 * a.sit + 0.10 * a.stride))
+        out.push(f.world(knee))
+        out.push(f.world(foot))
+    }
+    move out
+}
+/// The same body for somebody smaller.
+pub fn shrink(p: Vec<santa.V3>, at: santa.V3, k: f32) -> Vec<santa.V3> {
+    let out: Vec<santa.V3> = []
+    for q in p { out.push(at.add(q.sub(at).scale(k))) }
+    move out
+}
+
+@derive(Copy)
+pub struct Look {
+    pub coat: santa.V3
+    pub arms: santa.V3
+    pub legs: santa.V3
+    pub feet: santa.V3
+    pub hat: santa.V3
+    pub skin: santa.V3
+    /// 0 a knitted hat and a scarf, 1 a wrestler's mask, 2 fur all over, 3 bare-headed.
+    pub head: u32
+}
+priv const SKIN: santa.V3 = santa.V3 { x: 0.86, y: 0.54, z: 0.41 }
+priv const NAVY: santa.V3 = santa.V3 { x: 0.04, y: 0.06, z: 0.13 }
+priv const COATS: [(santa.V3, santa.V3); 8] = [
+    (santa.V3 { x: 0.05, y: 0.42, z: 0.55 }, santa.V3 { x: 0.90, y: 0.55, z: 0.08 }), (santa.V3 { x: 0.85, y: 0.40, z: 0.04 }, santa.V3 { x: 0.08, y: 0.22, z: 0.52 })
+    (santa.V3 { x: 0.62, y: 0.06, z: 0.30 }, santa.V3 { x: 0.92, y: 0.90, z: 0.86 }), (santa.V3 { x: 0.12, y: 0.42, z: 0.14 }, santa.V3 { x: 0.72, y: 0.07, z: 0.06 })
+    (santa.V3 { x: 0.90, y: 0.72, z: 0.12 }, santa.V3 { x: 0.10, y: 0.34, z: 0.30 }), (santa.V3 { x: 0.88, y: 0.84, z: 0.78 }, santa.V3 { x: 0.30, y: 0.14, z: 0.08 })
+    (santa.V3 { x: 0.16, y: 0.18, z: 0.60 }, santa.V3 { x: 0.90, y: 0.20, z: 0.12 }), (santa.V3 { x: 0.42, y: 0.22, z: 0.12 }, santa.V3 { x: 0.12, y: 0.42, z: 0.40 })
+]
+pub fn dressed(i: u64) -> Look {
+    let c = COATS[i % 8]
+    Look { coat: c.0, arms: c.0, legs: NAVY, feet: DARK, hat: c.1, skin: SKIN, head: 0 }
+}
+pub const YETI: Look = Look { coat: santa.V3 { x: 0.82, y: 0.88, z: 0.96 }, arms: santa.V3 { x: 0.82, y: 0.88, z: 0.96 }, legs: santa.V3 { x: 0.76, y: 0.82, z: 0.92 }, feet: santa.V3 { x: 0.24, y: 0.40, z: 0.62 }, hat: santa.V3 { x: 0.16, y: 0.36, z: 0.80 }, skin: santa.V3 { x: 0.30, y: 0.46, z: 0.66 }, head: 2 }
+pub const COMET: Look = Look { coat: santa.V3 { x: 0.82, y: 0.50, z: 0.37 }, arms: santa.V3 { x: 0.82, y: 0.50, z: 0.37 }, legs: santa.V3 { x: 0.72, y: 0.03, z: 0.04 }, feet: santa.V3 { x: 0.95, y: 0.62, z: 0.12 }, hat: santa.V3 { x: 0.78, y: 0.03, z: 0.05 }, skin: santa.V3 { x: 0.95, y: 0.62, z: 0.12 }, head: 1 }
+pub const REFEREE: Look = Look { coat: santa.V3 { x: 0.88, y: 0.88, z: 0.88 }, arms: santa.V3 { x: 0.04, y: 0.04, z: 0.05 }, legs: santa.V3 { x: 0.03, y: 0.03, z: 0.04 }, feet: santa.V3 { x: 0.02, y: 0.02, z: 0.02 }, hat: santa.V3 { x: 0.20, y: 0.10, z: 0.05 }, skin: santa.V3 { x: 0.86, y: 0.54, z: 0.41 }, head: 3 }
+
+/// `k` is their size: limbs are as thick as they are long.
+pub fn draw_folk(mut b: santa.Batch, p: Vec<santa.V3>, face: santa.V3, w: Look, k: f32) {
+    let spine = p[1].sub(p[0]).unit(santa.UP)
+    let hip = santa.Frame.along(p[0], spine, face)
+    let chest = santa.Frame.along(p[1], spine, face)
+    let bulk: f32 = if w.head == 1 || w.head == 2 { k * 1.18 } else { k }
+    b.ball(hip, santa.v3(0.0, 0.06 * k, 0.0), santa.v3(0.23, 0.24, 0.19).scale(bulk), santa.M_FUR, if w.head == 1 { w.legs } else { w.coat })
+    b.ball(chest, santa.v3(0.0, -0.06 * k, 0.0), santa.v3(0.27, 0.34, 0.20).scale(bulk), santa.M_FUR, w.coat)
+    let h = santa.Frame.along(p[2], p[2].sub(p[1]), face)
+    b.ball(h, santa.ZERO, santa.v3(0.165, 0.19, 0.175).scale(k), santa.M_PLAIN, w.skin)
+    b.ball(h, santa.v3(0.0, -0.03, 0.17).scale(k), santa.v3(0.03, 0.035, 0.04).scale(k), santa.M_PLAIN, if w.head == 2 { DARK } else { santa.v3(0.80, 0.34, 0.26) })
+    for s in [-1.0f32, 1.0] { b.ball(h, santa.v3(s * 0.062, 0.03, 0.152).scale(k), santa.v3(0.020, 0.028, 0.02).scale(k), santa.M_PLAIN, DARK) }
+    if w.head == 0 {
+        b.ball(h, santa.v3(0.0, 0.075, -0.012).scale(k), santa.v3(0.182, 0.165, 0.19).scale(k), santa.M_FUR, w.hat)
+        b.put(santa.RING, h.moved(santa.v3(0.0, 0.085, 0.0).scale(k)).pitch(1.5707964), santa.v3(0.195, 0.20, 0.13).scale(k), 0.0, santa.M_FUR, w.hat.scale(1.25))
+        b.ball(h, santa.v3(0.0, 0.265, -0.02).scale(k), santa.v3(0.065, 0.065, 0.065).scale(k), santa.M_SNOW, santa.WHITE)
+        b.put(santa.RING, chest.moved(santa.v3(0.0, 0.26, 0.01).scale(k)).pitch(1.5707964), santa.v3(0.17, 0.17, 0.26).scale(k), 0.0, santa.M_FUR, w.hat)
+        b.limb(chest.world(santa.v3(0.10, 0.24, 0.17).scale(k)), chest.world(santa.v3(0.13, -0.08, 0.22).scale(k)), 0.045 * k, santa.M_FUR, w.hat)
+    } else if w.head == 1 {
+        b.ball(h, santa.v3(0.0, 0.02, -0.02).scale(k), santa.v3(0.178, 0.195, 0.178).scale(k), santa.M_PLAIN, w.hat)
+        for s in [-1.0f32, 1.0] { b.put(santa.CONE, h.moved(santa.v3(s * 0.13, 0.20, 0.0).scale(k)).roll(-s * 0.5), santa.v3(0.04, 0.10, 0.04).scale(k), 0.0, santa.M_GOLD, santa.GOLD) }
+        b.put(santa.DRUM, hip.moved(santa.v3(0.0, 0.20, 0.0).scale(k)), santa.v3(0.27, 0.045, 0.23).scale(k), 0.0, santa.M_GOLD, santa.GOLD)
+    } else if w.head == 2 {
+        b.ball(h, santa.v3(0.0, 0.06, -0.04).scale(k), santa.v3(0.23, 0.24, 0.20).scale(k), santa.M_FUR, w.coat)
+        b.ball(h, santa.v3(0.0, -0.15, 0.08).scale(k), santa.v3(0.17, 0.13, 0.13).scale(k), santa.M_FUR, w.coat)
+        for s in [-1.0f32, 1.0] { b.put(santa.CONE, h.moved(santa.v3(s * 0.20, 0.22, 0.0).scale(k)).roll(-s * 0.8), santa.v3(0.045, 0.12, 0.045).scale(k), 0.0, santa.M_PLAIN, santa.v3(0.75, 0.70, 0.58)) }
+        b.put(santa.DRUM, hip.moved(santa.v3(0.0, 0.12, 0.0).scale(k)), santa.v3(0.29, 0.10, 0.25).scale(k), 0.0, santa.M_PLAIN, w.hat)
+    } else {
+        b.ball(h, santa.v3(0.0, 0.06, -0.03).scale(k), santa.v3(0.175, 0.16, 0.175).scale(k), santa.M_FUR, w.hat)
+    }
+    for q in [(3u64, 0.24f32), (5, -0.24)] {
+        b.limb(chest.world(santa.v3(q.1, 0.13, 0.0).scale(k)), p[q.0], 0.075 * bulk, santa.M_FUR, w.arms)
+        b.limb(p[q.0], p[q.0 + 1], 0.066 * bulk, santa.M_FUR, w.arms)
+        b.put(santa.BALL, santa.Frame.along(p[q.0 + 1], santa.UP, face), santa.v3(0.08, 0.08, 0.08).scale(bulk), 0.0, santa.M_FUR, if w.head == 0 { w.hat } else { w.skin })
+    }
+    for q in [(7u64, 0.11f32), (9, -0.11)] {
+        b.limb(hip.world(santa.v3(q.1, -0.06, 0.0).scale(k)), p[q.0], 0.095 * bulk, santa.M_FUR, w.legs)
+        b.limb(p[q.0], p[q.0 + 1], 0.08 * bulk, santa.M_FUR, w.legs)
+        b.put(santa.BALL, santa.Frame.along(p[q.0 + 1], santa.UP, face).moved(santa.v3(0.0, 0.0, 0.06).scale(k)), santa.v3(0.085, 0.085, 0.16).scale(k), 0.0, santa.M_PLAIN, w.feet)
+    }
+}
+
+/// Skis under both feet and a pole in each hand. `f` is the snow they stand on.
+pub fn draw_skis(mut b: santa.Batch, f: santa.Frame, p: Vec<santa.V3>, hue: santa.V3, k: f32, plant: f32) {
+    for i in [8u64, 10] {
+        let l = f.local(p[i])
+        let g = f.moved(santa.v3(l.x, 0.025, l.z + 0.10 * k))
+        b.put(santa.BOX, g, santa.v3(0.055, 0.014, 0.86).scale(k), 0.01, santa.M_PLAIN, hue)
+        b.put(santa.BOX, g.moved(santa.v3(0.0, 0.055, 0.98).scale(k)).pitch(0.45), santa.v3(0.052, 0.012, 0.15).scale(k), 0.01, santa.M_PLAIN, hue)
+        b.put(santa.BOX, g.moved(santa.v3(0.0, 0.05, 0.0).scale(k)), santa.v3(0.05, 0.035, 0.17).scale(k), 0.02, santa.M_PLAIN, DARK)
+    }
+    for i in [4u64, 6] {
+        let tip = p[i].add(f.z.scale(-0.75 * k * (1.0 - plant))).add(f.y.scale(-(0.42 + 0.45 * plant) * k))
+        b.limb(p[i].add(p[i].sub(tip).scale(0.10)), tip, 0.014 * k, santa.M_PLAIN, santa.v3(0.55, 0.56, 0.60))
+        b.put(santa.DRUM, santa.Frame.along(p[i].mix(tip, 0.90), p[i].sub(tip), f.x), santa.v3(0.055, 0.006, 0.055).scale(k), 0.0, santa.M_PLAIN, DARK)
+    }
+}

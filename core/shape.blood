@@ -9,11 +9,11 @@ pub struct Mesh {
     pub idx: Vec<u32>
 }
 
-priv fn Mesh.dot(mut m: Mesh, c: V3, n: V3) {
+pub fn Mesh.dot(mut m: Mesh, c: V3, n: V3) {
     for x in [c.x, c.y, c.z, n.x, n.y, n.z] { m.verts.push(x) }
 }
 /// Two triangles for every cell of a `w` by `h` grid whose first vertex is `from`.
-priv fn Mesh.grid(mut m: Mesh, from: u32, w: u32, h: u32) {
+pub fn Mesh.grid(mut m: Mesh, from: u32, w: u32, h: u32) {
     for j in 0..h - 1 {
         for i in 0..w - 1 {
             let a = from + j * w + i
@@ -22,7 +22,7 @@ priv fn Mesh.grid(mut m: Mesh, from: u32, w: u32, h: u32) {
     }
 }
 
-priv const TAU: f32 = 6.2831855
+pub const TAU: f32 = 6.2831855
 
 /// How many floats a row holds: place, axes, half size, bevel, colour, material.
 pub const ROW: u64 = 20
@@ -67,11 +67,11 @@ pub fn mesh(shape: u32) -> Mesh {
     move m
 }
 
-priv fn turn_face(axis: u32, u: f32, v: f32, s: f32) -> V3 {
+pub fn turn_face(axis: u32, u: f32, v: f32, s: f32) -> V3 {
     if axis == 0 { v3(s, u, v) } else if axis == 1 { v3(u, s, v) } else { v3(u, v, s) }
 }
 
-priv fn ball(mut m: Mesh, around: u32, down: u32, pill: bool) {
+pub fn ball(mut m: Mesh, around: u32, down: u32, pill: bool) {
     let rows: u32 = 0
     for j in 0..=down {
         let b = 3.1415927 * j.to_f32() / down.to_f32()
@@ -120,20 +120,22 @@ priv fn drum(mut m: Mesh, around: u32, cone: bool) {
 
 /// Rows of solids, one list per shape.
 pub struct Batch { pub rows: Vec<Vec<f32>> }
-pub fn Batch.new() -> Batch {
+pub fn Batch.new() -> Batch { Batch.of(SHAPES) }
+/// For a game that has more shapes than these six.
+pub fn Batch.of(shapes: u64) -> Batch {
     let rows: Vec<Vec<f32>> = []
-    for i in 0..SHAPES { rows.push([]) }
+    for i in 0..shapes { rows.push([]) }
     Batch { rows }
 }
-pub fn Batch.clear(mut b: Batch) { for i in 0..SHAPES { b.rows[i].clear() } }
+pub fn Batch.clear(mut b: Batch) { for i in 0..b.rows.len() { b.rows[i].clear() } }
 
 pub fn Batch.put(mut b: Batch, shape: u32, f: Frame, half: V3, bevel: f32, mat: f32, hue: V3) {
     let k = shape.to_u64()
     for x in [f.p.x, f.p.y, f.p.z, f.x.x, f.x.y, f.x.z, f.y.x, f.y.y, f.y.z, f.z.x, f.z.y, f.z.z, half.x, half.y, half.z, bevel, hue.x, hue.y, hue.z, mat] { b.rows[k].push(x) }
 }
-priv fn Batch.ball(mut b: Batch, f: Frame, l: V3, half: V3, mat: f32, hue: V3) { b.put(BALL, f.moved(l), half, 0.0, mat, hue) }
+pub fn Batch.ball(mut b: Batch, f: Frame, l: V3, half: V3, mat: f32, hue: V3) { b.put(BALL, f.moved(l), half, 0.0, mat, hue) }
 /// A rounded limb from `a` to `c`.
-priv fn Batch.limb(mut b: Batch, a: V3, c: V3, r: f32, mat: f32, hue: V3) {
+pub fn Batch.limb(mut b: Batch, a: V3, c: V3, r: f32, mat: f32, hue: V3) {
     let d = c.sub(a)
     b.put(PILL, Frame.along(a.mix(c, 0.5), d, v3(0.0, 0.0, 1.0)), v3(r, d.len() * 0.5 + r, r), r, mat, hue)
 }
@@ -339,7 +341,7 @@ pub fn Game.stains(g: Game, mut b: Batch) {
     for m in g.marks { b.put(DRUM, m.f, v3(m.wide, 0.006, m.long), 0.0, M_BLOOD, v3(0.42, 0.0, 0.005)) }
 }
 
-priv fn mul(a: Vec<f32>, b: Vec<f32>) -> Vec<f32> {
+pub fn mul(a: Vec<f32>, b: Vec<f32>) -> Vec<f32> {
     let out: Vec<f32> = []
     for c in 0u64..4 {
         for r in 0u64..4 {
@@ -350,7 +352,7 @@ priv fn mul(a: Vec<f32>, b: Vec<f32>) -> Vec<f32> {
     }
     move out
 }
-priv fn view(eye: V3, right: V3, up: V3, back: V3) -> Vec<f32> {
+pub fn view(eye: V3, right: V3, up: V3, back: V3) -> Vec<f32> {
     [right.x, up.x, back.x, 0.0, right.y, up.y, back.y, 0.0, right.z, up.z, back.z, 0.0, -right.dot(eye), -up.dot(eye), -back.dot(eye), 1.0]
 }
 

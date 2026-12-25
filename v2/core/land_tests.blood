@@ -1,0 +1,22 @@
+namespace valley
+
+test "the river only goes down, and lies below its banks" {
+    let l = Land.new([], [])
+    for i in 1..l.river.len() {
+        let b = l.river[i]
+        assert b.p.y < l.river[i - 1].p.y
+        if b.p.z < DEEP { assert l.height(b.p.x, b.p.z) < b.p.y }
+    }
+}
+
+test "the piste goes down all the way" {
+    let l = Land.new([], [])
+    let last: f32 = 1000.0
+    for i in 0u32..20 {
+        let z = 10.0 + 21.0 * i.to_f32()
+        let y = l.height(piste(z), z)
+        assert y < last
+        last = y
+    }
+    assert l.height(0.0, 0.0) - last > 100.0
+}
