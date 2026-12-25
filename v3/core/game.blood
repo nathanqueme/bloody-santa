@@ -196,13 +196,13 @@ priv fn Game.camera(mut g: Game, dt: f32) {
     }
     let me = eyes()
     let there = g.man.focus(g.tune, g.at)
-    let who = if turn(g.at, g.clock).sat > 0.5 { there.add(santa.v3(0.3, 0.32, 0.0)) } else { santa.v3(2.2, 1.6, 2.2) }
+    let who = if turn(g.at, g.clock).sat > 0.5 { there.add(santa.v3(0.20, 0.20, 0.0)) } else { santa.v3(2.2, 1.6, 2.2) }
     let from = me
     let to = santa.v3(0.75, 1.72, 2.6)
     let half: f32 = 0.47
     if g.view == GLASSES {
         to = who
-        half = 0.115
+        half = 0.088
         // He leans over for a better look.
         from = me.add(santa.v3(0.15, 0.16, 0.25))
     } else if g.view == KEYS {

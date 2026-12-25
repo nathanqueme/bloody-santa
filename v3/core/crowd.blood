@@ -98,7 +98,7 @@ pub fn draw_crowd(mut b: santa.Batch, m: Mood, eye: santa.V3, ahead: santa.V3) {
         if r == 5 && c == 12 { kind = SNOWMAN }
         if r == 4 && c == 7 { kind = GINGER }
         if r == ROWS - 1 && c == 10 { kind = YETI }
-        guest(mut b, f, m, Guest { id, kind, k: 0.95 + 0.10 * rnd(id, 3), level, low, pal: if c % 2 == 0 { -1.0 } else { 1.0 }, late: 0.75 * r.to_f32() / ROWS.to_f32() + 0.25 * rnd(id, 4) }, me)
+        guest(mut b, f, m, Guest { id, kind, k: 0.95 + 0.10 * rnd(id, 3), level, low, pal: if r == MY_ROW && c > MY_SEAT { 1.0 } else if c % 2 == 0 { -1.0 } else { 1.0 }, late: 0.75 * r.to_f32() / ROWS.to_f32() + 0.25 * rnd(id, 4) }, me)
     } }
     for t in 0..TIERS { for i in 0..TIER_SEATS {
         let id = 1000 + t * 200 + i
@@ -115,8 +115,11 @@ priv fn seen(p: santa.V3, eye: santa.V3, ahead: santa.V3) -> u32 {
     let far2 = d.dot(d)
     let along = d.dot(ahead)
     if along < -1.0 { return 9 }
-    if std.f32.sqrt(std.f32.max(0.0, far2 - along * along)) > along * 1.85 + 1.2 { return 9 }
-    if far2 < 2.9 { 0 } else if far2 < 14.5 { 1 } else if far2 < 64.0 { 2 } else { 3 }
+    let aside = ahead.cross(santa.UP).unit(santa.v3(1.0, 0.0, 0.0))
+    let front = std.f32.max(along, 0.0)
+    if d.dot(aside).abs() > front * 1.85 + 0.9 { return 9 }
+    if d.dot(aside.cross(ahead)).abs() > front * 0.92 + 1.3 { return 9 }
+    if far2 < 2.9 { 0 } else if far2 < 9.0 { 1 } else if far2 < 38.0 { 2 } else { 3 }
 }
 
 priv fn rod(mut b: santa.Batch, shape: u32, a: santa.V3, c: santa.V3, r: f32, mat: f32, hue: santa.V3) {
@@ -278,7 +281,7 @@ priv fn guest(mut b: santa.Batch, f: santa.Frame, m: Mood, who_: Guest, me: sant
     if g.level == 3 {
         blob(mut b, ball, trunk, santa.v3(0.0, q.sh * 0.42, 0.0), santa.v3(wide * 1.06, q.sh * 0.78, wide * 0.92), k, mat, suit)
         if clap > 0.05 || cheer > 0.05 { for i in 0u64..2 { rod(mut b, pill, trunk.world(santa.v3(if i == 0 { q.wide } else { -q.wide }, q.sh - 0.02, 0.03).scale(k)), hands[i], q.r * 1.1 * k, mat, sleeve) } }
-        if up > 0.05 { b.put(ball, f.moved(santa.v3(0.0, (hips.y + ground) * 0.5, hips.z)), santa.v3(wide * 0.75, (hips.y - ground) * 0.58, wide * 0.65), 0.0, mat, suit) }
+        if up > 0.05 { b.put(valley.FAR_BOX, f.moved(santa.v3(0.0, (hips.y + ground) * 0.5, hips.z)), santa.v3(wide * 0.62, (hips.y - ground) * 0.52, wide * 0.45), 0.08, mat, suit) }
         noggin(mut b, head, g, skin, hair, suit, scarf, m)
         return
     }
@@ -448,8 +451,8 @@ priv fn guest(mut b: santa.Batch, f: santa.Frame, m: Mood, who_: Guest, me: sant
 /// A scarf round a neck, with stripes, one end hanging in front and one behind.
 priv fn muffler(mut b: santa.Batch, trunk: santa.Frame, k: f32, y: f32, r: f32, hue: santa.V3, stripe: santa.V3, near: bool, r1: f32) {
     let pill = valley.FAR_PILL
+    if !near { return blob(mut b, santa.DRUM, trunk, santa.v3(0.0, y, 0.008), santa.v3(r * 1.12, 0.034, r * 1.12), k, santa.M_FUR, hue) }
     b.put(santa.RING, trunk.moved(santa.v3(0.0, y, 0.008).scale(k)).pitch(1.5708), santa.v3(r * 1.22, r * 1.22, 0.15).scale(k), 0.0, santa.M_FUR, hue)
-    if !near { return }
     let s: f32 = if r1 < 0.5 { 1.0 } else { -1.0 }
     let a = trunk.world(santa.v3(s * r * 0.45, y - 0.01, r * 1.05).scale(k))
     let c = trunk.world(santa.v3(s * r * 0.75, y - 0.19, r * 1.50 + 0.03).scale(k))
@@ -470,7 +473,7 @@ priv fn peepers(mut b: santa.Batch, h: santa.Frame, g: Guest, x: f32, y: f32, z:
     let ball = valley.FAR_BALL
     let round = if g.level == 0 { santa.BALL } else { ball }
     if g.level == 3 {
-        for s in [-1.0f32, 1.0] { blob(mut b, ball, h, santa.v3(s * x, y, z), santa.v3(r * 0.65, r * 0.90, r * 0.6), k, santa.M_PLAIN, INK) }
+        for s in [-1.0f32, 1.0] { b.put(valley.FAR_BOX, h.moved(santa.v3(s * x, y, z).scale(k)), santa.v3(r * 0.62, r * 0.86, r * 0.6).scale(k), r * 0.5 * k, santa.M_PLAIN, INK) }
         return
     }
     let blink = std.f32.rem_euclid(g.t * (0.19 + 0.09 * rnd(g.id, 42)), 1.0) < 0.030
@@ -539,7 +542,7 @@ priv fn noggin(mut b: santa.Batch, h: santa.Frame, g: Guest, skin: santa.V3, hai
     let id = g.id
     let ball = if g.level == 0 { santa.BALL } else { valley.FAR_BALL }
     let tiny = valley.FAR_BALL
-    let pill = if g.level == 0 { santa.PILL } else { valley.FAR_PILL }
+    let pill = if g.level == 0 { santa.PILL } else if g.level == 3 { valley.FAR_BOX } else { valley.FAR_PILL }
     let near = g.level < 2
     let r1 = rnd(id, 51)
     let r2 = rnd(id, 52)
@@ -590,9 +593,9 @@ priv fn noggin(mut b: santa.Batch, h: santa.Frame, g: Guest, skin: santa.V3, hai
                 if near && r1 < 0.6 { for i in 0u32..3 { b.put(tiny, h.moved(santa.v3((i.to_f32() - 1.0) * 0.035, 0.158, 0.030).scale(k)).roll((1.0 - i.to_f32()) * 0.6), santa.v3(0.018, 0.034, 0.030).scale(k), 0.0, santa.M_FUR, hair) } }
                 return
             }
-            blob(mut b, ball, h, santa.v3(0.0, -0.030, -0.045), santa.v3(0.166, 0.120, 0.128), k, santa.M_FUR, hair)
+            if g.level < 3 || hair.x < 0.5 { blob(mut b, ball, h, santa.v3(0.0, -0.030, -0.045), santa.v3(0.166, 0.120, 0.128), k, santa.M_FUR, hair) } else { b.put(valley.FAR_BOX, h.moved(santa.v3(0.0, -0.030, -0.040).scale(k)), santa.v3(0.150, 0.120, 0.120).scale(k), 0.09 * k, santa.M_FUR, hair) }
             let cap = if r3 > 0.8 { SUITS[(r1 * 11.99).to_u64()] } else { suit }
-            hat(mut b, h, g, cap, if r2 < 0.75 { DOWN } else { CREAM }, 0.180, 0.082, 0.17 + 0.05 * r1, m)
+            hat(mut b, h, g, cap, if r2 < 0.75 { DOWN } else { CREAM }, 0.176, 0.104, 0.17 + 0.05 * r1, m)
         }
         2 => {
             blob(mut b, ball, h, santa.ZERO, santa.v3(0.140, 0.136, 0.130), k, M_SKIN, skin)
@@ -616,7 +619,7 @@ priv fn noggin(mut b: santa.Batch, h: santa.Frame, g: Guest, skin: santa.V3, hai
             blob(mut b, ball, h, santa.v3(0.0, 0.022, -0.030), santa.v3(0.148, 0.140, 0.124), k, santa.M_FUR, hair)
             if near {
                 // A fringe, and for some bunches with ribbons.
-                for i in 0u32..4 { b.put(tiny, h.moved(santa.v3((i.to_f32() - 1.5) * 0.058, 0.108 - 0.008 * (i.to_f32() - 1.5).abs(), 0.078 - 0.012 * (i.to_f32() - 1.5).abs()).scale(k)).roll(if r1 < 0.5 { 0.6 } else { -0.6 }), santa.v3(0.040, 0.026, 0.030).scale(k), 0.0, santa.M_FUR, hair) }
+                if g.low || r2 > 0.90 { for i in 0u32..4 { b.put(tiny, h.moved(santa.v3((i.to_f32() - 1.5) * 0.058, 0.108 - 0.008 * (i.to_f32() - 1.5).abs(), 0.078 - 0.012 * (i.to_f32() - 1.5).abs()).scale(k)).roll(if r1 < 0.5 { 0.6 } else { -0.6 }), santa.v3(0.040, 0.026, 0.030).scale(k), 0.0, santa.M_FUR, hair) } }
                 if r1 < 0.30 {
                     for s in [-1.0f32, 1.0] {
                         for i in 0u32..3 { blob(mut b, tiny, h, santa.v3(s * (0.138 + 0.014 * i.to_f32()), -0.060 - 0.046 * i.to_f32(), -0.035), santa.v3(0.030, 0.030, 0.030), k, santa.M_FUR, hair) }
@@ -634,7 +637,7 @@ priv fn noggin(mut b: santa.Batch, h: santa.Frame, g: Guest, skin: santa.V3, hai
                 // Ear muffs.
                 b.put(santa.RING, h.moved(santa.v3(0.0, 0.015, -0.02).scale(k)), santa.v3(0.178, 0.178, 0.05).scale(k), 0.0, santa.M_GOLD, GILT)
                 for s in [-1.0f32, 1.0] { blob(mut b, ball, h, santa.v3(s * 0.150, 0.0, -0.02), santa.v3(0.034, 0.052, 0.052), k, santa.M_FUR, cap) }
-            } else { hat(mut b, h, g, cap, if r1 < 0.6 { DOWN } else { cap.mix(DOWN, 0.6) }, 0.158, 0.070, 0.20 + 0.06 * r3, m) }
+            } else { hat(mut b, h, g, cap, if r1 < 0.6 { DOWN } else { cap.mix(DOWN, 0.6) }, 0.152, 0.086, 0.20 + 0.06 * r3, m) }
         }
         3 => {
             let pale = skin.mix(DOWN, 0.62)
@@ -652,7 +655,7 @@ priv fn noggin(mut b: santa.Batch, h: santa.Frame, g: Guest, skin: santa.V3, hai
             for s in [-1.0f32, 1.0] {
                 let flick = 0.25 * smooth(0.96, 1.0, std.f32.sin(g.t * 1.3 + s))
                 let e = h.moved(santa.v3(s * 0.168, 0.062, -0.030).scale(k)).roll(-s * (1.15 + flick)).spin(-s * 0.3)
-                b.put(ball, e, santa.v3(0.042, 0.088, 0.022).scale(k), 0.0, santa.M_FUR, skin)
+                b.put(if g.level == 3 { santa.CONE } else { ball }, e, santa.v3(0.042, 0.088, 0.022).scale(k), 0.0, santa.M_FUR, skin)
                 if near { b.put(tiny, e.moved(santa.v3(0.0, -0.004, 0.012).scale(k)), santa.v3(0.026, 0.062, 0.014).scale(k), 0.0, santa.M_FUR, santa.v3(0.85, 0.42, 0.36)) }
             }
             // Antlers, smaller on the young ones.
@@ -759,7 +762,7 @@ priv fn hat(mut b: santa.Batch, h: santa.Frame, g: Guest, hue: santa.V3, trim: s
     let k = g.k
     let id = g.id
     let ball = if g.level == 0 { santa.BALL } else { valley.FAR_BALL }
-    let f = h.moved(santa.v3(0.0, y, -0.012).scale(k)).pitch(-0.16)
+    let f = h.moved(santa.v3(0.0, y, -0.012).scale(k)).pitch(0.13)
     if m.stand > 0.5 && rnd(id, 61) < 0.16 {
         // Up, round, and back on the head.
         let long = 4.0 + 3.0 * rnd(id, 62)
@@ -772,9 +775,9 @@ priv fn hat(mut b: santa.Batch, h: santa.Frame, g: Guest, hue: santa.V3, trim: s
     let side: f32 = if rnd(id, 64) < 0.5 { 1.0 } else { -1.0 }
     let flop = rnd(id, 65)
     let swing = 0.12 * std.f32.sin(g.t * 1.9) * (0.4 + m.music + g.cheer)
-    if g.level == 3 { b.put(santa.DRUM, f, santa.v3(r * 1.04, 0.032, r * 1.02).scale(k), 0.0, santa.M_FUR, trim) } else { b.put(santa.RING, f.pitch(1.5708), santa.v3(r * 1.10, r * 1.06, 0.155).scale(k), 0.0, santa.M_FUR, trim) }
+    if g.level > 1 { b.put(santa.DRUM, f, santa.v3(r * 1.06, 0.034, r * 1.04).scale(k), 0.0, santa.M_FUR, trim) } else { b.put(santa.RING, f.pitch(1.5708), santa.v3(r * 1.10, r * 1.06, 0.155).scale(k), 0.0, santa.M_FUR, trim) }
     // It goes up, thinks better of it, and hangs over.
-    b.put(santa.CONE, f.moved(santa.v3(0.0, tall * 0.62, -0.010).scale(k)).pitch(-0.12), santa.v3(r * 0.96, tall * 0.68, r * 0.95).scale(k), 0.0, santa.M_FUR, hue)
+    b.put(santa.CONE, f.moved(santa.v3(0.0, tall * 0.62, -0.012).scale(k)).pitch(0.08), santa.v3(r * 0.93, tall * 0.66, r * 0.92).scale(k), 0.0, santa.M_FUR, hue)
     let a = f.world(santa.v3(side * 0.012, tall * 0.88, -0.030).scale(k))
     let straight = g.kind == ELF && flop < 0.45
     let c = if straight { f.world(santa.v3(side * 0.01, tall * 1.40, -0.055).scale(k)) } else { f.world(santa.v3(side * (0.10 + 0.05 * flop) + swing * 0.3, tall * (1.12 - 0.30 * flop), -0.075 - 0.05 * flop).scale(k)) }
@@ -783,12 +786,12 @@ priv fn hat(mut b: santa.Batch, h: santa.Frame, g: Guest, hue: santa.V3, trim: s
     if g.level < 2 && !straight { rod(mut b, valley.FAR_PILL, c, e, r * 0.17 * k, santa.M_FUR, hue) }
     let bell = g.kind == ELF && rnd(id, 66) < 0.6
     let s = if bell { 0.034f32 } else if g.kind == ELF { 0.044 } else { 0.058 }
-    b.put(ball, santa.Frame { p: e.add(santa.v3(0.0, if straight { 0.012 } else { -0.022 }, 0.0)), ..h }, santa.v3(s, s, s).scale(k), 0.0, if bell { santa.M_GOLD } else { santa.M_FUR }, if bell { GILT } else { trim })
+    b.put(if g.level == 3 { valley.FAR_BOX } else { ball }, santa.Frame { p: e.add(santa.v3(0.0, if straight { 0.012 } else { -0.022 }, 0.0)), ..h }, santa.v3(s, s, s).scale(k), s * 0.7 * k, if bell { santa.M_GOLD } else { santa.M_FUR }, if bell { GILT } else { trim })
     if g.kind == ELF && g.level < 2 && rnd(id, 67) < 0.5 {
         // Hoops.
         for i in 0u32..2 {
             let u = 0.26 + 0.24 * i.to_f32()
-            b.put(santa.DRUM, f.moved(santa.v3(0.0, tall * 1.3 * u, -0.012).scale(k)).pitch(-0.12), santa.v3(r * 0.99 * (1.0 - u), 0.013, r * 0.98 * (1.0 - u)).scale(k), 0.0, santa.M_FUR, trim)
+            b.put(santa.DRUM, f.moved(santa.v3(0.0, tall * 1.3 * u, -0.012).scale(k)).pitch(0.08), santa.v3(r * 0.99 * (1.0 - u), 0.013, r * 0.98 * (1.0 - u)).scale(k), 0.0, santa.M_FUR, trim)
         }
     }
 }

@@ -1,32 +1,551 @@
-/// The opera house itself: everything that stands still and is not the piano.
+/// The hall itself: everything that stands still and is not the piano.
+/// A young house of golden wood, folded like the inside of a shell, with the harbour behind its windows.
 namespace opera
 
 pub struct Hall {
     pub items: Vec<Item>
     pub lights: Vec<Light>
 }
+priv const OFF: f32 = 120.0
+priv const HALF_TURN: f32 = 3.1415927
+priv const RIGHT: f32 = 1.5707964
+/// Meshes that go round the whole house are made this many times too small, so that `half` says how far they reach.
+priv const ROUND: f32 = 12.0
+priv const NIGHT: santa.V3 = santa.V3 { x: 0.020, y: 0.016, z: 0.016 }
+priv const PALE: santa.V3 = santa.V3 { x: 0.90, y: 0.80, z: 0.66 }
+priv const SILVER: santa.V3 = santa.V3 { x: 0.86, y: 0.84, z: 0.80 }
+priv const COPPER: santa.V3 = santa.V3 { x: 0.95, y: 0.55, z: 0.33 }
+priv const WARM: santa.V3 = santa.V3 { x: 1.0, y: 0.74, z: 0.44 }
+
+/// The crown all the ribs of the roof come from, over the stage, and how far they fall to the walls.
+priv const CROWN: santa.V3 = santa.V3 { x: 0.0, y: 14.6, z: 1.0 }
+priv const FALL: f32 = 5.4
+/// The top of the low walls round the stage.
+priv const LEDGE: f32 = 2.45
+
 priv fn Hall.put(mut h: Hall, f: santa.Frame, shape: u32, half: santa.V3, bevel: f32, mat: f32, hue: santa.V3, far: f32) { h.items.push(Item { f, half, bevel, shape, mat, hue, far }) }
+priv fn Hall.slab(mut h: Hall, f: santa.Frame, l: santa.V3, half: santa.V3, mat: f32, hue: santa.V3, far: f32) { h.put(f.moved(l), santa.BOX, half, 0.012, mat, hue, far) }
+priv fn Hall.ball(mut h: Hall, f: santa.Frame, l: santa.V3, half: santa.V3, mat: f32, hue: santa.V3, far: f32) { h.put(f.moved(l), santa.BALL, half, 0.0, mat, hue, far) }
+/// A rod with round ends.
+priv fn Hall.rod(mut h: Hall, a: santa.V3, b: santa.V3, r: f32, mat: f32, hue: santa.V3, far: f32) {
+    let d = b.sub(a)
+    h.put(santa.Frame.along(a.mix(b, 0.5), d, santa.v3(0.0, 0.0, 1.0)), santa.PILL, santa.v3(r, d.len() * 0.5 + r, r), r, mat, hue, far)
+}
+/// A flat band from `a` to `b`, `w` to each side, its face towards `out`.
+priv fn Hall.band(mut h: Hall, a: santa.V3, b: santa.V3, w: f32, out: santa.V3, mat: f32, hue: santa.V3, far: f32) {
+    let d = b.sub(a)
+    h.put(santa.Frame.along(a.mix(b, 0.5), d, out), santa.BOX, santa.v3(w, d.len() * 0.5 + 0.01, 0.012), 0.005, mat, hue, far)
+}
 
+// ---- meshes ----------------------------------------------------------------
 /// The shapes this file adds.
-pub fn hall_mesh(shape: u32) -> santa.Mesh { santa.Mesh { verts: [], idx: [] } }
-
-pub fn Hall.new() -> Hall {
-    let h = Hall { items: [], lights: [] }
-    let o = santa.Frame.at(santa.ZERO, 0.0)
-    h.put(o.moved(santa.v3(0.0, STAGE * 0.5, 4.5)), santa.BOX, santa.v3(9.0, STAGE * 0.5, 4.5), 0.01, M_PARQUET, santa.TIMBER, 90.0)
-    h.put(o.moved(santa.v3(0.0, 5.0, BACK)), santa.BOX, santa.v3(9.0, 5.0, 0.1), 0.0, M_CURTAIN, CRIMSON, 90.0)
-    for r in 0..ROWS {
-        h.put(o.moved(santa.v3(0.0, row_floor(r.to_f32()) - 0.5, -2.2 - r.to_f32())), santa.BOX, santa.v3(half_width(-2.2 - r.to_f32()), 0.5, 0.5), 0.0, M_CARPET, CRIMSON, 90.0)
-        for c in 0..SEATS {
-            let .Some(f) = seat(r, c) else { continue }
-            h.put(f.moved(santa.v3(0.0, 0.42, 0.0)), santa.BOX, santa.v3(0.26, 0.05, 0.25), 0.04, M_VELVET, CRIMSON, 90.0)
-            h.put(f.moved(santa.v3(0.0, 0.75, -0.27)), santa.BOX, santa.v3(0.26, 0.33, 0.05), 0.04, M_VELVET, CRIMSON, 90.0)
+pub fn hall_mesh(shape: u32) -> santa.Mesh {
+    match shape {
+        // One rib of the roof: z runs from the crown out to the wall, x across, y down to -1.
+        DRAPE => sheet(10, 20, 0)
+        // A petal: x across, z along, seen from below.
+        DOME => sheet(12, 18, 1)
+        // The smooth front of a balcony, from under its lip up over the top and down inside.
+        PARAPET => sweep([[(0.05, -0.29), (-0.07, -0.25), (-0.15, -0.10), (-0.19, 0.10), (-0.18, 0.32), (-0.13, 0.52), (-0.06, 0.67), (0.0, 0.735), (0.06, 0.75), (0.12, 0.735), (0.15, 0.68), (0.15, 0.0)]])
+        // Its floor in two steps, and the ceiling it makes for those below.
+        TIER => sweep([[(2.7, -0.22), (0.02, -0.26)], [(0.14, 0.0), (1.08, 0.0), (1.08, 0.22), (2.7, 0.22)]])
+        // A round bar over the rail: the handrail, and the line of light under the lip.
+        HALL_5 => sweep([[(0.082, 0.0), (0.071, -0.0156), (0.06, -0.022), (0.049, -0.0156), (0.038, 0.0), (0.049, 0.0156), (0.06, 0.022), (0.071, 0.0156), (0.082, 0.0)]])
+        HALL_6 => shell()
+        _ => santa.Mesh { verts: [], idx: [] }
+    }
+}
+/// Carries outlines, metres behind the rail and up, round the whole horseshoe.
+priv fn sweep(lines: Vec<Vec<(f32, f32)>>) -> santa.Mesh {
+    let m = santa.Mesh { verts: [], idx: [] }
+    let stops: Vec<f32> = [-0.5]
+    let side = -1.2 - BEND
+    for i in 0u32..=80 { stops.push(side + (HORSESHOE - 2.0 * side) * std.f32.min(i.to_f32() / 80.0, 0.99999)) }
+    stops.push(HORSESHOE + 0.5)
+    let n = stops.len().to_u32()
+    let at: u32 = 0
+    for line in lines {
+        for k in 1..line.len() {
+            let a = line[k - 1]
+            let b = line[k]
+            let mine = across(a, b)
+            let before = if k > 1 { blend(across(line[k - 2], a), mine) } else { mine }
+            let after = if k + 1 < line.len() { blend(across(b, line[k + 1]), mine) } else { mine }
+            for end in [(a, before), (b, after)] {
+                for s in stops {
+                    let f = horseshoe(s, end.0.0)
+                    let p = santa.v3(f.p.x, end.0.1, f.p.z - BEND).scale(1.0 / ROUND)
+                    m.dot(p, f.z.scale(-end.1.0).add(santa.UP.scale(end.1.1)))
+                }
+            }
+            m.grid(at, n, 2)
+            at += n * 2
         }
     }
-    for t in 0..TIERS { for i in 0u32..60 {
-        let f = horseshoe(i.to_f32() / 59.0 * HORSESHOE, 0.0)
-        h.put(f.moved(santa.v3(0.0, TIER_FLOORS[t.to_u64()] + 0.4, 0.0)), santa.BOX, santa.v3(0.40, 0.45, 0.06), 0.02, M_ORNAMENT, CREAM, 90.0)
-    } }
-    h.lights.push(Light { p: santa.v3(0.0, 9.0, BEND), hue: CANDLE.scale(6.0), reach: 24.0, house: 1.0 })
+    move m
+}
+/// The way a stretch of an outline faces: out from the rail, up.
+priv fn across(a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
+    let o = b.0 - a.0
+    let y = b.1 - a.1
+    let l = std.f32.sqrt(o * o + y * y)
+    (-y / l, o / l)
+}
+/// Round where the outline bends a little, sharp where it turns a corner.
+priv fn blend(a: (f32, f32), mine: (f32, f32)) -> (f32, f32) {
+    if a.0 * mine.0 + a.1 * mine.1 < 0.55 { return mine }
+    let x = a.0 + mine.0
+    let y = a.1 + mine.1
+    let l = std.f32.sqrt(x * x + y * y)
+    (x / l, y / l)
+}
+/// Where the roof is, `t` of a quarter turn from the crown to the foot: how far out, how far down.
+priv fn arc(t: f32) -> (f32, f32) {
+    let a = std.f32.min(t, 0.99999) * RIGHT
+    (std.f32.pow(std.f32.sin(a), 0.625), std.f32.pow(std.f32.cos(a), 0.909) - 1.0)
+}
+/// 0 a rib, 1 a petal. `u` across and `v` along, 0 to 1.
+priv fn skin(kind: u32, u: f32, v: f32) -> santa.V3 {
+    let x = u * 2.0 - 1.0
+    if kind == 0 {
+        let p = arc(v)
+        let full = (1.0 - x * x) * std.f32.min(1.0, p.0 * 1.6)
+        let a = v * RIGHT
+        return santa.v3(x * p.0, p.1 - 0.065 * full * std.f32.cos(a), p.0 - 0.036 * full * std.f32.sin(a))
+    }
+    let z = v * 2.0 - 1.0
+    let wide = std.f32.pow(std.f32.max(0.0, 1.0 - std.f32.pow(z.abs(), 2.4)), 0.75) * (1.0 - 0.28 * z)
+    santa.v3(x * wide, 0.55 * x * x * wide * wide + 0.75 * z * z, z)
+}
+/// `skin` as a mesh that faces down and in.
+priv fn sheet(wide: u32, tall: u32, kind: u32) -> santa.Mesh {
+    let m = santa.Mesh { verts: [], idx: [] }
+    for j in 0..=tall {
+        for i in 0..=wide {
+            let u = i.to_f32() / wide.to_f32()
+            let v = j.to_f32() / tall.to_f32()
+            let e: f32 = 0.004
+            // Not quite to the ends, where everything meets in a point.
+            let w = std.f32.clamp(v, 0.02, 0.98)
+            let a = skin(kind, std.f32.min(1.0, u + e), w).sub(skin(kind, std.f32.max(0.0, u - e), w))
+            let b = skin(kind, u, w + e).sub(skin(kind, u, w - e))
+            m.dot(skin(kind, u, v), a.cross(b).unit(santa.v3(0.0, -1.0, 0.0)))
+        }
+    }
+    m.grid(0, wide + 1, tall + 1)
+    move m
+}
+/// A chair pressed from one sheet of birch: seat and back.
+priv fn shell() -> santa.Mesh {
+    let m = santa.Mesh { verts: [], idx: [] }
+    let line: Vec<(f32, f32)> = [(0.265, 0.375), (0.245, 0.395), (0.20, 0.390), (0.0, 0.370), (-0.13, 0.372), (-0.205, 0.41), (-0.245, 0.49), (-0.275, 0.62), (-0.325, 0.86), (-0.335, 0.90)]
+    let n: u32 = 9
+    for face in [1.0f32, -1.0] {
+        for k in 0..line.len() {
+            let a = line[if k > 0 { k - 1 } else { 0 }]
+            let b = line[if k + 1 < line.len() { k + 1 } else { k }]
+            let d = across(a, b)
+            let y = line[k].1
+            let up = smooth(0.40, 0.75, y)
+            for i in 0..n {
+                let u = i.to_f32() / (n - 1).to_f32() * 2.0 - 1.0
+                // Rounded shoulders, and a hollow to lean into.
+                let p = santa.v3(u * 0.262 * (1.0 - 0.10 * smooth(0.70, 0.92, y)), y + 0.03 * u * u * (1.0 - up) - 0.05 * smooth(0.8, 0.9, y) * u * u * u * u, line[k].0 + 0.07 * u * u * up)
+                let out = santa.v3(-u * 0.45, -d.1, -d.0).unit(santa.UP)
+                m.dot(if face > 0.0 { p } else { p.sub(out.scale(0.016)) }, out.scale(face))
+            }
+        }
+    }
+    let rows = line.len().to_u32()
+    m.grid(0, n, rows)
+    m.grid(n * rows, n, rows)
+    move m
+}
+
+// ---- the house -------------------------------------------------------------
+pub fn Hall.new() -> Hall {
+    let h = Hall { items: [], lights: [] }
+    h.stage()
+    h.organ()
+    h.harbour()
+    h.roof()
+    h.petals()
+    h.stalls()
+    h.balconies()
+    h.tree(santa.v3(-5.75, STAGE, 5.9))
     move h
+}
+priv fn here(x: f32, y: f32, z: f32) -> santa.Frame { santa.Frame.at(santa.v3(x, y, z), 0.0) }
+/// The same, looking into the hall.
+priv fn facing(x: f32, y: f32, z: f32) -> santa.Frame { santa.Frame.at(santa.v3(x, y, z), HALF_TURN) }
+/// In the middle between two places on the ground, facing `to`, and half the way between them.
+priv fn between(a: santa.V3, b: santa.V3, to: santa.V3) -> (santa.Frame, f32) {
+    let p = a.mix(b, 0.5)
+    let d = b.sub(a)
+    let n = santa.v3(-d.z, 0.0, d.x)
+    let k = if n.dot(to.sub(p)) < 0.0 { n.scale(-1.0) } else { n }
+    (santa.Frame.at(santa.v3(p.x, 0.0, p.z), std.f32.atan2(k.x, k.z)), d.len() * 0.5)
+}
+/// Bays of the hall's outer wall, and all the corners of it: round the horseshoe, then along the stage and back.
+priv const BAYS: u32 = 20
+priv fn rim() -> Vec<santa.V3> {
+    let all: Vec<santa.V3> = []
+    for i in 0..=BAYS { all.push(horseshoe(-1.0 + (HORSESHOE + 2.0) * i.to_f32() / BAYS.to_f32(), 2.34).p) }
+    for p in [(-10.5f32, 2.2f32), (-9.9, 4.4), (-8.9, 5.9), (-7.15, 7.6), (-5.4, 9.3), (-2.7, 9.75), (0.0, 9.85), (2.7, 9.75), (5.4, 9.3), (7.15, 7.6), (8.9, 5.9), (9.9, 4.4), (10.5, 2.2)] { all.push(santa.v3(p.0, 0.0, p.1)) }
+    move all
+}
+/// The stretches of it that are glass.
+priv fn is_window(k: u64) -> bool { k == 23 || k == 24 || k == 29 || k == 30 }
+
+priv fn Hall.stage(mut h: Hall) {
+    h.put(here(0.0, STAGE * 0.5 - 0.1, 4.95), santa.BOX, santa.v3(10.9, STAGE * 0.5 + 0.1, 4.95), 0.01, M_PARQUET, santa.v3(0.95, 0.68, 0.40), OFF)
+    h.put(here(0.0, STAGE - 0.045, -0.02), santa.BOX, santa.v3(8.6, 0.045, 0.05), 0.03, M_TIMBER, BIRCH, OFF)
+    h.put(here(0.0, 0.16, -0.01), santa.BOX, santa.v3(8.6, 0.16, 0.02), 0.0, M_SLATS, HONEY, OFF)
+    h.put(here(0.0, STAGE - 0.105, -0.04), santa.BOX, santa.v3(8.4, 0.009, 0.010), 0.005, santa.M_GLOW, WARM.scale(0.55), OFF)
+    let mid = santa.v3(0.0, 0.0, 2.0)
+    for s in [-1.0f32, 1.0] {
+        // Low walls that lean towards the back; the pianist comes in between two of them.
+        h.low(santa.v3(s * 8.3, 0.0, -0.15), santa.v3(s * 6.9, 0.0, 3.95), mid, 2.0)
+        h.low(santa.v3(s * 8.0, 0.0, 5.2), santa.v3(s * 5.6, 0.0, 8.0), mid, 1.0)
+        let door = between(santa.v3(s * 6.95, 0.0, 4.0), santa.v3(s * 8.0, 0.0, 5.2), mid)
+        h.slab(door.0, santa.v3(0.0, LEDGE - 0.06, -1.9), santa.v3(1.25, 0.05, 1.9), M_TIMBER, BIRCH, OFF)
+        h.ball(door.0, santa.v3(0.0, LEDGE - 0.12, -0.9), santa.v3(0.10, 0.02, 0.10), santa.M_GLOW, WARM.scale(0.7), OFF)
+        h.slab(door.0, santa.v3(0.0, 1.3, -2.6), santa.v3(1.6, 1.2, 0.05), M_SLATS, HONEY, OFF)
+        // The posts that hold up the ends of the balconies.
+        h.put(here(s * 9.62, 5.1, -0.70), santa.BOX, santa.v3(1.40, 5.15, 0.56), 0.22, M_TIMBER, HONEY, OFF)
+        h.put(here(s * 8.215, 5.1, -0.70), santa.BOX, santa.v3(0.014, 4.6, 0.02), 0.01, M_LAMP, WARM.scale(0.5), OFF)
+        h.lights.push(Light { p: santa.v3(s * 3.2, 4.4, 5.6), hue: WARM.scale(2.4), reach: 9.0, house: 0.0 })
+    }
+    h.low(santa.v3(-5.6, 0.0, 8.0), santa.v3(5.6, 0.0, 8.0), mid, 0.9)
+}
+/// A low wall of slats on the stage, twice `deep` thick, with a cap and light under the cap.
+priv fn Hall.low(mut h: Hall, a: santa.V3, b: santa.V3, to: santa.V3, deep: f32) {
+    let w = between(a, b, to)
+    let f = w.0
+    h.slab(f, santa.v3(0.0, LEDGE * 0.5, -deep), santa.v3(w.1, LEDGE * 0.5, deep), M_TIMBER, HONEY, OFF)
+    h.slab(f, santa.v3(0.0, (STAGE + LEDGE) * 0.5 + 0.05, 0.02), santa.v3(w.1 - 0.02, (LEDGE - STAGE) * 0.5 - 0.15, 0.02), M_SLATS, BIRCH, OFF)
+    h.put(f.moved(santa.v3(0.0, LEDGE, -0.08)), santa.BOX, santa.v3(w.1 + 0.03, 0.04, 0.17), 0.03, M_TIMBER, BIRCH, OFF)
+    h.slab(f, santa.v3(0.0, STAGE + 0.05, 0.02), santa.v3(w.1, 0.06, 0.03), M_TIMBER, HONEY.scale(0.7), OFF)
+    h.put(f.moved(santa.v3(0.0, LEDGE - 0.065, 0.045)), santa.BOX, santa.v3(w.1 - 0.04, 0.010, 0.010), 0.005, santa.M_GLOW, WARM.scale(0.6), OFF)
+}
+
+// ---- the organ -------------------------------------------------------------
+/// A pipe from its foot at `y`, `long` metres of it over the mouth, its middle at (x, z).
+priv fn Hall.pipe(mut h: Hall, x: f32, y: f32, z: f32, r: f32, long: f32, hue: santa.V3) {
+    let foot = r * 5.0
+    h.put(facing(x, y + foot * 0.5, z).pitch(HALF_TURN), santa.CONE, santa.v3(r * 0.98, foot * 0.5, r * 0.98), 0.0, M_STEEL, hue, OFF)
+    h.put(facing(x, y + foot + long * 0.5, z), santa.DRUM, santa.v3(r, long * 0.5, r), 0.0, M_STEEL, hue, OFF)
+    h.put(facing(x, y + foot + r * 0.55, z - r * 0.90), santa.BALL, santa.v3(r * 0.62, r * 0.50, r * 0.16), 0.0, santa.M_PLAIN, NIGHT, 34.0)
+}
+/// Pipes side by side from `a` to `b`, their tops along a sail: steep up to its peak, then a long curve down.
+priv fn Hall.rank(mut h: Hall, a: f32, b: f32, n: u32, y: f32, low: f32, high: f32, z: f32, bulge: f32, hue: santa.V3) {
+    let r = (b - a).abs() / n.to_f32() * 0.47
+    for i in 0..n {
+        let u = (i.to_f32() + 0.5) / n.to_f32()
+        let sail = if u < 0.16 { std.f32.sin(u / 0.16 * RIGHT) } else { std.f32.pow(std.f32.cos((u - 0.16) / 0.84 * RIGHT), 0.75) }
+        let k = 2.0 * u - 1.0
+        h.pipe(a + (b - a) * u, y + 0.13 * k * k, z - bulge * (1.0 - k * k), r, low + (high - low) * sail, hue)
+    }
+}
+priv fn Hall.organ(mut h: Hall) {
+    // The case: a deep golden wall behind, and a sill for every rank.
+    h.slab(facing(0.0, 0.0, 9.55), santa.v3(0.0, 6.4, 0.0), santa.v3(5.45, 6.4, 0.10), M_SLATS, HONEY.scale(0.8), OFF)
+    // The middle: tall pipes of the pedal, highest at the centre.
+    for i in 0u32..13 {
+        let k = (i.to_f32() - 6.0) / 6.0
+        h.pipe(k * 0.98, 3.35 + 0.13 * k * k, 8.72 - 0.42 * (1.0 - k * k), 0.075, 7.3 - 1.7 * k * k, if i % 2 == 0 { SILVER } else { COPPER })
+    }
+    h.sill(-1.08, 1.08, 3.35, 0.50)
+    for s in [-1.0f32, 1.0] {
+        h.rank(s * 1.22, s * 3.10, 21, 3.95, 1.1, 5.9, 8.75, 0.24, SILVER)
+        h.sill(s * 1.16, s * 3.16, 3.95, 0.34)
+        h.rank(s * 3.28, s * 5.15, 25, 3.55, 0.7, 5.0, 8.72, 0.30, santa.v3(0.92, 0.80, 0.66))
+        h.sill(s * 3.22, s * 5.22, 3.55, 0.40)
+        // Behind them, wider and darker.
+        h.rank(s * 1.5, s * 5.2, 17, 5.2, 1.9, 6.0, 9.24, 0.0, COPPER.scale(0.9))
+        // Small ones in front, like a crowd of children.
+        h.rank(s * 1.30, s * 5.05, 52, 2.75, 0.10, 0.75, 8.20, 0.10, SILVER)
+        // Blades of birch between the ranks, with light behind their edge.
+        for k in [(1.13f32, 10.9f32, 0.50f32), (3.19, 10.0, 0.42), (5.30, 9.0, 0.50)] {
+            h.put(here(s * k.0, (LEDGE + k.1) * 0.5, 8.98 - k.2 * 0.3), santa.BOX, santa.v3(0.035, (k.1 - LEDGE) * 0.5, k.2 + 0.1), 0.03, M_TIMBER, BIRCH, OFF)
+            h.put(here(s * (k.0 + 0.045), (LEDGE + k.1) * 0.5, 9.0), santa.BOX, santa.v3(0.010, (k.1 - LEDGE) * 0.5 - 0.2, 0.012), 0.005, santa.M_GLOW, WARM.scale(0.40), OFF)
+        }
+    }
+    h.lights.push(Light { p: santa.v3(0.0, 6.2, 5.9), hue: WARM.scale(5.0), reach: 9.0, house: 0.0 })
+}
+/// What a rank stands on: a curved lip of birch with light along it.
+priv fn Hall.sill(mut h: Hall, a: f32, b: f32, y: f32, bulge: f32) {
+    let last = santa.v3(a, y + 0.04, 8.68)
+    for i in 1u32..=8 {
+        let u = i.to_f32() / 8.0
+        let k = 2.0 * u - 1.0
+        let p = santa.v3(a + (b - a) * u, y - 0.09 + 0.13 * k * k, 8.68 - bulge * (1.0 - k * k))
+        let w = between(last, p, santa.v3(0.0, 0.0, -20.0))
+        let f = santa.Frame { p: santa.v3(w.0.p.x, (last.y + p.y) * 0.5, w.0.p.z), ..w.0 }
+        h.put(f.moved(santa.v3(0.0, 0.0, -0.33)), santa.BOX, santa.v3(w.1 + 0.02, 0.05, 0.46), 0.03, M_TIMBER, BIRCH, OFF)
+        h.slab(f, santa.v3(0.0, -0.40, -0.40), santa.v3(w.1 + 0.02, 0.36, 0.38), M_SLATS, HONEY, OFF)
+        h.put(f.moved(santa.v3(0.0, -0.062, 0.05)), santa.BOX, santa.v3(w.1, 0.008, 0.008), 0.004, santa.M_GLOW, WARM.scale(0.5), OFF)
+        last = p
+    }
+}
+
+// ---- outside ---------------------------------------------------------------
+/// The way out over the water from the window on the side `s`, on the ground.
+priv fn harbour_at(s: f32, out: f32, along: f32) -> santa.Frame {
+    let f = santa.Frame.at(santa.v3(s * 7.15, 0.0, 7.6), std.f32.atan2(-s * 0.72, -0.70))
+    f.moved(santa.v3(along, 0.0, -out))
+}
+/// Dusk by how high it stands: 0 at the water, 1 overhead.
+priv fn dusk(k: f32) -> santa.V3 {
+    let a = santa.v3(0.40, 0.17, 0.075)
+    let b = santa.v3(0.30, 0.10, 0.12)
+    let c = santa.v3(0.085, 0.065, 0.17)
+    let d = santa.v3(0.022, 0.035, 0.12)
+    if k < 0.18 { a.mix(b, k / 0.18) } else if k < 0.45 { b.mix(c, (k - 0.18) / 0.27) } else { c.mix(d, std.f32.min(1.0, (k - 0.45) / 0.45)) }
+}
+/// The water's far edge, seen over the sill from the stalls.
+priv const SEA: f32 = 5.3
+priv const FAR_SHORE: santa.V3 = santa.V3 { x: 0.050, y: 0.030, z: 0.055 }
+priv fn Hall.harbour(mut h: Hall) {
+    let walls = rim()
+    for k in 0..walls.len() {
+        if !is_window(k) { continue }
+        let w = between(walls[k], walls[(k + 1) % walls.len()], CROWN)
+        let f = w.0
+        h.slab(f, santa.v3(0.0, LEDGE * 0.5, -0.1), santa.v3(w.1, LEDGE * 0.5 + 0.10, 0.10), M_TIMBER, HONEY, OFF)
+        for x in [-1.0f32, 0.0, 1.0] { h.slab(f, santa.v3(x * w.1, 5.9, -0.05), santa.v3(if x == 0.0 { 0.028f32 } else { 0.055 }, 3.5, 0.09), M_TIMBER, BIRCH, OFF) }
+        for y in [2.62f32, 5.6, 8.1] { h.slab(f, santa.v3(0.0, y, -0.05), santa.v3(w.1, 0.028, 0.06), M_TIMBER, BIRCH, OFF) }
+    }
+    for s in [-1.0f32, 1.0] {
+        let g = harbour_at(s, 40.0, 0.0)
+        for i in 0u32..56 { h.put(g.moved(santa.v3(0.0, SEA + 0.35 + 0.7 * i.to_f32(), 0.0)), santa.BOX, santa.v3(46.0, 0.352, 0.05), 0.0, santa.M_GLOW, dusk(i.to_f32() / 56.0), OFF) }
+        // The water gives the sky back, darker.
+        for i in 0u32..14 { h.put(g.moved(santa.v3(0.0, SEA - 0.25 - 0.5 * i.to_f32(), 0.02)), santa.BOX, santa.v3(46.0, 0.252, 0.05), 0.0, santa.M_GLOW, dusk(0.05 + 0.055 * i.to_f32()).scale(0.62 - 0.02 * i.to_f32()), OFF) }
+        // The other shore: houses with their windows lit, and what of them lies on the water.
+        for i in 0u32..34 {
+            let x = -27.0 + 1.65 * i.to_f32() + rnd(i, 3)
+            let tall = 0.5 + 2.6 * rnd(i, 4) * rnd(i, 5)
+            let b = g.moved(santa.v3(x, SEA, 0.7))
+            h.slab(b, santa.v3(0.0, tall * 0.5, 0.0), santa.v3(0.55 + 0.5 * rnd(i, 6), tall * 0.5, 0.2), santa.M_GLOW, FAR_SHORE, OFF)
+            for j in 0u32..6 {
+                let q = santa.v3((rnd(i, 10 + j) - 0.5) * 1.1, 0.15 + (tall - 0.25) * rnd(i, 20 + j), 0.24)
+                h.put(b.moved(q), santa.BOX, santa.v3(0.055, 0.075, 0.01), 0.0, santa.M_GLOW, WARM.scale(0.55 + 0.5 * rnd(i, 30 + j)), OFF)
+            }
+            h.put(b.moved(santa.v3(0.0, -0.5 - 0.5 * rnd(i, 7), 0.3)), santa.BALL, santa.v3(0.05, 0.45 + 0.4 * rnd(i, 7), 0.01), 0.0, santa.M_GLOW, WARM.scale(0.30), OFF)
+        }
+        for i in 0u32..40 { h.ball(g, santa.v3(60.0 * (rnd(i, 41) - 0.5), SEA + 12.0 + 24.0 * rnd(i, 42), 0.1), santa.v3(0.045, 0.045, 0.01).scale(0.7 + 0.8 * rnd(i, 43)), santa.M_GLOW, santa.v3(0.45, 0.45, 0.50), OFF) }
+        // Boats coming home.
+        for b in [(-5.5f32, 17.0f32, 1.0f32), (1.2, 24.0, 1.15), (6.5, 19.0, 0.8), (-11.5, 27.0, 1.0), (12.5, 27.0, 1.1)] {
+            let f = harbour_at(s, b.1, b.0).moved(santa.v3(0.0, 1.87 + (SEA - 1.87) * (b.1 + 13.0) / 53.0 - 0.35, 0.0))
+            let k = b.2 * 1.5
+            h.put(f, santa.BALL, santa.v3(1.15 * k, 0.22 * k, 0.3), 0.0, santa.M_GLOW, santa.v3(0.12, 0.06, 0.055), OFF)
+            h.sail(f.moved(santa.v3(0.06 * k, 0.35 * k, 0.0)), 1.05 * k, 2.9 * k, santa.v3(0.33, 0.26, 0.23))
+            h.sail(f.moved(santa.v3(-0.06 * k, 0.35 * k, 0.0)), -0.85 * k, 2.3 * k, santa.v3(0.29, 0.21, 0.20))
+            h.ball(f, santa.v3(0.0, 3.35 * k, 0.0), santa.v3(0.05, 0.05, 0.05), santa.M_GLOW, WARM, OFF)
+        }
+    }
+    // The bridge, on the right, with a lamp at every hanger.
+    let g = harbour_at(-1.0, 37.0, 5.0)
+    let old = santa.v3(-15.0, SEA + 0.6, 0.0)
+    for i in 1u32..=26 {
+        let u = i.to_f32() / 26.0
+        let p = santa.v3(-15.0 + 30.0 * u, SEA + 0.6 + 7.2 * (1.0 - (2.0 * u - 1.0) * (2.0 * u - 1.0)), 0.0)
+        h.band(g.world(old), g.world(p), 0.17, g.z, santa.M_GLOW, FAR_SHORE, OFF)
+        h.band(g.world(santa.v3(p.x, SEA + 0.4, 0.0)), g.world(p), 0.035, g.z, santa.M_GLOW, FAR_SHORE, OFF)
+        h.ball(g, p.add(santa.v3(0.0, 0.16, 0.05)), santa.v3(0.08, 0.08, 0.02), santa.M_GLOW, WARM.scale(1.1), OFF)
+        h.ball(g, santa.v3(p.x, SEA + 1.75, 0.05), santa.v3(0.06, 0.06, 0.02), santa.M_GLOW, WARM.scale(0.7), OFF)
+        old = p
+    }
+    h.slab(g, santa.v3(0.0, SEA + 1.6, 0.0), santa.v3(18.0, 0.12, 0.05), santa.M_GLOW, FAR_SHORE, OFF)
+}
+/// A sail, bent by the wind: flat bands from the boom to the masthead.
+priv fn Hall.sail(mut h: Hall, f: santa.Frame, wide: f32, tall: f32, hue: santa.V3) {
+    for i in 0u32..12 {
+        let u = (i.to_f32() + 0.5) / 12.0
+        let w = wide * std.f32.pow(1.0 - u, 0.72)
+        h.put(f.moved(santa.v3(w * 0.5, tall * u, 0.0)), santa.BOX, santa.v3(w.abs() * 0.5, tall / 24.0 + 0.004, 0.01), 0.0, santa.M_GLOW, hue.scale(0.85 + 0.3 * u), OFF)
+    }
+}
+
+// ---- overhead --------------------------------------------------------------
+priv fn Hall.roof(mut h: Hall) {
+    let walls = rim()
+    let n = walls.len()
+    let top = santa.v3(CROWN.x, 0.0, CROWN.z)
+    for k in 0..n {
+        // The edges of a rib are where its neighbours begin, so the frame may lean.
+        let a = walls[k].sub(top)
+        let b = walls[(k + 1) % n].sub(top)
+        let z = a.mix(b, 0.5)
+        let x = b.sub(a).scale(0.5)
+        h.put(santa.Frame { p: CROWN, x: x.unit(santa.UP), y: santa.UP, z: z.unit(santa.UP) }, DRAPE, santa.v3(x.len(), FALL, z.len()), 0.0, M_TIMBER, if k % 2 == 0 { HONEY.mix(BIRCH, 0.45) } else { HONEY.mix(BIRCH, 0.75) }, OFF)
+        // Light in the groove between two ribs.
+        for i in 3u32..15 {
+            let p = arc(i.to_f32() / 16.0)
+            let q = arc((i + 1).to_f32() / 16.0)
+            let c = CROWN.add(santa.v3(a.x * p.0, p.1 * FALL - 0.02, a.z * p.0))
+            let d = CROWN.add(santa.v3(a.x * q.0, q.1 * FALL - 0.02, a.z * q.0))
+            h.band(c, d, 0.030, santa.v3(-a.x, -8.0, -a.z), M_LAMP, WARM.scale(0.42), OFF)
+        }
+        // Small lamps down its middle.
+        let lamps = std.f32.floor(z.len() * 0.45)
+        for i in 0u32..lamps.to_u32() {
+            let p = skin(0, 0.5, 0.10 + 0.62 * (i.to_f32() + 0.5) / lamps)
+            h.ball(santa.Frame.at(CROWN.add(santa.v3(z.x * p.z, p.y * FALL - 0.005, z.z * p.z)), 0.0), santa.ZERO, santa.v3(0.055, 0.015, 0.055), M_LAMP, WARM, OFF)
+        }
+    }
+    // The crown: two rings of blades round a disc of light.
+    h.put(santa.Frame.at(CROWN.add(santa.v3(0.0, -0.10, 0.0)), 0.0), santa.DRUM, santa.v3(1.05, 0.10, 1.05), 0.0, M_LAMP, WARM.scale(0.42), OFF)
+    for i in 0u32..28 {
+        let f = santa.Frame.at(CROWN.add(santa.v3(0.0, -0.22, 0.0)), santa.TAU * i.to_f32() / 28.0)
+        h.put(f.moved(santa.v3(0.0, 0.0, 1.30)).pitch(0.22), santa.BALL, santa.v3(0.13, 0.05, 0.62), 0.0, M_TIMBER, BIRCH, OFF)
+        if i % 2 == 0 { h.put(f.moved(santa.v3(0.0, -0.10, 0.62)).pitch(0.35), santa.BALL, santa.v3(0.11, 0.04, 0.34), 0.0, M_PLASTER, ROSE, OFF) }
+    }
+    // The outer wall under the ribs, where it is not glass.
+    for k in 0..n {
+        if is_window(k) { continue }
+        let w = between(walls[k], walls[(k + 1) % n], CROWN)
+        h.put(w.0.moved(santa.v3(0.0, 4.65, -0.08)), santa.BOX, santa.v3(w.1 + 0.03, 4.75, 0.08), 0.0, M_SLATS, if k % 2 == 0 { HONEY } else { HONEY.mix(BIRCH, 0.4) }, OFF)
+        h.slab(w.0, santa.v3(-w.1, 4.65, 0.02), santa.v3(0.07, 4.65, 0.05), M_TIMBER, BIRCH, OFF)
+    }
+    // A bridge of slim steel for the lamps that light the stage.
+    let y: f32 = 10.05
+    let old = santa.v3(-8.6, y, -5.9)
+    for i in 1u32..=16 {
+        let x = -8.6 + 17.2 * i.to_f32() / 16.0
+        let p = santa.v3(x, y, -4.3 - 1.6 * (x / 8.6) * (x / 8.6))
+        for d in [0.0f32, 0.34] { h.rod(old.add(santa.v3(0.0, d, 0.0)), p.add(santa.v3(0.0, d, 0.0)), 0.022, M_STEEL, SILVER, OFF) }
+        h.rod(old, p.add(santa.v3(0.0, 0.34, 0.0)), 0.011, M_STEEL, SILVER, 30.0)
+        if i % 4 == 0 && i < 16 { h.rod(p, santa.v3(p.x, 14.0, p.z), 0.010, M_STEEL, SILVER, OFF) }
+        if i % 2 == 1 {
+            let q = old.mix(p, 0.5).add(santa.v3(0.0, -0.24, 0.0))
+            let f = santa.Frame.along(q, santa.v3(0.6, 1.1, 2.6).sub(q), santa.UP)
+            h.put(f, santa.DRUM, santa.v3(0.10, 0.17, 0.10), 0.0, M_STEEL, SILVER.scale(0.5), OFF)
+            h.put(f.moved(santa.v3(0.0, 0.172, 0.0)), santa.DRUM, santa.v3(0.085, 0.004, 0.085), 0.0, santa.M_GLOW, WARM.scale(1.2), OFF)
+        }
+        old = p
+    }
+    h.lights.push(Light { p: santa.v3(0.0, 10.6, -3.0), hue: WARM.scale(9.0), reach: 22.0, house: 1.0 })
+    h.lights.push(Light { p: santa.v3(0.0, 10.2, -11.5), hue: WARM.scale(9.0), reach: 22.0, house: 1.0 })
+}
+/// The great petals that send the sound back down.
+priv fn Hall.petals(mut h: Hall) {
+    let c = santa.v3(0.0, 7.7, 3.7)
+    for ring in [(9u32, 3.15f32, 0.0f32, 0.98f32, 1.62f32), (5, 1.05, 0.75, 0.62, 1.05)] {
+        for i in 0..ring.0 {
+            let f = santa.Frame.at(c.add(santa.v3(0.0, ring.2, 0.0)), santa.TAU * (i.to_f32() + 0.5) / ring.0.to_f32())
+            let g = f.moved(santa.v3(0.0, 0.0, ring.1)).pitch(-0.20)
+            h.put(g, DOME, santa.v3(ring.3, 0.42, ring.4), 0.0, M_PLASTER, if ring.0 == 9 { ROSE } else { PALE }, OFF)
+            for z in [-0.6f32, 0.6] {
+                let p = g.world(santa.v3(0.0, 0.42 * 0.75 * z * z, ring.4 * z))
+                h.rod(p, santa.v3(p.x, 14.2, p.z), 0.007, M_STEEL, SILVER, 40.0)
+            }
+        }
+    }
+}
+
+// ---- the stalls ------------------------------------------------------------
+priv fn Hall.stalls(mut h: Hall) {
+    let floor = santa.v3(0.70, 0.40, 0.19)
+    h.put(here(0.0, -0.30, -9.5), santa.BOX, santa.v3(11.5, 0.30, 10.2), 0.0, M_PARQUET, floor, OFF)
+    for r in 0..=ROWS {
+        let row = r.to_f32()
+        let y = row_floor(row)
+        for i in 0u32..8 {
+            let x = (i.to_f32() - 3.5) * 2.24
+            let z = -1.70 - row + 0.012 * x * x
+            // Each step runs under the next, and the last one back to the wall.
+            let long: f32 = if r == ROWS { 2.6 } else { 1.0 }
+            h.put(here(x, y * 0.5 - 0.05, z - long), santa.BOX, santa.v3(1.13, y * 0.5 + 0.05, long), 0.0, M_PARQUET, floor, OFF)
+            h.put(here(x, y - 0.014, z + 0.006), santa.BOX, santa.v3(1.12, 0.014, 0.016), 0.008, M_TIMBER, BIRCH, 16.0)
+        }
+        if r == ROWS { continue }
+        for c in 0..SEATS {
+            let .Some(f) = seat(r, c) else { continue }
+            // The seat before it, across an aisle or not there at all, leaves this one an arm of its own.
+            let last = true
+            if c > 0 { if seat(r, c - 1) is .Some(q) { last = q.p.sub(f.p).len() > 0.8 } }
+            h.chair(f, last)
+        }
+        // A thread of light in every step of the aisles.
+        for s in [-1.0f32, 1.0] { h.put(here(s * 4.42, y - 0.045, -1.70 - row + 0.012 * 19.5 + 0.012), santa.BOX, santa.v3(0.40, 0.007, 0.012), 0.004, santa.M_GLOW, WARM.scale(0.45), 30.0) }
+    }
+}
+/// A shell of birch on one steel foot, with cushions; `last` has the arm on its other side too.
+priv fn Hall.chair(mut h: Hall, f: santa.Frame, last: bool) {
+    h.put(f, HALL_6, santa.v3(1.0, 1.0, 1.0), 0.0, M_TIMBER, BIRCH, OFF)
+    h.put(f.moved(santa.v3(0.0, 0.415, 0.03)), santa.BOX, santa.v3(0.225, 0.042, 0.215), 0.04, M_VELVET, ROSE, OFF)
+    h.put(f.moved(santa.v3(0.0, 0.655, -0.243)).pitch(-0.19), santa.BOX, santa.v3(0.205, 0.185, 0.032), 0.03, M_VELVET, ROSE, OFF)
+    h.put(f.moved(santa.v3(0.0, 0.19, -0.02)), santa.DRUM, santa.v3(0.028, 0.19, 0.028), 0.0, M_STEEL, SILVER, 12.0)
+    for s in [-1.0f32, 1.0] {
+        if s > 0.0 && !last { continue }
+        h.put(f.moved(santa.v3(s * 0.30, 0.625, -0.01)), santa.BOX, santa.v3(0.026, 0.014, 0.205), 0.013, M_TIMBER, BIRCH, 26.0)
+        h.put(f.moved(santa.v3(s * 0.30, 0.31, -0.05)), santa.BOX, santa.v3(0.010, 0.31, 0.05), 0.008, M_STEEL, SILVER, 14.0)
+    }
+}
+
+// ---- the balconies ---------------------------------------------------------
+priv fn Hall.balconies(mut h: Hall) {
+    let turn = here(0.0, 0.0, BEND)
+    let reach = santa.v3(ROUND, ROUND, ROUND)
+    for t in 0..TIERS {
+        let y = TIER_FLOORS[t.to_u64()]
+        let f = turn.moved(santa.v3(0.0, y, 0.0))
+        h.put(f, PARAPET, reach, 0.0, M_TIMBER, BIRCH, OFF)
+        h.put(f, TIER, reach, 0.0, M_TIMBER, HONEY.mix(BIRCH, 0.35), OFF)
+        h.put(f.moved(santa.v3(0.0, 0.93, 0.0)), HALL_5, reach, 0.0, M_STEEL, SILVER, OFF)
+        h.put(f.moved(santa.v3(0.0, -0.315, 0.0)), HALL_5, santa.v3(ROUND, ROUND * 1.5, ROUND), 0.0, M_LAMP, WARM.scale(0.75), OFF)
+        for i in 0u32..46 {
+            let p = horseshoe(HORSESHOE * (i.to_f32() + 0.5) / 46.0, 0.06).p
+            h.rod(santa.v3(p.x, y + 0.72, p.z), santa.v3(p.x, y + 0.92, p.z), 0.011, M_STEEL, SILVER, 26.0)
+        }
+        for i in 0u32..40 {
+            let q = horseshoe(HORSESHOE * (i.to_f32() + 0.5) / 40.0, 1.1).p
+            h.ball(here(q.x, y - 0.245, q.z), santa.ZERO, santa.v3(0.055, 0.012, 0.055), M_LAMP, WARM, OFF)
+        }
+        for i in 0..TIER_SEATS { h.put(tier_seat(t, i), HALL_6, santa.v3(1.0, 1.0, 1.0), 0.0, M_TIMBER, BIRCH, 24.0) }
+        // Doors in the wall behind, each with a slit of light.
+        for k in [2u32, 6, 13, 17] {
+            let d = horseshoe(-1.0 + (HORSESHOE + 2.0) * (k.to_f32() + 0.5) / BAYS.to_f32(), 2.24).moved(santa.v3(0.0, y + 0.22, 0.0))
+            h.slab(d, santa.v3(0.0, 1.05, 0.0), santa.v3(0.50, 1.05, 0.03), M_TIMBER, BIRCH, OFF)
+            h.slab(d, santa.v3(0.22, 1.25, 0.03), santa.v3(0.035, 0.55, 0.008), santa.M_GLOW, WARM.scale(0.32), OFF)
+        }
+        for s in [7.0f32, HORSESHOE * 0.5, HORSESHOE - 7.0] {
+            let e = horseshoe(s, -1.6)
+            h.lights.push(Light { p: santa.v3(e.p.x, y + 0.5, e.p.z), hue: WARM.scale(1.7), reach: 7.5, house: if t == 1 { 0.0 } else { 1.0 } })
+        }
+    }
+    // Small lamps on a string along the first balcony.
+    let bulbs: u32 = 176
+    for i in 0..bulbs {
+        let u = i.to_f32() / bulbs.to_f32()
+        let k = std.f32.rem_euclid(u * 22.0, 1.0) * 2.0 - 1.0
+        let f = horseshoe(0.05 + u * (HORSESHOE - 0.1), -0.215).moved(santa.v3(0.0, TIER_FLOORS[0] + 0.24 + 0.24 * k * k, 0.0))
+        h.ball(f, santa.ZERO, santa.v3(0.022, 0.028, 0.022), santa.M_GLOW, WARM, OFF)
+    }
+    // The wall of the stalls, under it.
+    for i in 0..BAYS {
+        let a = horseshoe(-0.6 + (HORSESHOE + 1.2) * i.to_f32() / BAYS.to_f32(), 0.34).p
+        let b = horseshoe(-0.6 + (HORSESHOE + 1.2) * (i + 1).to_f32() / BAYS.to_f32(), 0.34).p
+        let w = between(a, b, santa.v3(0.0, 0.0, BEND))
+        h.put(w.0.moved(santa.v3(0.0, 1.62, -0.05)), santa.BOX, santa.v3(w.1 + 0.02, 1.64, 0.06), 0.0, if i % 2 == 0 { M_SLATS } else { M_TIMBER }, if i % 2 == 0 { HONEY } else { HONEY.mix(BIRCH, 0.6) }, OFF)
+        h.put(w.0.moved(santa.v3(w.1, 1.62, 0.03)), santa.BOX, santa.v3(0.012, 1.55, 0.012), 0.006, M_LAMP, WARM.scale(0.5), OFF)
+    }
+}
+/// A slim fir with its lamps lit, for the season.
+priv fn Hall.tree(mut h: Hall, at: santa.V3) {
+    let f = santa.Frame.at(at, 0.4)
+    h.put(f.moved(santa.v3(0.0, 0.16, 0.0)), santa.DRUM, santa.v3(0.24, 0.16, 0.24), 0.0, M_TIMBER, BIRCH, OFF)
+    h.rod(f.world(santa.v3(0.0, 0.2, 0.0)), f.world(santa.v3(0.0, 3.5, 0.0)), 0.035, santa.M_WOOD, santa.TIMBER, OFF)
+    for i in 0u32..15 {
+        let k = i.to_f32() / 15.0
+        let r = 0.80 * (1.0 - k) + 0.06
+        for j in 0u32..11 {
+            let g = f.moved(santa.v3(0.0, 0.55 + 3.0 * k, 0.0)).spin(santa.TAU * (j.to_f32() + 0.37 * i.to_f32()) / 11.0)
+            h.put(g.moved(santa.v3(0.0, -0.10 * r, r * 0.5)).pitch(0.38), santa.BALL, santa.v3(0.055 + 0.11 * r, 0.05, r * 0.56), 0.0, santa.M_FUR, santa.v3(0.035, 0.15, 0.065).scale(0.8 + 0.5 * rnd(i, j)), OFF)
+            if j % 2 == i % 2 { h.ball(g, santa.v3(0.05, -0.30 * r, r), santa.v3(0.022, 0.022, 0.022), santa.M_GLOW, WARM.scale(1.2), OFF) }
+            if (i * 11 + j) % 5 == 2 { h.ball(g, santa.v3(-0.06, -0.33 * r - 0.05, r * 0.95), santa.v3(0.055, 0.055, 0.055), santa.M_GOLD, if (i + j) % 2 == 0 { santa.v3(0.95, 0.10, 0.22) } else { GILT }, OFF) }
+        }
+    }
+    for i in 0u32..5 { h.put(f.moved(santa.v3(0.0, 3.78, 0.0)).roll(santa.TAU * i.to_f32() / 5.0).moved(santa.v3(0.0, 0.10, 0.0)), santa.CONE, santa.v3(0.045, 0.11, 0.03), 0.0, santa.M_GLOW, WARM.scale(0.9), OFF) }
 }

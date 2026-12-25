@@ -66,7 +66,7 @@ void main() {
     float grain = texture(uNoise, vec2(vP.z * 3.0 + id, vP.x * 0.13)).r;
     c *= (0.62 + 0.62 * grain) * (0.78 + 0.40 * hash(floor(w))); float m = min(smoothstep(0.0, 0.03, fract(w.x)) * smoothstep(1.0, 0.97, fract(w.x)), smoothstep(0.0, 0.004, fract(w.y)));
     c *= mix(1.0, mix(0.35, 1.0, m), smoothstep(26.0, 6.0, far)); rough = 0.24 + 0.2 * grain; spec = 0.05;
-  } else if (mat == 35) { rough = 0.05; spec = 0.05; mirror = 1.7; }
+  } else if (mat == 35) { rough = 0.05; spec = 0.045; mirror = 0.95; }
   else if (mat == 36) { rough = 0.16; spec = 0.05; soft = 0.1; c *= vec3(0.92, 0.89, 0.82); }
   else if (mat == 37) {
     // Cut glass: it throws back whatever is brightest, in points.
