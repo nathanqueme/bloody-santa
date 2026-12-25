@@ -1,0 +1,410 @@
+/// The orchestra: bowed strings, winds and drums, made at start-up like every other sound here.
+/// Strings are kept bare, as the bridge feels them. The wood they sit on is a tape of its own, and `audio.js` puts
+/// one through the other, so that a vibrato rocks every harmonic up and down the slopes of a real body.
+namespace opera
+
+/// Order of the tapes from 44 on. `audio.js` keeps the same list.
+pub const S_BODY: u32 = 44
+priv const S_BITE: u32 = 49
+priv const S_SOLO: u32 = 50
+priv const S_DESKS: u32 = 63
+priv const S_PLUCK: u32 = 76
+priv const S_DRUM: u32 = 83
+priv const S_WINDS: u32 = 84
+/// Solo tapes are made at 32000 a second, and all the others at this.
+priv const SLOW: f32 = 24000.0
+priv const TURN: f32 = 6.2831853
+priv const CIRCLE: u64 = 2048
+
+priv const SOLO_AT: [f32; 13] = [60.0, 48.0, 72.0, 40.0, 56.0, 64.0, 80.0, 36.0, 44.0, 52.0, 68.0, 76.0, 84.0]
+priv const DESK_AT: [f32; 13] = [43.0, 19.0, 55.0, 31.0, 67.0, 7.0, 37.0, 49.0, 25.0, 61.0, 13.0, 73.0, 79.0]
+priv const PLUCK_AT: [f32; 7] = [31.0, 55.0, 19.0, 43.0, 67.0, 7.0, 79.0]
+/// Which wind, 6 the flute to 11 the trumpet, and at which key.
+priv const WIND_AT: [(u32, f32); 27] = [
+    (6, 52.0), (7, 48.0), (8, 40.0), (9, 24.0), (10, 33.0), (11, 44.0)
+    (6, 60.0), (7, 60.0), (8, 56.0), (9, 40.0), (10, 41.0), (11, 60.0)
+    (6, 68.0), (7, 54.0), (8, 48.0), (9, 32.0), (10, 25.0), (11, 52.0)
+    (6, 44.0), (7, 66.0), (8, 32.0), (9, 16.0), (10, 49.0), (11, 36.0)
+    (7, 42.0), (8, 64.0), (10, 17.0)
+]
+
+priv fn any(mut t: santa.Tape) -> f32 { t.hiss() * 0.5 + 0.5 }
+priv fn herz(key: f32) -> f32 { 440.0 * std.f32.exp((key - 48.0) * 0.05776227) }
+priv fn raise(x: f32, y: f32) -> f32 { std.f32.exp(y * std.f32.ln(x)) }
+/// A hill on the scale of pitch: 1 at `top`, and `wide` octaves to either side of it.
+priv fn hill(hz: f32, top: f32, wide: f32) -> f32 {
+    let x = std.f32.ln(hz / top) * 1.442695 / wide
+    std.f32.exp(0.0 - x * x)
+}
+
+/// Something that never quite holds still, and is back where it began when the tape comes round.
+priv struct Drift {
+    a: [f32; 6]
+    m: [f32; 6]
+    p: [f32; 6]
+}
+priv fn drift(mut t: santa.Tape, low: f32, high: f32) -> Drift {
+    let d = Drift { a: [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0], m: [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0], p: [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0] }
+    for i in 0u64..6 {
+        d.a[i] = 0.35 + 0.45 * any(mut t)
+        d.m[i] = std.f32.floor(santa.mixf(low, high, any(mut t)) + 0.5)
+        d.p[i] = any(mut t)
+    }
+    d
+}
+priv fn Drift.at(d: Drift, k: f32) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0u64..6 { sum += d.a[i] * std.f32.sin(TURN * std.f32.fract(d.m[i] * k + d.p[i])) }
+    sum
+}
+
+/// One turn of a wave from the strengths of its harmonics. `bend` 0 lines them up as a bow does.
+priv fn wave(amps: Vec<f32>, bend: f32) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(CIRCLE + 1, 0.0f32)
+    for k in 0..amps.len() {
+        let n = (k + 1).to_f32()
+        let w = TURN * n / CIRCLE.to_f32()
+        let c = std.f32.cos(w)
+        let s = std.f32.sin(w)
+        let from = bend * n * n
+        let a = amps[k] * std.f32.sin(from)
+        let b = amps[k] * std.f32.cos(from)
+        for i in 0..CIRCLE {
+            out[i] = out[i] + a
+            let q = a * c + b * s
+            b = b * c - a * s
+            a = q
+        }
+    }
+    out[CIRCLE] = out[0]
+    move out
+}
+/// What the bow gives the bridge: a sawtooth, its corner rounded by the string, no two harmonics quite as they should be.
+priv fn rubbed(mut t: santa.Tape, hz: f32, corner: f32, most: f32, rough: f32) -> Vec<f32> {
+    let amps: Vec<f32> = Vec.with_capacity(256)
+    for n in 1u32..260 {
+        let f = hz * n.to_f32()
+        if f > most { break }
+        let x = f / corner
+        amps.push((1.0 + rough * t.hiss()) / n.to_f32() / (1.0 + x * x))
+    }
+    wave(amps, 0.0)
+}
+
+/// How one player holds a note for one turn of the tape.
+priv struct Holding {
+    cycles: u64
+    gain: f32
+    /// Turns of the wrist to the tape, and how far each goes in cents.
+    shakes: f32
+    cents: f32
+    /// Unsteadiness from one period to the next, in periods.
+    grit: f32
+    /// Slow unsteadiness of pitch, in cents, and of strength.
+    sway: f32
+    swell: f32
+}
+priv fn hold(mut out: Vec<f32>, mut t: santa.Tape, rate: f32, x: Vec<f32>, y: Vec<f32>, h: Holding) {
+    let n = out.len()
+    let long = n.to_f32() / rate
+    let hz = h.cycles.to_f32() / long
+    let pitch = drift(mut t, 1.0, 2.0 + 3.0 * long)
+    let loud = drift(mut t, 1.0, 2.0 + 6.0 * long)
+    let tint = drift(mut t, 1.0, 2.0 + 9.0 * long)
+    let wrist = drift(mut t, 1.0, 1.0 + 2.0 * long)
+    let first = any(mut t)
+    // Cents of swing into periods of lead and lag.
+    let reach = if h.shakes > 0.0 { h.cents * 0.00057779 * hz * long / h.shakes / TURN } else { 0.0f32 }
+    let slow = h.sway * 0.00057779 * hz * long / 3.0 / TURN
+    let shake: Vec<f32> = Vec.with_capacity(h.cycles + 1)
+    for i in 0..h.cycles { shake.push(t.hiss()) }
+    shake.push(shake[0])
+    let step = 32u64
+    let lead = [0.0f32, 0.0]
+    let g = [0.0f32, 0.0]
+    let mixes = [0.0f32, 0.0]
+    let at = (any(mut t) * n.to_f32()).to_u64() % n
+    let whole = 0u64
+    let i = 0u64
+    let k: f32 = 0.0
+    let len = n.to_f32()
+    while i < n {
+        for e in 0u64..2 {
+            let u = std.f32.min((i + e * step).to_f32(), len) / len
+            lead[e] = reach * (1.0 + 0.18 * wrist.at(u)) * std.f32.sin(TURN * std.f32.fract(h.shakes * u + first)) + slow * pitch.at(u)
+            g[e] = h.gain * (1.0 + h.swell * loud.at(u))
+            mixes[e] = std.f32.clamp(0.5 + 0.36 * tint.at(u), 0.0, 1.0)
+        }
+        let span = std.f32.min(step.to_f32(), (n - i).to_f32())
+        for j in 0..step {
+            if i + j >= n { break }
+            let v = j.to_f32() / span
+            let p = at.to_f32() / len
+            let jolt = h.grit * santa.mixf(shake[whole], shake[whole + 1], p)
+            let q = std.f32.fract(p + santa.mixf(lead[0], lead[1], v) + jolt + 64.0) * 2048.0
+            let c = std.num.min(q.to_u64(), CIRCLE - 1)
+            let d = q - c.to_f32()
+            let one = x[c] + (x[c + 1] - x[c]) * d
+            let two = y[c] + (y[c + 1] - y[c]) * d
+            out[i + j] = out[i + j] + (one + (two - one) * santa.mixf(mixes[0], mixes[1], v)) * santa.mixf(g[0], g[1], v)
+            at += h.cycles
+            if at >= n {
+                at -= n
+                whole = if whole + 1 >= h.cycles { 0u64 } else { whole + 1 }
+            }
+        }
+        i += step
+    }
+}
+/// Hair on a string, or breath on an edge: noise that comes and goes with the wave, and has no seam either.
+priv fn hush(mut out: Vec<f32>, mut t: santa.Tape, cycles: u64, gain: f32, high: f32, low: f32, beat: f32) {
+    let n = out.len()
+    let src: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n { src.push(t.hiss()) }
+    let y: f32 = 0.0
+    let y2: f32 = 0.0
+    let z: f32 = 0.0
+    let at = 0u64
+    for i in n - 4000..n * 2 {
+        let j = if i >= n { i - n } else { i }
+        y += (src[j] - y) * high
+        y2 += (y - y2) * high
+        z += (y2 - z) * low
+        if i < n { continue }
+        let p = at.to_f32() / n.to_f32()
+        out[j] = out[j] + (y2 - z) * gain * (1.0 - beat + 2.0 * beat * p * p)
+        at += cycles
+        if at >= n { at -= n }
+    }
+}
+/// Every tape as strong as the next.
+priv fn even(mut out: Vec<f32>, rms: f32) {
+    let sum: f32 = 0.0
+    for i in 0..out.len() { sum += out[i] * out[i] }
+    let g = rms / std.f32.sqrt(sum / out.len().to_f32())
+    for i in 0..out.len() { out[i] = out[i] * g }
+}
+/// A tape as near `long` as holds a whole number of periods.
+priv fn lap(hz: f32, long: f32, rate: f32) -> (u64, Vec<f32>) {
+    let cycles = (hz * long + 0.5).to_u64()
+    (cycles, Vec.filled((cycles.to_f32() * rate / hz + 0.5).to_u64(), 0.0f32))
+}
+
+/// The soloist's string.
+priv fn solo(key: f32) -> Vec<f32> {
+    let t = santa.Tape.of(0.001)
+    t.seed = 4000 + (key * 91.0).to_u64()
+    let hz = herz(key)
+    let (cycles, out) = lap(hz, 1.15, santa.RATE)
+    let corner = 5200.0 + 0.8 * hz
+    let x = rubbed(mut t, hz, corner, 13500.0, 0.16)
+    let y = rubbed(mut t, hz, corner * 0.80, 13500.0, 0.30)
+    hold(mut out, mut t, santa.RATE, x, y, Holding { cycles, gain: 1.0, shakes: 0.0, cents: 0.0, grit: 0.0035, sway: 2.2, swell: 0.035 })
+    hush(mut out, mut t, cycles, santa.mixf(0.10, 0.24, std.f32.clamp((key - 36.0) / 48.0, 0.0, 1.0)), 0.62, 0.11, 0.6)
+    even(mut out, 0.2)
+    move out
+}
+/// A section: each with a wrist, a pitch and a bow of their own.
+priv fn desks(key: f32) -> Vec<f32> {
+    let t = santa.Tape.of(0.001)
+    t.seed = 7000 + (key * 91.0).to_u64()
+    let hz = herz(key)
+    let (cycles, out) = lap(hz, 2.2, SLOW)
+    let high = std.f32.clamp((key - 7.0) / 40.0, 0.0, 1.0)
+    let corner = santa.mixf(1500.0, 4200.0, high)
+    let kinds: Vec<Vec<f32>> = Vec.with_capacity(4)
+    for i in 0u32..4 { kinds.push(rubbed(mut t, hz, corner * (0.75 + 0.5 * any(mut t)), 10500.0, 0.35)) }
+    let players = if key < 22.0 { 5u32 } else { 9u32 }
+    for i in 0u32..players {
+        let off = (hz * 2.2 * 0.00057779 * 7.0 * t.hiss())
+        let more = if off < 0.0 { 0u64 } else { (off + 0.5).to_u64() }
+        let less = if off < 0.0 { (0.5 - off).to_u64() } else { 0u64 }
+        let shakes = std.f32.floor(2.2 * (4.9 + 1.4 * any(mut t)) + 0.5)
+        let gain = 0.8 + 0.4 * any(mut t)
+        let cents = santa.mixf(5.0, 15.0, high) * (0.7 + 0.6 * any(mut t))
+        let h = Holding { cycles: cycles + more - less, gain, shakes, cents, grit: 0.004, sway: 4.0, swell: 0.12 }
+        hold(mut out, mut t, SLOW, kinds[(i % 4).to_u64()], kinds[((i + 1 + i / 4) % 4).to_u64()], h)
+    }
+    hush(mut out, mut t, cycles, 0.16, 0.45, 0.10, 0.2)
+    even(mut out, 0.2)
+    move out
+}
+
+/// A partial that dies by `db` a second.
+priv fn ping(mut out: Vec<f32>, rate: f32, at: f32, hz: f32, db: f32, gain: f32) {
+    let first = (at * rate).to_u64()
+    let w = TURN * hz / rate
+    let r = std.f32.exp(0.0 - db * 0.1151293 / rate)
+    let c = std.f32.cos(w) * r
+    let s = std.f32.sin(w) * r
+    let a: f32 = 0.0
+    let b = gain
+    let last = std.num.min(out.len(), first + (80.0 / db * rate).to_u64())
+    for i in first..last {
+        out[i] = out[i] + a
+        let q = a * c + b * s
+        b = b * c - a * s
+        a = q
+    }
+}
+priv fn ending(mut out: Vec<f32>, part: f32) {
+    let n = (out.len().to_f32() * part).to_u64()
+    let from = out.len() - n
+    for i in 0..n {
+        let k = 1.0 - (i + 1).to_f32() / n.to_f32()
+        out[from + i] = out[from + i] * k * k * (3.0 - 2.0 * k)
+    }
+}
+/// Fingers instead of the bow: a few players, almost together.
+priv fn pluck(key: f32) -> Vec<f32> {
+    let t = santa.Tape.of(0.001)
+    t.seed = 9000 + (key * 91.0).to_u64()
+    let hz = herz(key)
+    let out: Vec<f32> = Vec.filled((SLOW * 0.95).to_u64(), 0.0f32)
+    for who in 0u32..3 {
+        let at = 0.001 + 0.006 * who.to_f32() * (0.6 + 0.8 * any(mut t))
+        let own = hz * (1.0 + 0.0022 * t.hiss())
+        for n in 1u32..80 {
+            let k = n.to_f32()
+            let f = own * k * std.f32.sqrt(1.0 + 0.00008 * k * k)
+            if f > 9000.0 { break }
+            let x = f / (1300.0 + hz)
+            ping(mut out, SLOW, at, f, 16.0 + 0.045 * hz + 0.022 * f, std.f32.sin(k * 3.1415927 * 0.19) / k / (1.0 + x * x))
+        }
+    }
+    for i in 0..(0.012 * SLOW).to_u64() { out[i] = out[i] + t.hiss() * 0.10 * std.f32.exp(0.0 - i.to_f32() / 60.0) * std.f32.min(1.0, i.to_f32() / 12.0) }
+    ending(mut out, 0.3)
+    even(mut out, 0.1)
+    move out
+}
+/// Calfskin over copper, at key 17.
+priv fn drum() -> Vec<f32> {
+    let t = santa.Tape.of(0.001)
+    let out: Vec<f32> = Vec.filled((SLOW * 1.7).to_u64(), 0.0f32)
+    let hz = herz(17.0)
+    for m in [(1.0f32, 13.0f32, 1.0f32), (1.504, 15.0, 0.62), (1.742, 60.0, 0.30), (2.0, 20.0, 0.40), (2.245, 75.0, 0.18), (2.494, 28.0, 0.22), (2.98, 38.0, 0.13), (3.46, 50.0, 0.08), (0.85, 95.0, 0.55), (4.1, 90.0, 0.07), (5.3, 130.0, 0.06)] {
+        ping(mut out, SLOW, 0.0, hz * m.0, m.1, m.2)
+        ping(mut out, SLOW, 0.0, hz * m.0 * 1.0025, m.1 * 1.2, m.2 * 0.35)
+    }
+    let y: f32 = 0.0
+    for i in 0..(0.06 * SLOW).to_u64() {
+        y += (t.hiss() - y) * 0.10
+        out[i] = out[i] + y * 1.5 * std.f32.exp(0.0 - i.to_f32() / 260.0) * std.f32.min(1.0, i.to_f32() / 30.0)
+    }
+    ending(mut out, 0.4)
+    even(mut out, 0.12)
+    move out
+}
+/// The hair taking hold of the string.
+priv fn bite() -> Vec<f32> {
+    let t = santa.Tape.of(0.001)
+    let n = (0.09 * SLOW).to_u64()
+    let out: Vec<f32> = Vec.filled(n, 0.0f32)
+    let y: f32 = 0.0
+    let z: f32 = 0.0
+    for i in 0..n {
+        let k = i.to_f32() / n.to_f32()
+        y += (t.hiss() - y) * 0.55
+        z += (y - z) * 0.16
+        out[i] = (y - z) * std.f32.min(1.0, k * 8.0) * (1.0 - k) * (1.0 - k)
+    }
+    even(mut out, 0.1)
+    move out
+}
+
+/// What a harmonic at `f`, the `n`th, is worth on each of the winds.
+priv fn colour(who: u32, hz: f32, n: f32, f: f32) -> f32 {
+    match who {
+        6 => {
+            // Hardly more than a sine at the top, and a little reed-like at the bottom.
+            let low = std.f32.clamp((660.0 - hz) / 400.0, 0.0, 1.0)
+            let first = if n < 1.5 { 1.0 - 0.35 * low } else { 1.0f32 }
+            first * std.f32.exp(0.0 - (n - 1.0) * santa.mixf(1.45, 0.62, low)) * (if n > 1.5 && n < 2.5 { 1.25f32 } else { 1.0 })
+        }
+        7 => (0.16 + 1.0 * hill(f, 1250.0, 0.75) + 0.42 * hill(f, 3000.0, 0.42)) / (1.0 + raise(f / 3600.0, 4.0))
+        8 => {
+            let even = n.to_u32() % 2 == 0
+            let up = std.f32.clamp(f / 2200.0, 0.0, 1.0)
+            let held = if even { 0.05 + 0.75 * up * up } else { 1.0f32 }
+            held / raise(n, 0.95) / (1.0 + raise(f / 2300.0, 3.0))
+        }
+        9 => (0.10 + hill(f, 480.0, 0.62) + 0.28 * hill(f, 1180.0, 0.45)) / (1.0 + raise(f / 1900.0, 3.0))
+        10 => (0.30 + hill(f, 330.0, 0.9)) / raise(n, 0.45) / (1.0 + raise(f / 820.0, 2.6))
+        _ => (0.40 + hill(f, 1150.0, 0.95)) / raise(n, 0.35) / (1.0 + raise(f / 2100.0, 2.8))
+    }
+}
+priv fn wind(who: u32, key: f32) -> Vec<f32> {
+    let t = santa.Tape.of(0.001)
+    t.seed = 11000 + who.to_u64() * 977 + (key * 91.0).to_u64()
+    let hz = herz(key)
+    let (cycles, out) = lap(hz, 0.62, SLOW)
+    let a: Vec<f32> = Vec.with_capacity(128)
+    let b: Vec<f32> = Vec.with_capacity(128)
+    for n in 1u32..200 {
+        let f = hz * n.to_f32()
+        if f > 9500.0 { break }
+        let g = colour(who, hz, n.to_f32(), f)
+        a.push(g * (1.0 + 0.10 * t.hiss()))
+        b.push(g * (1.0 + 0.24 * t.hiss()))
+    }
+    let bend = if who == 6 || who == 8 { 0.7f32 } else { 0.05 }
+    let i = (who - 6).to_u64()
+    hold(mut out, mut t, SLOW, wave(a, bend), wave(b, bend), Holding { cycles, gain: 1.0, shakes: 0.0, cents: 0.0, grit: [0.0015f32, 0.0012, 0.0010, 0.0022, 0.0025, 0.0014][i], sway: 1.8, swell: 0.03 })
+    even(mut out, 0.2)
+    let far = std.f32.clamp(hz / 2600.0, 0.03, 0.4)
+    hush(mut out, mut t, cycles, [0.075f32, 0.016, 0.018, 0.022, 0.018, 0.012][i], [0.45f32, 0.5, 0.35, 0.22, 0.18, 0.4][i], far, 0.35)
+    even(mut out, 0.2)
+    move out
+}
+
+/// The wood. What each ear gets back from one tap on the bridge, left and then right.
+/// 0 the solo violin, 1 the violins, 2 the violas, 3 the cellos, 4 the basses.
+priv fn body(who: u32) -> Vec<f32> {
+    let i = who.to_u64()
+    let one = (0.075 * santa.RATE).to_u64()
+    let l: Vec<f32> = Vec.filled(one, 0.0f32)
+    let r: Vec<f32> = Vec.filled(one, 0.0f32)
+    let t = santa.Tape.of(0.001)
+    t.seed = [1713u64, 1737, 1700, 1690, 1717][i]
+    // The air in it, the arch and the two great modes of the plates; how strong, and how sharp.
+    let size = [1.0f32, 1.0, 0.80, 0.375, 0.235][i]
+    for m in [(278.0f32, 1.05f32, 13.0f32), (402.0, 0.30, 22.0), (458.0, 1.0, 24.0), (548.0, 1.05, 26.0), (690.0, 0.42, 24.0)] {
+        let hz = m.0 * size
+        let g = m.1 * TURN * hz / m.2 / santa.RATE
+        let db = 27.2875 * hz / m.2
+        ping(mut l, santa.RATE, 0.0005, hz, db, g)
+        ping(mut r, santa.RATE, 0.0005, hz, db, g)
+    }
+    // Above them the modes crowd together: a hollow, then the hill of the bridge, then the long way down.
+    let up = [1.0f32, 1.0, 0.86, 0.60, 0.42][i]
+    let same = [0.82f32, 0.55, 0.55, 0.6, 0.7][i]
+    let f = 800.0 * size
+    while f < 11000.0 {
+        let hz = f * (1.0 + 0.03 * t.hiss())
+        let x = hz / (3600.0 * up)
+        let shape = (0.36 + 0.50 * hill(hz, 2500.0 * up, 0.55)) / (1.0 + raise(x, 2.6))
+        let q = 24.0 + 14.0 * any(mut t)
+        let g = shape * (0.45 + 0.75 * any(mut t)) * TURN * hz / q / santa.RATE * (if t.hiss() > 0.0 { 1.0f32 } else { 0.0f32 - 1.0 })
+        let g2 = if any(mut t) < same { g } else { 0.0 - g }
+        let db = 27.2875 * hz / q
+        ping(mut l, santa.RATE, 0.0005, hz, db, g)
+        ping(mut r, santa.RATE, 0.0005 + 0.0002 * any(mut t) * (1.0 - same), hz, db, g2)
+        f = f * (1.045 + 0.035 * any(mut t))
+    }
+    ending(mut l, 0.3)
+    ending(mut r, 0.3)
+    for v in r { l.push(v) }
+    move l
+}
+
+pub fn strings_sound(id: u32) -> Vec<f32> {
+    if id < S_BITE { return body(id - S_BODY) }
+    if id < S_SOLO { return bite() }
+    if id < S_DESKS { return solo(SOLO_AT[(id - S_SOLO).to_u64()]) }
+    if id < S_PLUCK { return desks(DESK_AT[(id - S_DESKS).to_u64()]) }
+    if id < S_DRUM { return pluck(PLUCK_AT[(id - S_PLUCK).to_u64()]) }
+    if id < S_WINDS { return drum() }
+    if id - S_WINDS >= 27 { return Vec.filled(1, 0.0f32) }
+    let w = WIND_AT[(id - S_WINDS).to_u64()]
+    wind(w.0, w.1)
+}

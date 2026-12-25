@@ -4,6 +4,7 @@ namespace opera
 pub fn mesh(shape: u32) -> santa.Mesh {
     if shape < RIM { return valley.mesh(shape) }
     if shape < DRAPE { return piano_mesh(shape) }
+    if shape == FIDDLE { return fiddle_mesh() }
     hall_mesh(shape)
 }
 priv fn Game.sees(g: Game, p: santa.V3, r: f32) -> bool {
@@ -17,7 +18,7 @@ priv fn Game.sees(g: Game, p: santa.V3, r: f32) -> bool {
 /// Everything that stands still and is in front of the eye.
 pub fn Game.scenery(g: Game, mut b: santa.Batch) {
     for list in [0u32, 1] {
-        for k in if list == 0 { g.hall.items } else { g.grand } {
+        for k in if list == 0 { g.hall.items } else if g.song == APPASSIONATA { g.grand } else { g.desks } {
             let r = std.f32.max(k.half.x, std.f32.max(k.half.y, k.half.z)) * 1.5
             let d = g.eye.sub(k.f.p).len()
             // Through opera glasses everything is nearer.
@@ -28,16 +29,22 @@ pub fn Game.scenery(g: Game, mut b: santa.Batch) {
 }
 /// What on the stage throws a shadow.
 pub fn Game.shades(g: Game, mut b: santa.Batch) {
-    for k in g.grand { b.put(k.shape, k.f, k.half, k.bevel, k.mat, k.hue) }
+    for k in if g.song == APPASSIONATA { g.grand } else { g.desks } { b.put(k.shape, k.f, k.half, k.bevel, k.mat, k.hue) }
 }
-/// The pianist and the keys.
+/// Whoever plays.
 pub fn Game.actors(g: Game, mut b: santa.Batch) {
+    if g.song != APPASSIONATA {
+        let t = turn(g.at, g.clock, g.long)
+        g.concerts[g.song.to_u64()].orchestra(mut b, t, g.mood, g.eye, g.look.sub(g.eye).unit(santa.UP), g.half, g.who)
+        if t.come > 0.001 { g.fiddler.draw(mut b) }
+        return
+    }
     let k = keyboard().p
     let far = g.eye.sub(k).len() * std.f32.min(1.0, g.half * 1.7)
     if g.sees(k, 2.5) {
         draw_action(mut b, g.tune.keys(g.at), g.tune.pedal(g.at), far)
         // Behind the door he is nobody's business.
-        let t = turn(g.at, g.clock)
+        let t = turn(g.at, g.clock, g.long)
         if t.come > 0.001 { g.man.draw(mut b, g.tune, t, g.who) }
     }
 }
@@ -49,7 +56,7 @@ pub fn Game.crowd(g: Game, mut b: santa.Batch) {
 pub fn Game.airs(g: Game, mut b: santa.Batch) {
     let new = g.clock - g.swapped
     if new < 1.6 {
-        let o = g.man.body(turn(g.at, g.clock)).chest.p
+        let o = if g.song == APPASSIONATA { g.man.body(turn(g.at, g.clock, g.long)).chest.p } else { g.fiddler.face().sub(santa.UP.scale(0.3)) }
         for i in 0u32..46 {
             let a = 6.2831855 * rnd(i, 5)
             let r = 0.15 + (0.35 + 0.75 * rnd(i, 6)) * smooth(-0.6, 1.0, new)
@@ -82,7 +89,7 @@ pub fn Game.lens(g: Game, aspect: f32) -> Vec<f32> {
     let half = g.half * if aspect < 1.0 && (g.view != KEYS || g.film) { santa.mixf(1.0, 1.35, smooth(0.1, 0.5, g.half)) } else { 1.0 }
     let out: Vec<f32> = []
     for x in glass(g.eye, g.look, half, aspect, 0.05, 90.0) { out.push(x) }
-    for x in glass(SPOT, santa.v3(0.9, 1.1, 2.6), 0.30, 1.0, 5.0, 20.0) { out.push(x) }
+    for x in if g.song == APPASSIONATA { glass(SPOT, santa.v3(0.9, 1.1, 2.6), 0.30, 1.0, 5.0, 20.0) } else { glass(SPOT, santa.v3(0.3, 1.0, 2.6), 0.44, 1.0, 5.0, 22.0) } { out.push(x) }
     for x in [g.eye.x, g.eye.y, g.eye.z, g.clock, right.x, right.y, right.z, aspect, up.x, up.y, up.z, half, fwd.x, fwd.y, fwd.z, g.mood.house, SPOT.x, SPOT.y, SPOT.z, 1.0] { out.push(x) }
     g.lamps(mut out)
     move out

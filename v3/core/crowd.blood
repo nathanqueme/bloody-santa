@@ -116,8 +116,8 @@ priv fn guest(mut b: santa.Batch, mut d: santa.Batch, f: santa.Frame, m: Mood, g
     let trunk = santa.Frame.along(f.world(hips), f.y.add(f.x.scale(sway)).add(f.z.scale(-0.07 * (1.0 - up))), f.spin(g.pal * 0.2 * chat + std.f32.clamp(toward, -0.7, 0.7) * angry).z)
     let chest = trunk.moved(santa.v3(0.0, q.torso * q.k + 0.005 * std.f32.sin(t * 1.5), 0.0))
     let neck = chest.p.add(chest.y.mix(santa.UP, 0.5).scale(q.neck * q.k)).add(trunk.z.scale(if g.kind == DEER { 0.10 } else { 0.02 }))
-    // Eyes on the pianist, on a friend, or on whoever claps too early.
-    let at = santa.v3(1.9, 1.5, 2.5).sub(neck)
+    // Eyes on whoever plays, on a friend, or on whoever claps too early.
+    let at = m.star.sub(neck)
     let a = trunk.x.dot(at)
     let z = trunk.z.dot(at)
     let yaw = std.f32.clamp(std.f32.atan2(a, z), -0.9, 0.9) + 0.08 * std.f32.sin(t * 0.23)

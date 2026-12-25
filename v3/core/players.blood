@@ -1,0 +1,602 @@
+/// The violinist and the orchestra: how they stand, sit and hold what they play.
+///
+/// A violin has a frame of its own: from the end under the chin, `z` along the neck to the scroll, `y` up out of
+/// its face, `x` to the player's left, where the lowest string is. All of it in metres, and as big as a real one.
+namespace opera
+
+/// The body, the length of string that sounds, and where the bridge is.
+priv const BODY: f32 = 0.355
+priv const STRING_L: f32 = 0.328
+priv const BRIDGE: f32 = 0.160
+priv const NUT: f32 = 0.488
+priv const BOW_L: f32 = 0.74
+priv const AMBER: santa.V3 = santa.V3 { x: 0.52, y: 0.17, z: 0.015 }
+priv const EBONY: santa.V3 = santa.V3 { x: 0.022, y: 0.017, z: 0.016 }
+priv const BELLY: santa.V3 = santa.V3 { x: 0.74, y: 0.31, z: 0.07 }
+priv const SILVER: santa.V3 = santa.V3 { x: 0.86, y: 0.87, z: 0.90 }
+
+/// Where the soloist stands.
+pub fn solo_spot() -> santa.Frame { santa.Frame.at(santa.v3(1.70, STAGE + 0.24, 0.95), 3.02) }
+
+priv fn plump(x: f32) -> f32 { x * x * std.f32.sqrt(x.abs()) }
+/// Half the width of a violin's body at `u`, 0 at the chin to 1 at the neck.
+priv fn waist(u: f32) -> f32 {
+    let low = 0.104 * std.f32.sqrt(std.f32.max(0.0, 1.0 - plump((u - 0.27) / 0.275)))
+    let high = 0.084 * std.f32.sqrt(std.f32.max(0.0, 1.0 - plump((u - 0.79) / 0.215)))
+    let mid = if u > 0.16 && u < 0.92 { 0.055 + 0.10 * (u - 0.60) * (u - 0.60) } else { 0.0 }
+    std.f32.max(std.f32.max(low, high), mid)
+}
+/// The body of a violin: 1 metre is 1 metre, so its `half` is 1 for a violin and more for its bigger brothers.
+pub fn fiddle_mesh() -> santa.Mesh {
+    let m = santa.Mesh { verts: [], idx: [] }
+    let n = 40u32
+    // Ends bunch together, where it turns fastest.
+    let us: Vec<f32> = []
+    for i in 0..n { us.push(0.5 - 0.5 * std.f32.cos(3.1415927 * i.to_f32() / (n - 1).to_f32())) }
+    // The face and the back, arched.
+    for side in 0u32..2 {
+        let s: f32 = if side == 0 { 1.0 } else { -1.0 }
+        let from = (m.verts.len() / 6).to_u32()
+        for i in 0..n {
+            let u = us[i.to_u64()]
+            let w = waist(u) + 0.0025
+            for j in 0u32..9 {
+                let k = j.to_f32() / 4.0 - 1.0
+                let rise = 0.014 * (1.0 - k * k) * std.f32.min(1.0, w * 14.0)
+                let y = if side == 0 { rise } else { -0.032 - rise }
+                let nrm = santa.v3(k * 0.35, 1.0, 0.0).unit(santa.UP)
+                m.dot(santa.v3(k * w, y, u * BODY), santa.v3(nrm.x, nrm.y * s, 0.0))
+            }
+        }
+        m.grid(from, 9, n)
+    }
+    // Its ribs.
+    for side in 0u32..2 {
+        let s: f32 = if side == 0 { 1.0 } else { -1.0 }
+        let from = (m.verts.len() / 6).to_u32()
+        for i in 0..n {
+            let u = us[i.to_u64()]
+            let a = waist(std.f32.max(0.0, u - 0.01))
+            let b = waist(std.f32.min(1.0, u + 0.01))
+            let nrm = santa.v3(s, 0.0, s * 0.0 - (b - a) / (0.02 * BODY)).unit(santa.v3(s, 0.0, 0.0))
+            for y in [0.0f32, -0.032] { m.dot(santa.v3(s * waist(u), y, u * BODY), nrm) }
+        }
+        m.grid(from, 2, n)
+    }
+    move m
+}
+/// Where string `s` is `z` along: over the bridge, and lower towards the nut.
+priv fn string_at(s: f32, z: f32) -> santa.V3 {
+    let k = (z - BRIDGE) / STRING_L
+    santa.v3(santa.mixf(0.0170, 0.0082, k) * (1.0 - s * 0.6667), santa.mixf(0.036 + 0.004 * (1.0 - (s - 1.5).abs() / 1.5), 0.0135, k), z)
+}
+/// Where a finger stops it, that many half steps over the open string.
+priv fn stop_at(half: f32) -> f32 { BRIDGE + STRING_L * std.f32.exp(-0.0577623 * half) }
+
+/// A violin at `v`, `k` times as big. With all its fittings from near.
+priv fn draw_fiddle(mut b: santa.Batch, v: santa.Frame, k: f32, near: bool, hue: santa.V3) {
+    let one = santa.v3(k, k, k)
+    b.put(FIDDLE, v, one, 0.0, M_VARNISH, hue)
+    let g = santa.Frame { p: v.p, x: v.x, y: v.y, z: v.z }
+    // Neck and fingerboard, black and slim.
+    b.put(santa.BOX, santa.Frame { p: g.world(santa.v3(0.0, 0.006, 0.415).scale(k)), ..g }, santa.v3(0.0125, 0.009, 0.076).scale(k), 0.007 * k, M_VARNISH, hue)
+    let f0 = g.world(santa.v3(0.0, 0.0235, 0.225).scale(k))
+    let f1 = g.world(santa.v3(0.0, 0.0095, 0.490).scale(k))
+    let board = santa.Frame.along(f0.mix(f1, 0.5), g.y, f1.sub(f0))
+    b.put(santa.BOX, board, santa.v3(0.0145, 0.0035, 0.1325).scale(k), 0.003 * k, M_LACQUER, EBONY)
+    // The scroll and its pegs.
+    b.put(santa.BOX, santa.Frame { p: g.world(santa.v3(0.0, -0.002, 0.525).scale(k)), ..g }.pitch(-0.16), santa.v3(0.012, 0.012, 0.040).scale(k), 0.008 * k, M_VARNISH, hue)
+    b.put(if near { santa.BALL } else { valley.FAR_BALL }, santa.Frame { p: g.world(santa.v3(0.0, -0.010, 0.574).scale(k)), ..g }, santa.v3(0.020, 0.019, 0.019).scale(k), 0.0, M_VARNISH, hue)
+    // The bridge and the tailpiece.
+    b.put(santa.BOX, santa.Frame { p: g.world(santa.v3(0.0, 0.024, BRIDGE).scale(k)), ..g }, santa.v3(0.0205, 0.0145, 0.0017).scale(k), 0.001 * k, santa.M_PLAIN, BELLY)
+    b.put(santa.BOX, santa.Frame { p: g.world(santa.v3(0.0, 0.025, 0.060).scale(k)), ..g }.pitch(0.06), santa.v3(0.018, 0.004, 0.052).scale(k), 0.003 * k, M_LACQUER, EBONY)
+    if !near { return }
+    for i in 0u32..4 {
+        let s: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let p = g.world(santa.v3(0.026 * s, 0.0, 0.506 + 0.013 * i.to_f32()).scale(k))
+        b.limb(g.world(santa.v3(0.0, 0.0, 0.506 + 0.013 * i.to_f32()).scale(k)), p, 0.0028 * k, M_LACQUER, EBONY)
+        b.put(santa.BALL, santa.Frame { p, ..g }, santa.v3(0.0035, 0.007, 0.0095).scale(k), 0.0, M_LACQUER, EBONY)
+        let s4 = i.to_f32()
+        let a = g.world(string_at(s4, BRIDGE).scale(k))
+        b.limb(a, g.world(string_at(s4, NUT).scale(k)), (0.00105 - 0.00018 * s4) * k, M_STEEL, SILVER)
+        b.limb(a, g.world(santa.v3((1.5 - s4) * 0.008, 0.029, 0.108).scale(k)), 0.0009 * k, M_STEEL, SILVER)
+    }
+    // The two holes, like an f each, and the rest for the chin.
+    for s in [1.0f32, -1.0] {
+        b.limb(g.world(santa.v3(0.040 * s, 0.0118, 0.140).scale(k)), g.world(santa.v3(0.032 * s, 0.0130, 0.192).scale(k)), 0.0026 * k, santa.M_PLAIN, EBONY)
+        b.put(santa.BALL, santa.Frame { p: g.world(santa.v3(0.045 * s, 0.0105, 0.135).scale(k)), ..g }, santa.v3(0.0056, 0.0030, 0.0056).scale(k), 0.0, santa.M_PLAIN, EBONY)
+        b.put(santa.BALL, santa.Frame { p: g.world(santa.v3(0.027 * s, 0.0133, 0.196).scale(k)), ..g }, santa.v3(0.0045, 0.0028, 0.0045).scale(k), 0.0, santa.M_PLAIN, EBONY)
+    }
+    b.put(santa.BALL, santa.Frame { p: g.world(santa.v3(0.050, 0.020, 0.030).scale(k)), ..g }, santa.v3(0.036, 0.010, 0.027).scale(k), 0.0, M_LACQUER, EBONY)
+}
+/// A bow from the hand at `frog` along `d`; `hair` is the side its hair is on.
+priv fn draw_bow(mut b: santa.Batch, frog: santa.V3, d: santa.V3, hair: santa.V3, k: f32, near: bool) {
+    let tip = frog.add(d.scale(BOW_L * k))
+    let away = hair.scale(-0.017 * k)
+    b.limb(frog.add(away).sub(d.scale(0.03 * k)), tip.add(away.scale(0.75)), 0.0036 * k, M_VARNISH, santa.v3(0.30, 0.085, 0.03))
+    let f = santa.Frame.along(frog.mix(tip, 0.5), hair, d)
+    b.put(santa.BOX, f, santa.v3(0.0045, 0.0007, 0.5 * BOW_L - 0.012).scale(k), 0.0005, santa.M_PLAIN, santa.v3(0.92, 0.89, 0.80))
+    if !near { return }
+    b.put(santa.BOX, santa.Frame { p: frog.add(away.scale(0.5)).add(d.scale(0.018 * k)), ..f }, santa.v3(0.0065, 0.0095, 0.022).scale(k), 0.003 * k, M_LACQUER, EBONY)
+    b.put(santa.BOX, santa.Frame { p: tip.add(away.scale(0.4)), ..f }, santa.v3(0.0045, 0.0090, 0.006).scale(k), 0.002 * k, M_IVORY, santa.v3(0.92, 0.89, 0.80))
+}
+
+// ---- the soloist -----------------------------------------------------------
+/// The way from the wings, past the first violins.
+priv fn aisle(k: f32) -> santa.V3 {
+    let a = santa.v3(7.6, STAGE, 2.4)
+    let c = santa.v3(4.6, STAGE, 0.62)
+    let o = solo_spot().p
+    a.mix(c, k).mix(c.mix(o, k), k)
+}
+/// How a violin is held, and the bow on it.
+@derive(Copy)
+struct Hold {
+    v: santa.Frame
+    frog: santa.V3
+    /// From the hand to the tip.
+    d: santa.V3
+    hair: santa.V3
+}
+/// Where the left hand is: how far up the neck, over which string, and the middles of its finger ends in the violin's frame.
+@derive(Copy)
+struct Grasp {
+    z: f32
+    over: f32
+    tips: [santa.V3; 5]
+}
+priv fn grasp(n: Tone, press: f32) -> Grasp {
+    let base = std.f32.max(0.6, n.place)
+    let s = n.string.to_f32()
+    let half = n.key.to_f32() - [34.0f32, 41.0, 48.0, 55.0][n.string.to_u64()]
+    let tips: [santa.V3; 5] = [santa.ZERO; 5]
+    let own: [f32; 4] = [0.0, 1.9, 3.4, 5.1]
+    let grip = stop_at(base)
+    for i in 1u64..5 {
+        let f = i.to_u32() == n.finger
+        // The fingers behind the one that plays stay near the string; the others wait above it.
+        let up: f32 = if f { santa.mixf(0.018, 0.0, press) } else if i.to_u32() < n.finger { 0.004 } else { 0.012 + 0.003 * i.to_f32() }
+        let h = if f { half } else { base + own[i - 1] }
+        let z = stop_at(std.f32.max(0.5, h))
+        // Side by side, however narrow the steps get.
+        let at = string_at(s, z)
+        tips[i] = at.add(santa.v3(if f { 0.0 } else { -0.003 }, 0.0085 + up, 0.0))
+    }
+    for i in 0u64..4 {
+        let q = 4 - i
+        if q >= 2 && tips[q - 1].z - tips[q].z < 0.0165 && n.finger.to_u64() != q - 1 { tips[q - 1].z = tips[q].z + 0.0165 }
+    }
+    for i in 2u64..5 { if tips[i - 1].z - tips[i].z < 0.0165 && n.finger.to_u64() != i { tips[i].z = tips[i - 1].z - 0.0165 } }
+    tips[0] = santa.v3(0.022, 0.002, std.f32.max(grip - 0.012, 0.372))
+    Grasp { z: grip, over: smooth(0.375, 0.285, grip), tips }
+}
+/// The soloist at one moment.
+pub struct Fiddler {
+    body: Doll
+    hold: Hold
+    left: Hand
+    right: Hand
+}
+/// Where the player's fingers are, for whoever wants to see them.
+pub fn Fiddler.neck(f: Fiddler) -> santa.Frame { santa.Frame { p: f.hold.v.world(santa.v3(0.0, 0.0, 0.36)), ..f.hold.v } }
+pub fn Fiddler.face(f: Fiddler) -> santa.V3 { f.body.head.p }
+
+pub fn Concert.fiddler(c: Concert, t: Turn, kind: u32) -> Fiddler {
+    let q = build(kind)
+    let end = c.long
+    let gone = t.at > end
+    let spot = solo_spot()
+    // ---- his way: long steps, and each foot stays where it is put
+    let k = santa.clamp01(t.come)
+    let going = smooth(0.0, 0.03, k) * (1.0 - smooth(0.97, 1.0, k))
+    let p = aisle(k)
+    let ahead = aisle(santa.clamp01(k + 0.02)).sub(aisle(santa.clamp01(k - 0.02)))
+    let walk_yaw = std.f32.atan2(ahead.x, ahead.z) + if gone { 3.1415927f32 } else { 0.0 }
+    let turned = smooth(0.80, 1.0, k)
+    // Both ways round are given so that he turns towards the hall.
+    let yaw = santa.mixf(if gone { walk_yaw + 6.2831855 } else { walk_yaw + if walk_yaw < 0.0 { 6.2831855f32 } else { 0.0 } }, spot_yaw(), turned)
+    let pace_ = k * 11.0
+    let b = c.bowing(SOLO, t.at)
+    let up = smooth(-3.4, -1.9, t.at) * (1.0 - smooth(end + 1.4, end + 2.8, t.at))
+    let play = up * (1.0 - b.rest)
+    let loud = c.loud(t.at) * up
+    let i = next_tone(c.solo, t.at + 0.0001)
+    let slow = std.f32.sin(t.at * 0.83) + 0.6 * std.f32.sin(t.at * 0.47 + 1.0)
+    // ---- the trunk
+    let tall = 0.80 * q.k + 0.12
+    let bob = 0.02 * std.f32.sin(3.1415927 * (pace_ - std.f32.floor(pace_))) * going
+    let sway = play * (0.055 * slow + 0.10 * (b.on - 0.45) * b.hard)
+    let f = santa.Frame.at(p.add(santa.v3(0.0, tall + bob, 0.0)), yaw + play * (0.10 * slow - 0.06))
+    let lean = 0.02 + 0.95 * t.bow + play * (0.05 + 0.07 * loud + 0.03 * std.f32.sin(t.at * 1.1))
+    let hips = santa.Frame { p: f.p.sub(f.z.scale(0.12 * t.bow)), ..f }.pitch(-lean * 0.5).roll(-sway * 0.5)
+    let chest = hips.moved(santa.v3(0.0, q.torso * q.k, 0.0)).pitch(-lean * 0.5).roll(-sway * 0.6)
+    let neck = chest.p.add(chest.y.mix(santa.UP, 0.5).unit(santa.UP).scale(q.neck * q.k * 1.04)).add(chest.z.scale(if kind == DEER { 0.07 } else { 0.0 }))
+    // ---- the violin, under the chin or down at his side
+    let r = q.crown * q.k
+    let wide = q.shoulder.x * q.k
+    let along = santa.v3(0.66 + if kind == DEER { 0.20 } else { 0.0 }, 0.02 + 0.10 * loud, 0.74)
+    let z = chest.x.scale(along.x).add(santa.UP.mix(chest.y, 0.5).scale(along.y)).add(chest.z.scale(along.z)).unit(santa.UP)
+    // Its face tips to the hall.
+    let y = santa.UP.scale(0.86).add(chest.x.scale(-0.40)).add(chest.z.scale(0.34))
+    let chin = neck.add(chest.x.scale(0.13 * r)).add(chest.z.scale((if kind == DEER { 0.17 } else if kind == SANTA { 0.29 } else { 0.21 }) * r)).sub(santa.UP.scale((if kind == SANTA { 0.30 } else if kind == DEER { 0.30 } else { 0.245 }) * r))
+    let v = laid(chin, z, y)
+    let hang = laid(hips.world(santa.v3(wide + 0.13, -0.32, 0.10)), santa.UP.add(hips.z.scale(0.28)), hips.x)
+    let low = laid(chest.world(santa.v3(wide * 0.6, -0.20, 0.16 * r + 0.16)), chest.x.scale(0.55).add(chest.y.scale(0.45)).add(chest.z.scale(0.6)), chest.y.add(chest.z.scale(0.5)))
+    v = blended(blended(hang, low, up), v, play)
+    // ---- the bow
+    let now = if i > 0 { c.solo[i - 1] } else if c.solo.is_empty() { Tone { at: 0.0, hold: 0.0, key: 48, hard: 0.0, part: 0, how: 0, string: 2, finger: 0, place: 1.0 } } else { c.solo[0] }
+    let next = if i < c.solo.len() { c.solo[i] } else { now }
+    let gap = std.f32.max(0.02, next.at - now.at)
+    let move_ = std.f32.clamp(gap * 0.4, 0.03, 0.16)
+    let to = if i > 0 { smooth(next.at - move_, next.at, t.at) } else { 1.0 }
+    let s = santa.mixf(now.string.to_f32(), next.string.to_f32(), to)
+    let tilt = -0.40 + 0.265 * s
+    let d = santa.v3(std.f32.cos(tilt), std.f32.sin(tilt), 0.035 * std.f32.sin(t.at * 0.7))
+    let hair = santa.v3(std.f32.sin(tilt), -std.f32.cos(tilt), 0.0)
+    let touch = string_at(s, BRIDGE + 0.036 + 0.010 * (1.0 - b.hard)).sub(hair.scale(0.0015 + b.off + if b.pluck { 0.05f32 } else { 0.0 }))
+    let frog = v.world(touch.sub(d.scale(0.05 + 0.62 * b.on)))
+    let way = v.x.scale(d.x).add(v.y.scale(d.y)).add(v.z.scale(d.z))
+    let hw = v.x.scale(hair.x).add(v.y.scale(hair.y))
+    let side = hips.world(santa.v3(-wide - 0.13, -0.03, 0.10))
+    let idle = chest.world(santa.v3(-wide - 0.04, -0.24, 0.20)).mix(side, 1.0 - up)
+    let frog_ = idle.mix(frog, play)
+    let way_ = hips.z.scale(0.5).sub(santa.UP.scale(0.8)).add(hips.x.scale(0.15)).mix(way, play).unit(santa.UP)
+    let hair_ = hips.x.mix(hw, play)
+    hair_ = hair_.sub(way_.scale(hair_.dot(way_))).unit(santa.UP)
+    // ---- the left hand
+    let a = grasp(now, 1.0)
+    let g = grasp(next, to)
+    if now.finger == 0 { a = Grasp { z: g.z, over: g.over, ..grasp(Tone { string: next.string, ..now }, 0.0) } }
+    let gz = santa.mixf(a.z, g.z, to)
+    let over = santa.mixf(a.over, g.over, to)
+    // Long notes tremble, once they have begun.
+    let shake = play * (1.0 - to) * smooth(0.12, 0.35, t.at - now.at) * (1.0 - smooth(now.hold - 0.1, now.hold, t.at - now.at)) * (if now.hold > 0.32 && now.finger > 0 { 0.0042f32 } else { 0.0 }) * std.f32.sin(t.at * 34.0)
+    let hz = santa.v3(0.10 + 1.0 * over, 1.0, 0.0).unit(santa.UP)
+    let palm = santa.v3(-0.043 - 0.050 * over, -0.108 + 0.058 * over, gz - 0.036 + shake * 1.4)
+    let hx = santa.v3(0.0, 0.0, -1.0)
+    let hy = hz.cross(hx)
+    let tips: [santa.V3; 5] = [santa.ZERO; 5]
+    for j in 0u64..5 {
+        let e = a.tips[j].mix(g.tips[j], to).add(santa.v3(0.0, 0.0, if j > 0 { shake } else { 0.0 })).sub(palm)
+        tips[j] = santa.v3(e.dot(hx), e.dot(hy), e.dot(hz))
+    }
+    let left = Hand { hand: 0, f: santa.Frame { p: v.world(palm), x: turned_by(v, hx), y: turned_by(v, hy), z: turned_by(v, hz) }, tips }
+    // ---- the right hand: over the stick, the thumb below
+    let stick = santa.Frame.along(frog_, hair_.scale(-1.0), way_)
+    let rz = stick.z.scale(0.52).sub(stick.y.scale(0.80)).add(stick.x.scale(0.10 * play)).unit(santa.UP)
+    let ry = stick.y.scale(0.62).add(stick.z.scale(0.62))
+    let wrist = stick.world(santa.v3(0.006, 0.090, -0.050))
+    let rf = paw(1, wrist, rz, ry)
+    let rt: [santa.V3; 5] = [santa.ZERO; 5]
+    for j in 0u64..5 {
+        let l = if j == 0 { santa.v3(0.012, 0.000, 0.030) } else { santa.v3(-0.014, 0.012, 0.066 - 0.021 * (j - 1).to_f32()) }
+        rt[j] = rf.local(stick.world(l))
+    }
+    let right = Hand { hand: 1, f: rf, tips: rt }
+    // ---- the head: along the violin while he plays, to the hall when he does not
+    let gaze = santa.Frame.at(santa.ZERO, yaw).z
+    let dream = play * smooth(-0.1, 0.8, std.f32.sin(t.at * 0.31))
+    let eyes_ = if kind == DEER { v.z.scale(0.35).add(gaze.scale(0.65)) } else { v.z.scale(0.55).add(gaze.scale(0.45)) }
+    let glance = conductor_spot().sub(neck)
+    let look = gaze.mix(eyes_, play).mix(glance.unit(santa.UP), 0.45 * b.rest * up)
+    let head = santa.Frame.along(neck, santa.UP.add(chest.x.scale(0.20 * play)).add(gaze.scale(0.75 * t.bow)), look).pitch(-(0.10 * play + 0.04 * loud - 0.10 * dream) - 0.35 * t.bow)
+    let o = Doll { kind, dress: if kind == KID { 3 } else { 0 }, red_nose: true, level: 0, hips, chest, head, elbows: [santa.ZERO; 2], hands: [left.f.p, right.f.p], knees: [santa.ZERO; 2], feet: [santa.ZERO; 2], plays: true }
+    for h in 0u64..2 {
+        let sgn: f32 = if h == 0 { 1.0 } else { -1.0 }
+        let root = chest.world(santa.v3(q.shoulder.x * sgn, q.shoulder.y, q.shoulder.z).scale(q.k))
+        let long = std.f32.max(0.235, o.hands[h].sub(root).len() * 0.53)
+        let pole = if h == 0 { santa.UP.scale(-1.0).add(chest.x.scale(0.15)).sub(chest.z.scale(0.10)) } else { chest.x.scale(-0.8).sub(santa.UP.scale(0.55 + 0.25 * s)).sub(chest.z.scale(0.1)) }
+        o.elbows[h] = hinge(root, o.hands[h], long, long, pole)
+        // ---- feet
+        let hip = hips.world(santa.v3(q.hip * q.k * sgn, -0.03, 0.0))
+        let step = std.f32.sin(3.1415927 * pace_ + if h == 0 { 0.0f32 } else { 3.1415927 })
+        let flat = santa.Frame.at(p, yaw)
+        o.feet[h] = flat.world(santa.v3(0.095 * sgn, 0.055 + 0.07 * going * std.f32.max(0.0, std.f32.cos(3.1415927 * pace_ + if h == 0 { 0.0f32 } else { 3.1415927 })), going * 0.20 * step + 0.02 * sgn))
+        let leg = std.f32.max(0.18, o.feet[h].sub(hip).len() * 0.52)
+        o.knees[h] = hinge(hip, o.feet[h], leg, leg, hips.z)
+    }
+    Fiddler { body: o, hold: Hold { v, frog: frog_, d: way_, hair: hair_ }, left, right }
+}
+priv fn spot_yaw() -> f32 { 3.02 }
+priv fn turned_by(v: santa.Frame, a: santa.V3) -> santa.V3 { v.x.scale(a.x).add(v.y.scale(a.y)).add(v.z.scale(a.z)) }
+/// A violin's frame from the way of its neck and roughly the way of its face.
+priv fn laid(p: santa.V3, z: santa.V3, y: santa.V3) -> santa.Frame {
+    let a = z.unit(santa.UP)
+    let u = y.sub(a.scale(y.dot(a))).unit(santa.UP)
+    santa.Frame { p, x: u.cross(a), y: u, z: a }
+}
+priv fn blended(a: santa.Frame, b: santa.Frame, k: f32) -> santa.Frame { laid(a.p.mix(b.p, k), a.z.mix(b.z, k), a.y.mix(b.y, k)) }
+
+pub fn Fiddler.draw(f: Fiddler, mut b: santa.Batch) {
+    let work = santa.Batch.of(santa.SHAPES)
+    draw_doll(mut b, mut work, f.body)
+    draw_hand(mut b, f.left, f.body.elbows[0], f.body.kind)
+    draw_hand(mut b, f.right, f.body.elbows[1], f.body.kind)
+    draw_fiddle(mut b, f.hold.v, 1.0, true, AMBER)
+    draw_bow(mut b, f.hold.frog, f.hold.d, f.hold.hair, 1.0, true)
+}
+
+// ---- the orchestra ---------------------------------------------------------
+pub fn conductor_spot() -> santa.V3 { santa.v3(-0.75, STAGE + 0.20, 1.75) }
+/// A chair: whose, how far round from the hall's left, how far out, and how high its step is.
+@derive(Copy)
+struct Chair {
+    part: u32
+    round: f32
+    out: f32
+    rise: f32
+}
+priv const CHAIRS: [Chair; 24] = [
+    Chair { part: 1, round: 14.0, out: 2.75, rise: 0.0 }, Chair { part: 1, round: 36.0, out: 2.45, rise: 0.0 }, Chair { part: 1, round: 12.0, out: 3.85, rise: 0.0 }, Chair { part: 1, round: 29.0, out: 3.65, rise: 0.0 }
+    Chair { part: 2, round: 62.0, out: 2.40, rise: 0.0 }, Chair { part: 2, round: 86.0, out: 2.35, rise: 0.0 }, Chair { part: 2, round: 47.0, out: 3.65, rise: 0.18 }
+    Chair { part: 3, round: 110.0, out: 2.40, rise: 0.0 }, Chair { part: 3, round: 134.0, out: 2.45, rise: 0.0 }, Chair { part: 3, round: 116.0, out: 3.65, rise: 0.18 }
+    Chair { part: 4, round: 156.0, out: 2.60, rise: 0.0 }, Chair { part: 4, round: 134.0, out: 3.75, rise: 0.0 }, Chair { part: 4, round: 153.0, out: 3.85, rise: 0.0 }
+    Chair { part: 5, round: 133.0, out: 5.05, rise: 0.18 }, Chair { part: 5, round: 146.0, out: 5.15, rise: 0.18 }
+    Chair { part: 6, round: 64.0, out: 3.65, rise: 0.18 }, Chair { part: 7, round: 81.0, out: 3.60, rise: 0.18 }, Chair { part: 8, round: 98.5, out: 3.60, rise: 0.18 }
+    Chair { part: 9, round: 92.0, out: 4.80, rise: 0.40 }, Chair { part: 9, round: 106.0, out: 4.80, rise: 0.40 }
+    Chair { part: 10, round: 64.0, out: 4.85, rise: 0.40 }, Chair { part: 10, round: 78.0, out: 4.80, rise: 0.40 }
+    Chair { part: 11, round: 50.0, out: 5.00, rise: 0.40 }, Chair { part: 12, round: 118.5, out: 5.00, rise: 0.40 }
+]
+priv const MIDDLE: santa.V3 = santa.V3 { x: -0.35, y: 0.40, z: 1.75 }
+/// The floor under a chair, looking at the conductor.
+priv fn Chair.floor(c: Chair) -> santa.Frame {
+    let a = c.round * 0.017453293
+    let p = MIDDLE.add(santa.v3(c.out * std.f32.cos(a), c.rise, c.out * std.f32.sin(a) * 1.02))
+    let to = conductor_spot().sub(p)
+    santa.Frame.at(p, std.f32.atan2(to.x, to.z))
+}
+/// Chairs, desks with a lamp on each, the steps at the back, and where the conductor stands: what is there instead of a piano.
+pub fn orchestra() -> Vec<Item> {
+    let out: Vec<Item> = []
+    let o = solo_spot()
+    out.push(Item { f: o.moved(santa.v3(0.0, -0.12, 0.0)), half: santa.v3(0.52, 0.12, 0.42), bevel: 0.02, shape: santa.BOX, mat: M_TIMBER, hue: HONEY, far: 90.0 })
+    let q = conductor_spot()
+    out.push(Item { f: santa.Frame.at(santa.v3(q.x, STAGE + 0.10, q.z), 0.0), half: santa.v3(0.50, 0.10, 0.45), bevel: 0.02, shape: santa.BOX, mat: M_TIMBER, hue: HONEY, far: 90.0 })
+    for c in CHAIRS {
+        let f = c.floor()
+        // Each on a step of its own height, wide enough to meet the next.
+        if c.rise > 0.0 { out.push(Item { f: f.moved(santa.v3(0.0, -c.rise * 0.5, 0.05)), half: santa.v3(0.66, c.rise * 0.5, 0.66), bevel: 0.012, shape: santa.BOX, mat: M_TIMBER, hue: BIRCH, far: 90.0 }) }
+        let tall = c.part == TIMPANI
+        if !tall {
+            out.push(Item { f: f.moved(santa.v3(0.0, 0.44, -0.06)), half: santa.v3(0.21, 0.035, 0.20), bevel: 0.03, shape: santa.BOX, mat: M_VELVET, hue: santa.v3(0.30, 0.035, 0.045), far: 60.0 })
+            out.push(Item { f: f.moved(santa.v3(0.0, 0.70, -0.27)).pitch(0.10), half: santa.v3(0.20, 0.13, 0.022), bevel: 0.02, shape: santa.BOX, mat: M_TIMBER, hue: HONEY, far: 60.0 })
+            for s in [1.0f32, -1.0] {
+                for z in [0.10f32, -0.24] { out.push(Item { f: f.moved(santa.v3(0.17 * s, if z < 0.0 { 0.32 } else { 0.21 }, z)), half: santa.v3(0.014, if z < 0.0 { 0.32 } else { 0.21 }, 0.014), bevel: 0.01, shape: valley.FAR_BOX, mat: M_LACQUER, hue: EBONY, far: 26.0 }) }
+            }
+        }
+        // The desk.
+        let z: f32 = if c.part == CELLOS || c.part == BASSES { 0.98 } else { 0.80 }
+        let d = f.moved(santa.v3(if c.part == VIOLINS || c.part == SECONDS || c.part == VIOLAS { -0.10 } else { 0.0 }, 0.0, z))
+        out.push(Item { f: d.moved(santa.v3(0.0, 0.36, 0.03)), half: santa.v3(0.011, 0.36, 0.011), bevel: 0.0, shape: santa.DRUM, mat: M_LACQUER, hue: BLACK, far: 40.0 })
+        out.push(Item { f: d.moved(santa.v3(0.0, 0.015, 0.03)), half: santa.v3(0.15, 0.012, 0.15), bevel: 0.0, shape: santa.DRUM, mat: M_LACQUER, hue: BLACK, far: 40.0 })
+        let leaf = d.moved(santa.v3(0.0, 0.80, 0.0))
+        let page = santa.Frame.along(leaf.p, santa.UP.add(f.z.scale(0.55)), f.z.scale(-1.0))
+        out.push(Item { f: page, half: santa.v3(0.20, 0.13, 0.008), bevel: 0.006, shape: santa.BOX, mat: M_LACQUER, hue: BLACK, far: 60.0 })
+        out.push(Item { f: page.moved(santa.v3(0.0, 0.01, 0.011)), half: santa.v3(0.165, 0.112, 0.003), bevel: 0.002, shape: santa.BOX, mat: santa.M_PLAIN, hue: santa.v3(0.86, 0.80, 0.68), far: 60.0 })
+        out.push(Item { f: page.moved(santa.v3(0.0, 0.150, 0.030)), half: santa.v3(0.055, 0.010, 0.014), bevel: 0.0, shape: valley.FAR_BALL, mat: santa.M_GLOW, hue: santa.v3(1.0, 0.70, 0.36), far: 60.0 })
+        if tall {
+            for s in [1.0f32, -1.0] {
+                let p = f.moved(santa.v3(0.34 * s, 0.0, 0.42))
+                out.push(Item { f: p.moved(santa.v3(0.0, 0.42, 0.0)), half: santa.v3(0.30, 0.21, 0.30), bevel: 0.0, shape: santa.BALL, mat: santa.M_GOLD, hue: santa.v3(0.95, 0.48, 0.25), far: 60.0 })
+                out.push(Item { f: p.moved(santa.v3(0.0, 0.54, 0.0)), half: santa.v3(0.315, 0.10, 0.315), bevel: 0.0, shape: santa.DRUM, mat: santa.M_GOLD, hue: santa.v3(0.95, 0.48, 0.25), far: 60.0 })
+                out.push(Item { f: p.moved(santa.v3(0.0, 0.643, 0.0)), half: santa.v3(0.300, 0.006, 0.300), bevel: 0.0, shape: santa.DRUM, mat: santa.M_PLAIN, hue: santa.v3(0.90, 0.82, 0.68), far: 60.0 })
+                out.push(Item { f: p.moved(santa.v3(0.0, 0.12, 0.0)), half: santa.v3(0.05, 0.13, 0.05), bevel: 0.0, shape: santa.DRUM, mat: M_LACQUER, hue: BLACK, far: 40.0 })
+            }
+        }
+    }
+    move out
+}
+/// Who sits there. The yeti has the double bass, and nobody is the player: he is in the second row.
+priv fn sitter(i: u32, part: u32) -> u32 {
+    if part == BASSES { return if i % 2 == 0 { DEER } else { YETI } }
+    [ELF, KID, DEER, ELF, KID, ELF, DEER, SKIER, ELF, KID, DEER, ELF, SKIER, ELF, ELF, KID, ELF, DEER, SKIER, ELF, DEER, KID, ELF, KID][(i % 24).to_u64()]
+}
+/// `near` is how small a picture's half height is, `solo` who stands in front.
+pub fn Concert.orchestra(c: Concert, mut b: santa.Batch, t: Turn, m: Mood, eye: santa.V3, ahead: santa.V3, half: f32, solo: u32) {
+    let d = santa.Batch.of(santa.SHAPES)
+    for i in 0u32..24 {
+        let h = CHAIRS[i.to_u64()]
+        let f = h.floor()
+        let level = seen(f.p, eye, ahead, half)
+        if level > 2 { continue }
+        let far = f.p.add(santa.UP).sub(eye).len() * std.f32.min(1.0, half * 2.0)
+        level = if far < 1.6 { 0 } else if far < 11.5 { 1 } else { 2 }
+        c.player(mut b, mut d, i, h.part, f, t, m, level)
+    }
+    let q = conductor_spot()
+    let level = seen(q, eye, ahead, half)
+    if level < 3 { c.conductor(mut b, mut d, t, m, if solo == YETI { ELF } else { YETI }, if level > 1 { 1 } else { level }) }
+}
+priv fn Concert.player(c: Concert, mut b: santa.Batch, mut d: santa.Batch, i: u32, part: u32, f: santa.Frame, t: Turn, m: Mood, level: u32) {
+    let kind = sitter(i, part)
+    let q = build(kind)
+    // Nobody is exactly together with his neighbour.
+    let late = 0.012 + 0.030 * rnd(i, 21)
+    let w = c.bowing(part, t.at - late)
+    let end = c.long
+    let on = smooth(-2.6 - 0.8 * rnd(i, 22), -1.4, t.at) * (1.0 - smooth(end + 1.2, end + 2.6, t.at))
+    let play = on * (1.0 - w.rest)
+    let small = kind == ELF || kind == KID
+    let clock = m.clock + 30.0 * rnd(i, 23)
+    let stand = if part == TIMPANI { 1.0f32 } else { smooth(end + 5.0, end + 6.6, t.at) * (1.0 - smooth(end + 24.0, end + 26.0, t.at)) }
+    let beat = c.beat(t.at)
+    let sway = play * (0.05 * std.f32.sin(t.at * 1.05 + 0.5 * part.to_f32()) + 0.05 * (w.on - 0.45))
+    let base = santa.v3(0.0, 0.48 + q.lift + stand * (if small { 0.24f32 } else { 0.28 }), santa.mixf(-0.02, 0.06, stand))
+    let trunk = santa.Frame.along(f.world(base), f.y.add(f.x.scale(-sway)).add(f.z.scale(0.05 + 0.07 * play * w.hard)), f.z)
+    let chest = trunk.moved(santa.v3(0.0, q.torso * q.k + 0.004 * std.f32.sin(clock * 1.5), 0.0))
+    let neck = chest.p.add(chest.y.mix(santa.UP, 0.5).scale(q.neck * q.k)).add(trunk.z.scale(if kind == DEER { 0.09 } else { 0.02 }))
+    // Eyes on the notes, on the conductor, on the soloist.
+    let star = solo_spot().p.add(santa.v3(0.0, 1.1, 0.0)).sub(neck).unit(santa.UP)
+    let boss = conductor_spot().add(santa.v3(0.0, 1.2, 0.0)).sub(neck).unit(santa.UP)
+    let up_ = smooth(0.3, 0.8, std.f32.sin(clock * 0.37))
+    let look = boss.mix(f.z.sub(santa.UP.scale(0.25)), play * (1.0 - up_)).mix(star, w.rest * 0.8)
+    let yaw = std.f32.clamp(std.f32.atan2(trunk.x.dot(look), trunk.z.dot(look)), -1.0, 1.0)
+    let head = santa.Frame.along(neck, santa.UP, f.z).spin(yaw).pitch(std.f32.clamp(look.y, -0.3, 0.3) - 0.04 * play * std.f32.sin(beat.1 * 6.2831855))
+    let o = Doll { kind, dress: i + 1, red_nose: rnd(i, 24) < 0.3, level, hips: trunk, chest, head, elbows: [santa.ZERO; 2], hands: [santa.ZERO; 2], knees: [santa.ZERO; 2], feet: [santa.ZERO; 2], plays: false }
+    let near = level == 0
+    let wide = q.shoulder.x * q.k
+    let r = q.crown * q.k
+    let hands: [santa.V3; 2] = [trunk.world(santa.v3(0.14, 0.05, 0.26)), trunk.world(santa.v3(-0.14, 0.05, 0.26))]
+    let mouth = head.world((if kind == DEER { santa.v3(0.0, -0.14, 0.46) } else if kind == YETI { santa.v3(0.0, -0.08, 0.26) } else { santa.v3(0.0, -0.10, 0.22) }).scale(r))
+    let pitch_ = 0.5 + 0.5 * std.f32.sin(std.f32.floor(t.at * 2.3 + i.to_f32()) * 2.4)
+    if part <= VIOLAS {
+        let size: f32 = if part == VIOLAS { 1.16 } else { 1.0 }
+        let z = chest.x.scale(if kind == DEER { 0.86 } else { 0.70 }).add(santa.UP.scale(0.03)).add(chest.z.scale(0.72))
+        let v = laid(neck.add(chest.x.scale(0.13 * r)).add(chest.z.scale(0.20 * r)).sub(santa.UP.scale(0.25 * r)), z, santa.UP.scale(0.9).sub(chest.x.scale(0.3)).add(chest.z.scale(0.2)))
+        let low = laid(trunk.world(santa.v3(0.16, 0.06, 0.20)), santa.UP.add(trunk.z.scale(0.35)).add(trunk.x.scale(0.1)), trunk.z)
+        v = blended(low, v, play)
+        draw_fiddle(mut b, v, size, near, AMBER.scale(0.8 + 0.4 * rnd(i, 25)))
+        let str_ = 1.0 + 1.2 * std.f32.sin(std.f32.floor(t.at * 1.1) * 1.7)
+        let tilt = -0.40 + 0.265 * std.f32.clamp(str_, 0.0, 3.0)
+        let way = v.x.scale(std.f32.cos(tilt)).add(v.y.scale(std.f32.sin(tilt)))
+        let hair = v.x.scale(std.f32.sin(tilt)).sub(v.y.scale(std.f32.cos(tilt)))
+        let touch = v.world(santa.v3(0.0, 0.041, 0.20).scale(size)).sub(hair.scale(w.off + if w.pluck { 0.06f32 } else { 0.0 }))
+        let frog = trunk.world(santa.v3(-wide - 0.06, 0.12, 0.24)).mix(touch.sub(way.scale(0.05 + 0.62 * w.on)), play)
+        let along = trunk.z.scale(0.5).add(santa.UP.scale(0.8)).add(trunk.x.scale(0.3)).mix(way, play).unit(santa.UP)
+        draw_bow(mut b, frog, along, hair.sub(along.scale(hair.dot(along))).unit(santa.UP), 1.0, near)
+        hands[0] = v.world(santa.v3(0.0, -0.030, santa.mixf(0.46, 0.36, pitch_)).scale(size))
+        hands[1] = frog.sub(hair.scale(0.02))
+    } else if part <= BASSES {
+        // Between the knees, its neck by his ear, the bow across in front of him.
+        let bass = part == BASSES
+        let size: f32 = if bass { 2.75 } else { 2.02 }
+        let foot = f.world(santa.v3(0.0, if bass { 0.13 } else { 0.17 }, if bass { 0.52 } else { 0.50 }))
+        let top = chest.world(santa.v3(0.13 * r + 0.05, if bass { 0.42 } else { 0.24 }, if kind == YETI { 0.32 } else { 0.24 }))
+        let v = laid(foot, top.sub(foot), f.z)
+        draw_fiddle(mut b, v, size, near, AMBER.scale(if bass { 0.62 } else { 0.85 }))
+        b.limb(foot, f.world(santa.v3(0.0, 0.01, 0.56)), 0.008, M_STEEL, SILVER)
+        let tilt = 0.12 * std.f32.sin(std.f32.floor(t.at * 1.1) * 1.7)
+        // Seen from behind, his right is the violin's left.
+        let way = v.x.scale(std.f32.cos(tilt)).add(v.z.scale(0.10 + std.f32.sin(tilt))).unit(santa.UP)
+        let s: f32 = if way.dot(chest.x) > 0.0 { 1.0 } else { -1.0 }
+        way = way.scale(s)
+        let hair = v.y.scale(-1.0)
+        let touch = v.world(santa.v3(0.0, 0.041, 0.205).scale(size)).add(v.y.scale(0.003 + w.off + if w.pluck { 0.08f32 } else { 0.0 }))
+        let frog = trunk.world(santa.v3(-wide - 0.10, 0.02, 0.30)).mix(touch.sub(way.scale(0.05 + 0.60 * w.on)), play)
+        draw_bow(mut b, frog, way.mix(trunk.z.sub(santa.UP.scale(0.4)), 0.6 * (1.0 - play)).unit(santa.UP), hair, 1.0, near)
+        hands[0] = v.world(santa.v3(0.0, 0.030, santa.mixf(0.47, 0.36, pitch_)).scale(size))
+        hands[1] = frog.sub(hair.scale(0.02))
+    } else if part == TIMPANI {
+        for s in 0u32..2 {
+            let g: f32 = if s == 0 { 1.0 } else { -1.0 }
+            let turn_ = std.f32.floor(t.at * 9.0)
+            let hit = if w.live > 0.1 && std.f32.rem_euclid(turn_, 2.0) == s.to_f32() { std.f32.sin((t.at * 9.0 - turn_) * 3.1415927) } else { 1.0 }
+            let hand = f.world(santa.v3(0.20 * g, 0.86 + 0.13 * hit * (0.3 + w.hard), 0.22))
+            hands[s.to_u64()] = hand
+            let end_ = f.world(santa.v3(0.30 * g, 0.665 + 0.20 * hit * (0.3 + w.hard), 0.50))
+            b.limb(hand, end_, 0.007, santa.M_PLAIN, BELLY)
+            b.put(valley.FAR_BALL, santa.Frame { p: end_, ..f }, santa.v3(0.03, 0.03, 0.03), 0.0, santa.M_SNOW, santa.WHITE)
+        }
+    } else {
+        // The winds: to the lips, or on the knee. A breath lifts them.
+        let puff = 0.02 * w.live * std.f32.sin(t.at * 2.0)
+        if part == FLUTE {
+            let a = mouth.add(head.x.scale(0.05))
+            let z = mouth.add(chest.x.scale(-0.50)).add(chest.z.scale(0.10)).add(santa.UP.scale(-0.05 + puff))
+            let lap = trunk.world(santa.v3(0.0, 0.10, 0.28))
+            a = lap.add(trunk.x.scale(0.22)).mix(a, play)
+            z = lap.sub(trunk.x.scale(0.32)).mix(z, play)
+            b.limb(a, z, 0.0125, M_STEEL, SILVER)
+            for j in 0u32..5 { b.put(valley.FAR_BALL, santa.Frame { p: a.mix(z, 0.38 + 0.11 * j.to_f32()).add(santa.UP.scale(0.010)), ..f }, santa.v3(0.012, 0.010, 0.012), 0.0, M_STEEL, SILVER) }
+            hands[0] = a.mix(z, 0.48).add(chest.z.scale(0.02))
+            hands[1] = a.mix(z, 0.80).sub(chest.z.scale(0.02))
+        } else if part == OBOE || part == CLARINET || part == BASSOON {
+            let big = part == BASSOON
+            let a = mouth.add(head.z.scale(0.02))
+            let z = if big { trunk.world(santa.v3(-0.26, -0.10, 0.20)) } else { chest.world(santa.v3(0.0, -0.22 + puff, 0.42)) }
+            let lap = trunk.world(santa.v3(0.0, 0.10, 0.26))
+            let top = if big { trunk.world(santa.v3(0.20, 1.05, 0.34)) } else { a }
+            top = lap.add(santa.UP.scale(0.45)).mix(top, if big { 0.6 + 0.4 * play } else { play })
+            z = lap.mix(z, play)
+            let hue = if big { santa.v3(0.36, 0.08, 0.03) } else if part == OBOE { santa.v3(0.10, 0.035, 0.02) } else { EBONY }
+            b.limb(top, z, if big { 0.026 } else { 0.0135 }, M_VARNISH, hue)
+            if big { b.limb(top.mix(z, 0.42), a.mix(top, 1.0 - play), 0.005, M_STEEL, SILVER) }
+            else { b.put(santa.CONE, santa.Frame.along(z, top.sub(z), f.z), santa.v3(0.034, 0.045, 0.034), 0.0, M_VARNISH, hue) }
+            for j in 0u32..4 { b.put(valley.FAR_BALL, santa.Frame { p: top.mix(z, 0.30 + 0.14 * j.to_f32()).add(chest.z.scale(0.013)), ..f }, santa.v3(0.011, 0.011, 0.009), 0.0, M_STEEL, SILVER) }
+            hands[0] = top.mix(z, 0.42).add(chest.x.scale(0.02))
+            hands[1] = top.mix(z, 0.70).sub(chest.x.scale(0.02))
+        } else if part == HORN {
+            let o_ = trunk.world(santa.v3(-0.12, 0.12, 0.26)).mix(chest.world(santa.v3(-0.10, -0.06, 0.27)), play)
+            let g = santa.Frame.along(o_, santa.UP.add(chest.z.scale(0.2)), chest.x)
+            for k in [0.145f32, 0.115] { b.put(santa.RING, g, santa.v3(k, k, 0.05), 0.0, santa.M_GOLD, santa.GOLD) }
+            let bell = g.world(santa.v3(0.13, -0.10, -0.10))
+            b.put(santa.CONE, santa.Frame.along(bell, chest.x.add(santa.UP.scale(0.3)).add(chest.z.scale(0.5)), f.z), santa.v3(0.135, 0.11, 0.135), 0.0, santa.M_GOLD, santa.GOLD)
+            b.limb(g.world(santa.v3(0.0, 0.14, 0.0)), mouth.mix(g.world(santa.v3(0.0, 0.2, 0.0)), 1.0 - play), 0.008, santa.M_GOLD, santa.GOLD)
+            hands[0] = g.world(santa.v3(0.10, 0.06, 0.03))
+            hands[1] = bell.sub(chest.x.scale(0.06))
+        } else {
+            let a = trunk.world(santa.v3(0.0, 0.42, 0.24)).mix(mouth.add(head.z.scale(0.02)), play)
+            let z = trunk.world(santa.v3(0.0, 0.02, 0.32)).mix(mouth.add(chest.z.scale(0.52)).add(santa.UP.scale(0.03 + puff)), play)
+            b.limb(a, z, 0.010, santa.M_GOLD, santa.GOLD)
+            b.limb(a.mix(z, 0.25).sub(santa.UP.scale(0.07)), a.mix(z, 0.72).sub(santa.UP.scale(0.07)), 0.010, santa.M_GOLD, santa.GOLD)
+            b.put(santa.CONE, santa.Frame.along(z, a.sub(z), santa.UP), santa.v3(0.062, 0.09, 0.062), 0.0, santa.M_GOLD, santa.GOLD)
+            hands[0] = a.mix(z, 0.42).add(chest.x.scale(0.03)).sub(santa.UP.scale(0.03))
+            hands[1] = a.mix(z, 0.52).sub(chest.x.scale(0.03)).sub(santa.UP.scale(0.02))
+        }
+    }
+    let apart: f32 = if part == CELLOS || part == BASSES { 0.27 } else { 0.10 }
+    for h in 0u64..2 {
+        let s: f32 = if h == 0 { 1.0 } else { -1.0 }
+        let root = chest.world(santa.v3(q.shoulder.x * s, q.shoulder.y, q.shoulder.z).scale(q.k))
+        o.hands[h] = hands[h]
+        let long = std.f32.max(0.20, hands[h].sub(root).len() * 0.54)
+        o.elbows[h] = hinge(root, hands[h], long, long, chest.x.scale(0.7 * s).sub(santa.UP.scale(0.8)))
+        let swing = if small { 0.05 * std.f32.sin(clock * 2.0 + 1.6 * s) } else { 0.0 }
+        let sit = f.world(santa.v3(apart * s, if small { 0.20 } else { 0.05 }, 0.40 + swing))
+        o.feet[h] = sit.mix(f.world(santa.v3(0.10 * s, 0.05, 0.10)), stand)
+        let hip = trunk.world(santa.v3(q.hip * q.k * s, 0.0, 0.0))
+        o.knees[h] = hip.mix(o.feet[h], 0.5).add(f.z.scale(0.14 * (1.0 - stand) + 0.02)).add(f.y.scale(0.12 * (1.0 - stand))).add(f.x.scale((apart - 0.10) * 0.7 * s))
+    }
+    draw_doll(mut b, mut d, o)
+}
+/// He stands with his back to the hall and draws the beat in the air.
+priv fn Concert.conductor(c: Concert, mut b: santa.Batch, mut d: santa.Batch, t: Turn, m: Mood, kind: u32, level: u32) {
+    let q = build(kind)
+    let end = c.long
+    let on = smooth(-2.4, -1.2, t.at) * (1.0 - smooth(end + 1.6, end + 2.8, t.at))
+    let loud = c.loud(t.at)
+    let after = smooth(end + 4.6, end + 6.0, t.at) * (1.0 - smooth(end + 24.0, end + 26.0, t.at))
+    let yaw = 0.10 + 3.0 * after + on * 0.25 * std.f32.sin(t.at * 0.41)
+    let f = santa.Frame.at(conductor_spot(), yaw)
+    let tall = 0.80 * q.k + 0.12
+    let sway = on * 0.05 * std.f32.sin(t.at * 0.9)
+    let hips = santa.Frame.along(f.world(santa.v3(0.0, tall, 0.0)), f.y.add(f.x.scale(sway)).add(f.z.scale(0.04 + 0.08 * loud * on + 0.7 * t.bow * after)), f.z)
+    let chest = hips.moved(santa.v3(0.0, q.torso * q.k, 0.0))
+    let neck = chest.p.add(chest.y.mix(santa.UP, 0.5).scale(q.neck * q.k)).add(chest.z.scale(0.02))
+    let beat = c.beat(t.at)
+    let star = solo_spot().p.add(santa.v3(0.0, 1.0, 0.0)).sub(neck)
+    let to = std.f32.atan2(f.x.dot(star), f.z.dot(star))
+    let head = santa.Frame.along(neck, santa.UP, f.z).spin(on * to * 0.42 * smooth(0.1, 0.8, std.f32.sin(t.at * 0.33)) + on * 0.3 * std.f32.sin(t.at * 0.53)).pitch(-0.05 - 0.05 * on * std.f32.sin(beat.1 * 6.2831855))
+    // Down on the first, then to the left, the right and up again.
+    let from = beat_place(beat.0)
+    let next = beat_place((beat.0 + 1) % 4)
+    let u = smooth(0.15, 1.0, beat.1)
+    let hop = 0.10 * std.f32.sin(3.1415927 * beat.1)
+    let big = 0.45 + 0.75 * loud
+    let p = from.mix(next, u).add(santa.v3(0.0, hop, 0.0)).scale(big)
+    let wide = q.shoulder.x * q.k
+    let o = Doll { kind, dress: 3, red_nose: false, level, hips, chest, head, elbows: [santa.ZERO; 2], hands: [santa.ZERO; 2], knees: [santa.ZERO; 2], feet: [santa.ZERO; 2], plays: false }
+    for h in 0u64..2 {
+        let s: f32 = if h == 0 { 1.0 } else { -1.0 }
+        let rest = hips.world(santa.v3((wide + 0.08) * s, -0.06, 0.08))
+        // The left hand sings along by itself.
+        let up = if h == 1 { santa.v3(-wide - 0.05 - p.x, 0.08 + p.y, 0.34) } else { santa.v3(wide + 0.10 + 0.08 * std.f32.sin(t.at * 0.9), 0.02 + 0.16 * loud + 0.08 * std.f32.sin(t.at * 1.3), 0.32) }
+        o.hands[h] = rest.mix(chest.world(up), on)
+        let root = chest.world(santa.v3(q.shoulder.x * s, q.shoulder.y, q.shoulder.z).scale(q.k))
+        let long = std.f32.max(0.22, o.hands[h].sub(root).len() * 0.54)
+        o.elbows[h] = hinge(root, o.hands[h], long, long, chest.x.scale(0.8 * s).sub(santa.UP.scale(0.6)))
+        o.feet[h] = f.world(santa.v3(0.11 * s, 0.055, 0.0))
+        o.knees[h] = hips.world(santa.v3(q.hip * q.k * s, 0.0, 0.0)).mix(o.feet[h], 0.5).add(f.z.scale(0.03))
+    }
+    let baton = o.hands[1].add(chest.z.scale(0.33).add(chest.y.scale(0.16 * on - 0.2 * (1.0 - on))).add(chest.x.scale(0.10)))
+    b.limb(o.hands[1], baton, 0.0055, santa.M_PLAIN, santa.WHITE)
+    draw_doll(mut b, mut d, o)
+}
+priv fn beat_place(k: u32) -> santa.V3 {
+    match k {
+        0 => santa.v3(0.0, -0.10, 0.0)
+        1 => santa.v3(-0.14, -0.02, 0.0)
+        2 => santa.v3(0.15, -0.02, 0.0)
+        _ => santa.v3(0.03, 0.20, 0.0)
+    }
+}

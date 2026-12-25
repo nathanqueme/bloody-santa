@@ -100,6 +100,10 @@ void main() {
       float gap = smoothstep(0.62, 0.78, f); c *= mix(0.80, 1.0 - 0.80 * gap, k); mirror *= 1.0 - gap * k;
       vec3 along = normalize(cross(vec3(0.0, 1.0, 0.0), g0) + 1e-5); n = normalize(n + along * (fract(t) - 0.5) * 0.7 * k * (1.0 - gap));
     }
+  } else if (mat == 49) {
+    // Flames in the maple, a thin gold ground under red varnish, and light in the depth of it.
+    float g = texture(uNoise, vec2(vL.x * 1.6, vL.z * 26.0 / max(vHalf.x, 1.0))).r, f = texture(uNoise, vL.xz * vec2(38.0, 2.2)).g;
+    c *= 0.62 + 0.55 * g + 0.22 * f; rough = 0.13; spec = 0.05; mirror = 0.55;
   } else if (mat == 48) { metal = 1.0; rough = 0.24 + 0.08 * texture(uNoise, vL.xz * 3.0 + vL.y * 0.02).g; }
 
   vec3 l = normalize(uSpot - vP), r = reflect(-v, n), h = normalize(v + l);
