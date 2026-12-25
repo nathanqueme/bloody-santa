@@ -1,0 +1,16 @@
+/// The pianist: his walk, his bow, his back, and all ten fingers.
+namespace opera
+
+/// What he remembers from one picture to the next. `Tune` already says which finger plays what.
+pub struct Pianist {
+    pub looks: u32
+}
+pub fn Pianist.new() -> Pianist { Pianist { looks: 0 } }
+/// Draws him. `far` is how far away the eye is.
+pub fn Pianist.draw(p: Pianist, mut b: santa.Batch, tune: Tune, t: Turn, far: f32) {
+    let f = bench()
+    b.ball(f, santa.v3(0.0, 0.35, 0.0), santa.v3(0.20, 0.36, 0.14), M_WOOL, BLACK)
+    b.ball(f, santa.v3(0.0, 0.85, 0.04), santa.v3(0.09, 0.12, 0.10), M_SKIN, FLESH)
+}
+/// Between his hands on the keyboard, in the world: what a close look should follow.
+pub fn Pianist.focus(p: Pianist, tune: Tune, at: f32) -> santa.V3 { keyboard().world(santa.v3(0.0, 0.02, 0.05)) }

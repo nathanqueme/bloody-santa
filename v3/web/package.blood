@@ -1,0 +1,9 @@
+/// `opera.web`: the WebAssembly surface of the third game.
+Package {
+    name: "opera.web"
+    deps: [Dep { name: "santa" }, Dep { name: "opera" }]
+    ffi: Ffi {
+        symbols: ["op_*", "page_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

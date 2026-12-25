@@ -1,0 +1,56 @@
+/// The music: every note of it, and the finger that plays it.
+namespace opera
+
+@derive(Copy)
+pub struct Note {
+    /// Seconds from the start, and how long the finger stays down.
+    pub at: f32
+    pub hold: f32
+    /// 0 to 87.
+    pub key: u32
+    /// How hard, 0 to 1.
+    pub hard: f32
+    /// 0 left, 1 right; and the finger, 0 the thumb to 4 the little one.
+    pub hand: u32
+    pub finger: u32
+}
+/// How long it all takes, in seconds, up to the last key let go.
+pub const LENGTH: f32 = 8.0
+
+pub struct Tune {
+    /// In the order they start.
+    pub notes: Vec<Note>
+}
+pub fn Tune.new() -> Tune {
+    let t = Tune { notes: [] }
+    for i in 0u32..40 { t.notes.push(Note { at: 0.2 * i.to_f32(), hold: 0.18, key: 30 + i * 7 % 36, hard: 0.6, hand: i * 7 % 36 / 18, finger: i % 5 }) }
+    move t
+}
+/// The first note that starts at or after `t`.
+pub fn Tune.first(t: Tune, at: f32) -> u64 {
+    let a: u64 = 0
+    let b = t.notes.len()
+    while a < b {
+        let m = (a + b) / 2
+        if t.notes[m].at < at { a = m + 1 } else { b = m }
+    }
+    a
+}
+/// How far down every key is at a moment, 0 to 1.
+pub fn Tune.keys(t: Tune, at: f32) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(88, 0.0f32)
+    for i in t.first(at - 9.0)..t.first(at + 0.05) {
+        let n = t.notes[i]
+        let k = std.f32.min(smooth(-0.035, 0.0, at - n.at), 1.0 - smooth(0.0, 0.07, at - n.at - n.hold))
+        if k > out[n.key.to_u64()] { out[n.key.to_u64()] = k }
+    }
+    move out
+}
+/// The right pedal, 0 to 1.
+pub fn Tune.pedal(t: Tune, at: f32) -> f32 { 0.0 }
+/// How loud it is around a moment, 0 to 1.
+pub fn Tune.loud(t: Tune, at: f32) -> f32 {
+    let sum: f32 = 0.0
+    for i in t.first(at - 1.0)..t.first(at) { sum = std.f32.max(sum, t.notes[i].hard) }
+    sum
+}

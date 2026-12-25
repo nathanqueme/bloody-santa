@@ -1,0 +1,206 @@
+/// The plan of the house: where the stage, the seats and the keys are. Everybody builds to it.
+/// Metres. The stage's front edge is z = 0, the hall is z < 0, and `+x` is on the LEFT of somebody looking at the stage.
+namespace opera
+
+// Shapes after the fourteen of the second game.
+/// The bent side of a grand piano, its lid, and two to spare: `piano.blood` makes them.
+pub const RIM: u32 = 14
+pub const LID: u32 = 15
+pub const PLATE: u32 = 16
+pub const PIANO_4: u32 = 17
+/// `hall.blood` makes these.
+pub const DRAPE: u32 = 18
+pub const DOME: u32 = 19
+pub const PARAPET: u32 = 20
+pub const TIER: u32 = 21
+pub const HALL_5: u32 = 22
+pub const HALL_6: u32 = 23
+pub const SHAPES: u64 = 24
+
+// Surfaces, besides those of the first game.
+/// Cloth with a pile, bright at its edges: seats, rails.
+pub const M_VELVET: f32 = 30.0
+/// Hanging cloth, in folds that run down local y.
+pub const M_CURTAIN: f32 = 31.0
+/// Gilded plaster carved in scrolls, on the flat of whatever it covers.
+pub const M_ORNAMENT: f32 = 32.0
+pub const M_MARBLE: f32 = 33.0
+pub const M_PARQUET: f32 = 34.0
+/// Black lacquer: a mirror with little in it.
+pub const M_LACQUER: f32 = 35.0
+pub const M_IVORY: f32 = 36.0
+pub const M_CRYSTAL: f32 = 37.0
+pub const M_SKIN: f32 = 38.0
+pub const M_CARPET: f32 = 39.0
+/// The painted ceiling: evening clouds, by direction from the middle.
+pub const M_FRESCO: f32 = 40.0
+pub const M_WIRE: f32 = 41.0
+/// Cream plaster.
+pub const M_PLASTER: f32 = 42.0
+/// Hair, in strands along local y.
+pub const M_HAIR: f32 = 43.0
+/// A lamp that goes down with the house lights; `M_GLOW` never does.
+pub const M_LAMP: f32 = 44.0
+/// Good black cloth: a tailcoat.
+pub const M_WOOL: f32 = 45.0
+
+pub const CRIMSON: santa.V3 = santa.V3 { x: 0.42, y: 0.020, z: 0.030 }
+pub const GILT: santa.V3 = santa.V3 { x: 1.0, y: 0.66, z: 0.26 }
+pub const CREAM: santa.V3 = santa.V3 { x: 0.80, y: 0.70, z: 0.55 }
+pub const BLACK: santa.V3 = santa.V3 { x: 0.012, y: 0.011, z: 0.012 }
+pub const CANDLE: santa.V3 = santa.V3 { x: 1.0, y: 0.66, z: 0.32 }
+pub const FLESH: santa.V3 = santa.V3 { x: 0.80, y: 0.50, z: 0.38 }
+
+@derive(Copy)
+pub struct Item {
+    pub f: santa.Frame
+    pub half: santa.V3
+    pub bevel: f32
+    pub shape: u32
+    pub mat: f32
+    pub hue: santa.V3
+    /// Not worth drawing from further than this.
+    pub far: f32
+}
+@derive(Copy)
+pub struct Light {
+    pub p: santa.V3
+    pub hue: santa.V3
+    pub reach: f32
+    /// 1: goes out with the house lights. 0: stays.
+    pub house: f32
+}
+/// How the evening is going, for everybody in it.
+@derive(Copy)
+pub struct Mood {
+    /// Seconds since the page opened; never stops or goes back.
+    pub clock: f32 = 0.0
+    /// The house lights, 1 up, 0 down.
+    pub house: f32 = 1.0
+    /// How hard everybody claps, and how many are on their feet.
+    pub clap: f32 = 0.0
+    pub stand: f32 = 0.0
+    /// 1: chatting before it starts. 0: listening.
+    pub chat: f32 = 0.0
+    /// How loud the music is just now, 0 to 1.
+    pub music: f32 = 0.0
+    /// 1: the people near you turn round, because you clapped in the wrong place.
+    pub glare: f32 = 0.0
+}
+/// What the pianist is doing.
+@derive(Copy)
+pub struct Turn {
+    /// Seconds into the music; below 0 before it, beyond `LENGTH` after it.
+    pub at: f32 = 0.0
+    /// 0 in the wings, 1 beside the bench. He walks between.
+    pub come: f32 = 1.0
+    /// 1 sitting at the keys, 0 standing beside the bench.
+    pub sat: f32 = 1.0
+    /// 1 bent double before the audience.
+    pub bow: f32 = 0.0
+    pub clock: f32 = 0.0
+}
+
+/// The stage floor, its opening, and its back wall.
+pub const STAGE: f32 = 0.40
+pub const OPENING: f32 = 6.3
+pub const ARCH: f32 = 8.4
+pub const BACK: f32 = 9.0
+pub const CEILING: f32 = 14.0
+
+// ---- seats -----------------------------------------------------------------
+pub const ROWS: u32 = 13
+pub const SEATS: u32 = 24
+/// The player's: second row, a little to the left, where the keys are in full view.
+pub const MY_ROW: u32 = 1
+pub const MY_SEAT: u32 = 9
+
+/// The floor of a row. The rake is steep in front, so that the second row sees the keys.
+pub fn row_floor(row: f32) -> f32 { if row < 3.0 { 0.35 + 0.30 * row } else { 1.25 + 0.17 * (row - 3.0) } }
+/// The floor under a seat, looking at the stage; nothing where there is no room for one. Aisles at both sides.
+pub fn seat(row: u32, col: u32) -> Option<santa.Frame> {
+    let x = (11.5 - col.to_f32()) * 0.60 - if row % 2 == 1 { 0.30f32 } else { 0.0 }
+    x += if x > 3.9 { 1.0f32 } else if x < -3.9 { -1.0 } else { 0.0 }
+    let z = -2.2 - 1.0 * row.to_f32() + 0.012 * x * x
+    if x.abs() > half_width(z) - 1.0 { return .None }
+    .Some(santa.Frame.at(santa.v3(x, row_floor(row.to_f32()), z), std.f32.atan2(-x * 0.55, 10.0)))
+}
+/// Eyes of somebody sitting: this high over the floor.
+pub const EYES: f32 = 1.22
+
+// ---- the horseshoe ---------------------------------------------------------
+/// Straight along both sides from z = -1.2 to z = `BEND`, then half a circle.
+pub const RADIUS: f32 = 8.4
+pub const BEND: f32 = -8.2
+pub const TIERS: u32 = 3
+/// Floors of the balconies.
+pub const TIER_FLOORS: [f32; 3] = [3.5, 6.3, 9.1]
+/// From the rail of a balcony to the wall behind it.
+pub const TIER_DEEP: f32 = 2.4
+pub const HORSESHOE: f32 = 40.389
+/// Half the width of the hall inside the rails at `z`.
+pub fn half_width(z: f32) -> f32 {
+    if z > BEND { return RADIUS }
+    let d = z - BEND
+    std.f32.sqrt(std.f32.max(0.0, RADIUS * RADIUS - d * d))
+}
+/// A place on the horseshoe, `s` metres along it from the stage's left (+x) round to its right,
+/// `out` metres behind the rail, on the ground, looking into the hall.
+pub fn horseshoe(s: f32, out: f32) -> santa.Frame {
+    let side = -1.2 - BEND
+    let turn = 3.1415927 * RADIUS
+    let r = RADIUS + out
+    if s < side { return santa.Frame.at(santa.v3(r, 0.0, -1.2 - s), -1.5707964) }
+    if s > side + turn { return santa.Frame.at(santa.v3(-r, 0.0, BEND + (s - side - turn)), 1.5707964) }
+    let a = (s - side) / RADIUS
+    santa.Frame.at(santa.v3(r * std.f32.cos(a), 0.0, BEND - r * std.f32.sin(a)), a - 1.5707964)
+}
+/// People to a balcony, in two rows, and where each sits. The three nearest the stage on each side stay empty.
+pub const TIER_SEATS: u32 = 104
+pub fn tier_seat(tier: u32, i: u32) -> santa.Frame {
+    let row = (i % 2).to_f32()
+    let k = ((i / 2).to_f32() + 0.5 + 0.35 * row) / 52.5
+    let f = horseshoe(2.4 + k * (HORSESHOE - 4.8), 0.62 + 0.95 * row)
+    let y = TIER_FLOORS[tier.to_u64()] + 0.22 * row
+    santa.Frame { p: santa.v3(f.p.x, y, f.p.z), ..f }
+}
+
+// ---- the piano -------------------------------------------------------------
+/// The middle of the front edge of the white keys, at their top, `z` from the pianist into the piano,
+/// `x` towards the bass. He looks along world -x; the audience sees his right side and the treble end.
+pub fn keyboard() -> santa.Frame { santa.Frame.at(santa.v3(1.55, STAGE + 0.735, 2.55), -1.5707964) }
+/// A white key is this wide; 52 of them.
+pub const KEY: f32 = 0.0235
+pub const WHITE_LONG: f32 = 0.150
+/// The black ones start this far in, stand this high and are this long.
+pub const BLACK_FROM: f32 = 0.052
+pub const BLACK_HIGH: f32 = 0.0115
+pub const BLACK_WIDE: f32 = 0.0125
+/// How far a key goes down at its front.
+pub const DIP: f32 = 0.0105
+/// Keys are counted from 0, the lowest A, to 87, the highest C.
+pub fn is_black(key: u32) -> bool {
+    match key % 12 {
+        1 | 4 | 6 | 9 | 11 => true
+        _ => false
+    }
+}
+/// Local x of the middle of a key on the keyboard.
+pub fn key_x(key: u32) -> f32 {
+    let before: u32 = 0
+    for k in 0..key { if !is_black(k) { before += 1 } }
+    let w = before.to_f32()
+    if is_black(key) { (26.0 - w) * KEY } else { (25.5 - w) * KEY }
+}
+/// The bench: middle of its top, the way he looks.
+pub fn bench() -> santa.Frame { santa.Frame.at(santa.v3(2.13, STAGE + 0.50, 2.55), -1.5707964) }
+/// Where he stands to bow, looking at the audience, and where he comes from: the wings at +x.
+pub fn bow_spot() -> santa.Frame { santa.Frame.at(santa.v3(2.55, STAGE, 1.55), 3.1415927) }
+pub fn wings() -> santa.V3 { santa.v3(7.6, STAGE, 4.6) }
+
+pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = santa.clamp01((x - a) / (b - a))
+    t * t * (3.0 - 2.0 * t)
+}
+/// 0 to 1, the same for the same two numbers.
+pub fn rnd(i: u32, k: u32) -> f32 { std.f32.rem_euclid(std.f32.sin(i.to_f32() * 12.9898 + k.to_f32() * 78.233) * 4375.8547, 1.0) }

@@ -1,0 +1,117 @@
+/// What the third page may call, and the few things it does for us.
+namespace opera.web
+
+pub extern service Page {
+    fn mesh(shape: u32, verts: [f32], idx: [u32]) = "page_mesh";
+    /// `layer` 0 what stands still, 1 what of it throws a shadow, 2 the pianist and his keys, 3 the audience, 4 dust.
+    fn rows(layer: u32, shape: u32, xs: [f32]) = "page_rows";
+    fn draw(lens: [f32]) = "page_draw";
+    fn hud(xs: [f32]) = "page_hud";
+    fn cue(id: u32, gain: f32, rate: f32) = "page_cue";
+    fn mix(id: u32, gain: f32) = "page_mix";
+    /// Strike a key `soon` seconds from now and let go after `hold`.
+    fn note(key: u32, hard: f32, soon: f32, hold: f32) = "page_note";
+    fn pcm(id: u32, xs: [f32]) = "page_pcm";
+}
+
+struct World {
+    game: opera.Game
+    batch: santa.Batch
+    /// Where the eye was and looked when the scenery was last sent.
+    at: santa.V3
+    way: santa.V3
+    half: f32
+    sent: bool
+}
+
+@export("op_open")
+pub fn open() -> u64 needs { Page } {
+    let w = World { game: opera.Game.new(), batch: santa.Batch.of(opera.SHAPES), at: santa.ZERO, way: santa.UP, half: 0.0, sent: false }
+    for s in 0u32..opera.SHAPES.to_u32() {
+        let m = opera.mesh(s)
+        Page.mesh(s, m.verts, m.idx)
+    }
+    w.game.shades(mut w.batch)
+    send(1, w.batch)
+    std.hot.box_new<World>(move w)
+}
+priv fn send(layer: u32, b: santa.Batch) needs { Page } {
+    for s in 0u32..opera.SHAPES.to_u32() { Page.rows(layer, s, b.rows[s.to_u64()]) }
+}
+
+@export("op_look")
+pub fn look(h: u64, turn: f32, nod: f32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.game.turn_head(turn, nod)
+    std.hot.box_put<World>(h, move w)
+}
+/// 0: from the beginning, in his seat. 1: skip to the music. 2: closer, or back. 3: start clapping. 4: stop.
+@export("op_tell")
+pub fn tell(h: u64, what: u32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    match what {
+        0 => {
+            w.game.going = true
+            w.game.start()
+        }
+        1 => w.game.skip()
+        2 => w.game.closer()
+        3 => w.game.clapping = true
+        _ => w.game.clapping = false
+    }
+    std.hot.box_put<World>(h, move w)
+}
+
+@export("op_frame")
+pub fn frame(h: u64, dt: f32, aspect: f32) needs { Page } {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.game.update(dt)
+    for c in w.game.cues { Page.cue(c.id, c.gain, c.rate) }
+    w.game.cues.clear()
+    for n in w.game.strikes { Page.note(n.key, n.hard, n.soon, n.hold) }
+    w.game.strikes.clear()
+    for i in 0u64..3 { Page.mix(i.to_u32(), w.game.loops[i]) }
+    let way = w.game.look.sub(w.game.eye).unit(santa.UP)
+    if !w.sent || w.game.eye.sub(w.at).len() > 0.10 || way.dot(w.way) < 0.9994 || (w.game.half - w.half).abs() > 0.01 {
+        w.sent = true
+        w.at = w.game.eye
+        w.way = way
+        w.half = w.game.half
+        w.batch.clear()
+        w.game.scenery(mut w.batch)
+        send(0, w.batch)
+    }
+    w.batch.clear()
+    w.game.actors(mut w.batch)
+    send(2, w.batch)
+    w.batch.clear()
+    w.game.crowd(mut w.batch)
+    send(3, w.batch)
+    w.batch.clear()
+    w.game.airs(mut w.batch)
+    send(4, w.batch)
+    Page.draw(w.game.lens(aspect))
+    Page.hud([w.game.at, opera.LENGTH, w.game.view.to_f32(), w.game.mood.clap, w.game.mood.glare, w.game.mood.house, if w.game.thanked { 1.0f32 } else { 0.0 }])
+    std.hot.box_put<World>(h, move w)
+}
+
+/// For looking at one thing at one moment: `half` is half the height of the picture a metre away; 0 lets go again.
+@export("op_peek")
+pub fn peek(h: u64, ex: f32, ey: f32, ez: f32, lx: f32, ly: f32, lz: f32, half: f32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.game.fixed = half > 0.0
+    if w.game.fixed {
+        w.game.eye = santa.v3(ex, ey, ez)
+        w.game.look = santa.v3(lx, ly, lz)
+        w.game.half = half
+    }
+    std.hot.box_put<World>(h, move w)
+}
+@export("op_seek")
+pub fn seek(h: u64, at: f32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.game.seek(at)
+    std.hot.box_put<World>(h, move w)
+}
+@export("op_sound")
+pub fn sound(id: u32) needs { Page } { Page.pcm(id, opera.sound(id)) }

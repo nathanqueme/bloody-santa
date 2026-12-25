@@ -1,0 +1,32 @@
+/// The opera house itself: everything that stands still and is not the piano.
+namespace opera
+
+pub struct Hall {
+    pub items: Vec<Item>
+    pub lights: Vec<Light>
+}
+priv fn Hall.put(mut h: Hall, f: santa.Frame, shape: u32, half: santa.V3, bevel: f32, mat: f32, hue: santa.V3, far: f32) { h.items.push(Item { f, half, bevel, shape, mat, hue, far }) }
+
+/// The shapes this file adds.
+pub fn hall_mesh(shape: u32) -> santa.Mesh { santa.Mesh { verts: [], idx: [] } }
+
+pub fn Hall.new() -> Hall {
+    let h = Hall { items: [], lights: [] }
+    let o = santa.Frame.at(santa.ZERO, 0.0)
+    h.put(o.moved(santa.v3(0.0, STAGE * 0.5, 4.5)), santa.BOX, santa.v3(9.0, STAGE * 0.5, 4.5), 0.01, M_PARQUET, santa.TIMBER, 90.0)
+    h.put(o.moved(santa.v3(0.0, 5.0, BACK)), santa.BOX, santa.v3(9.0, 5.0, 0.1), 0.0, M_CURTAIN, CRIMSON, 90.0)
+    for r in 0..ROWS {
+        h.put(o.moved(santa.v3(0.0, row_floor(r.to_f32()) - 0.5, -2.2 - r.to_f32())), santa.BOX, santa.v3(half_width(-2.2 - r.to_f32()), 0.5, 0.5), 0.0, M_CARPET, CRIMSON, 90.0)
+        for c in 0..SEATS {
+            let .Some(f) = seat(r, c) else { continue }
+            h.put(f.moved(santa.v3(0.0, 0.42, 0.0)), santa.BOX, santa.v3(0.26, 0.05, 0.25), 0.04, M_VELVET, CRIMSON, 90.0)
+            h.put(f.moved(santa.v3(0.0, 0.75, -0.27)), santa.BOX, santa.v3(0.26, 0.33, 0.05), 0.04, M_VELVET, CRIMSON, 90.0)
+        }
+    }
+    for t in 0..TIERS { for i in 0u32..60 {
+        let f = horseshoe(i.to_f32() / 59.0 * HORSESHOE, 0.0)
+        h.put(f.moved(santa.v3(0.0, TIER_FLOORS[t.to_u64()] + 0.4, 0.0)), santa.BOX, santa.v3(0.40, 0.45, 0.06), 0.02, M_ORNAMENT, CREAM, 90.0)
+    } }
+    h.lights.push(Light { p: santa.v3(0.0, 9.0, BEND), hue: CANDLE.scale(6.0), reach: 24.0, house: 1.0 })
+    move h
+}

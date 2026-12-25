@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Santa at the Opera</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Second row, full house, and Beethoven at the piano. Watch his fingers. A 3D concert written in Blood, without any.">
+<meta property="og:title" content="Santa at the Opera">
+<meta property="og:description" content="Second row, full house, and Beethoven at the piano. Watch his fingers. A 3D concert written in Blood, without any.">
+<meta property="og:url" content="https://bloody-santa.vercel.app/v3">
+<meta property="og:image" content="https://bloody-santa.vercel.app/v3/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  html, body { margin: 0; height: 100%; background: #140a0a; overflow: hidden; }
+  body { font: 600 17px/1.3 ui-rounded, "SF Pro Rounded", "Avenir Next", system-ui, sans-serif; color: #fff; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  button { font: inherit; color: #fff; border: 0; cursor: pointer; } button:focus-visible, a:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; opacity: 0; transition: opacity .8s; }
+  .ready #view { opacity: 1; }
+  .card { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding: 0 20px max(9vh, 40px); text-align: center; text-shadow: 0 2px 18px #3a1c2abb; transition: opacity .5s; pointer-events: none; }
+  h1 { margin: 0; font-size: clamp(52px, 10.5vw, 140px); line-height: .84; font-weight: 800; letter-spacing: -.045em; }
+  .card p { margin: 14px 0 22px; font-size: clamp(16px, 2vw, 21px); }
+  .card button { pointer-events: auto; font-size: 20px; font-weight: 700; background: #a83a24; border-radius: 99px; padding: 14px 34px; box-shadow: 0 8px 26px #4a1a1a66; } .card button:hover { background: #c04a30; }
+  .by { display: inline-flex; align-items: center; gap: 11px; margin-top: clamp(14px, 2.6vh, 26px); padding: 6px 20px 6px 6px; border-radius: 99px; color: #fff; background: #3a1f33b8; box-shadow: 0 6px 20px #3a1f3355; font-size: clamp(16px, 1.7vw, 21px); font-weight: 700; text-decoration: none; text-shadow: none; white-space: nowrap; } .by:hover { background: #3a1f33f0; } .by img { width: 38px; height: 38px; border-radius: 50%; display: block; } body:not(.play) .by { pointer-events: auto; }
+  small { display: block; margin-top: 16px; font-size: 14px; opacity: .9; }
+  #note { position: fixed; inset: auto 20px 20px; text-align: center; pointer-events: none; }
+  .play #title { opacity: 0; } .play #title button { pointer-events: none; }
+  #toast { position: fixed; top: 13vh; left: 20px; right: 20px; text-align: center; font-size: clamp(24px, 3.4vw, 44px); font-weight: 800; letter-spacing: -.02em; line-height: 1.1; text-shadow: 0 2px 18px #000c; opacity: 0; pointer-events: none; transition: opacity .6s; } #toast.on { opacity: 1; } #toast::after { content: attr(data-small); display: block; margin-top: 8px; font-size: 17px; font-weight: 600; letter-spacing: 0; }
+  #tools { position: fixed; left: 0; right: 0; bottom: max(22px, env(safe-area-inset-bottom)); display: flex; justify-content: center; gap: 10px; opacity: 0; pointer-events: none; transition: opacity .6s; } .play #tools { opacity: 1; } .play.music #tools { opacity: .62; } #tools:hover { opacity: 1 !important; } .play #tools button { pointer-events: auto; }
+  #tools button { display: flex; gap: 10px; align-items: center; padding: 9px 20px 9px 10px; border-radius: 99px; background: #2a1014d9; white-space: nowrap; touch-action: none; } #tools button:hover { background: #4a1c22ee; } #tools kbd { font: inherit; font-size: 13px; font-weight: 800; min-width: 28px; height: 28px; padding: 0 8px; box-sizing: border-box; border-radius: 9px; background: #e9b85e; color: #2a1014; display: grid; place-items: center; } #skip { display: none !important; } #skip.on { display: flex !important; }
+  #sound, #again { position: fixed; top: max(12px, env(safe-area-inset-top)); right: 16px; font-size: 14px; background: none; opacity: .75; padding: 8px; text-shadow: 0 1px 6px #000c; } #again { right: 96px; display: none; } .play #again { display: block; }
+  #line { position: fixed; left: 0; right: 0; bottom: 0; height: 3px; } #bar { display: block; height: 100%; background: #e9b85e; transform-origin: 0 50%; transform: scaleX(0); } #time { position: fixed; left: 18px; top: max(20px, env(safe-area-inset-top)); font-size: 14px; opacity: .75; font-variant-numeric: tabular-nums; text-shadow: 0 1px 6px #000c; }
+  @media (max-height: 500px) { h1 { font-size: 46px; } .card { padding-bottom: 14px; } .card p { margin: 8px 0 10px; font-size: 14px; } .card button { padding: 9px 26px; font-size: 17px; } .by { margin-top: 8px; font-size: 14px; padding: 4px 14px 4px 4px; } .by img { width: 28px; height: 28px; } }
+  @media (max-width: 560px) { h1 { font-size: 17vw; } #tools { flex-wrap: wrap; } }
+  @media (pointer: coarse) { .keysonly, #tools kbd { display: none; } #tools button { padding: 13px 22px; } }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div class="card" id="title"><h1>Santa at<br>the Opera</h1><a class="by" href="https://x.com/nathanqueme" target="_blank" rel="noopener"><img src="me.jpg" alt=""><span>by @nathanqueme on 𝕏</span></a><p>Second row, full house, and Beethoven's Appassionata.</p><button id="start">Take your seat</button><small>Sound on. <span class="keysonly">Drag to look around, C to look closer, space to clap.</span></small></div>
+<div id="line"><i id="bar"></i></div><div id="time"></div>
+<div id="tools"><button id="closer"><kbd>C</kbd><span>Opera glasses</span></button><button id="clap"><kbd>Space</kbd><span>Clap</span></button><button id="skip"><kbd>Enter</kbd><span>Skip to the music</span></button></div>
+<button id="again">start again</button><button id="sound">sound on</button>
+<div id="toast"></div>
+<div id="note"></div>
+<script>
+/*SCRIPT*/
+</script>
+<script defer src="/_vercel/insights/script.js"></script>
+</body>
+</html>

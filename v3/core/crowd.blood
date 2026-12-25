@@ -1,0 +1,14 @@
+/// Everybody who came: the stalls and three balconies, and nobody quite like the next.
+namespace opera
+
+/// Draws the people worth drawing from `eye` looking along `ahead`. The player's own seat stays empty.
+pub fn draw_crowd(mut b: santa.Batch, m: Mood, eye: santa.V3, ahead: santa.V3) {
+    for r in 0..ROWS { for c in 0..SEATS {
+        if r == MY_ROW && c == MY_SEAT { continue }
+        let .Some(f) = seat(r, c) else { continue }
+        b.ball(f, santa.v3(0.0, 1.20, 0.0), santa.v3(0.10, 0.13, 0.11), M_HAIR, santa.v3(0.10, 0.05, 0.03))
+        b.ball(f, santa.v3(0.0, 0.78, 0.0), santa.v3(0.22, 0.30, 0.14), M_WOOL, BLACK)
+    } }
+}
+/// The player's own hands, clapping: `k` 0 out of sight, 1 in front of him, `clock` for the beat. `f` is his eye and the way he looks.
+pub fn draw_mine(mut b: santa.Batch, f: santa.Frame, k: f32, clock: f32) {}

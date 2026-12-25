@@ -1,0 +1,99 @@
+/// What is sent to be drawn, and what the shaders are told.
+namespace opera
+
+pub fn mesh(shape: u32) -> santa.Mesh {
+    if shape < RIM { return valley.mesh(shape) }
+    if shape < DRAPE { return piano_mesh(shape) }
+    hall_mesh(shape)
+}
+priv fn Game.sees(g: Game, p: santa.V3, r: f32) -> bool {
+    let d = p.sub(g.eye)
+    let fwd = g.look.sub(g.eye).unit(santa.UP)
+    let along = d.dot(fwd)
+    // A cone wide enough for the widest screen there is.
+    let side = std.f32.sqrt(std.f32.max(0.0, d.dot(d) - along * along))
+    along > -r && side < along * g.half * 2.7 + r * 1.5 + 0.6
+}
+/// Everything that stands still and is in front of the eye.
+pub fn Game.scenery(g: Game, mut b: santa.Batch) {
+    for list in [0u32, 1] {
+        for k in if list == 0 { g.hall.items } else { g.grand } {
+            let r = std.f32.max(k.half.x, std.f32.max(k.half.y, k.half.z)) * 1.5
+            let d = g.eye.sub(k.f.p).len()
+            // Through opera glasses everything is nearer.
+            let seen = (d - r) * std.f32.min(1.0, g.half * 1.7)
+            if d < k.far && g.sees(k.f.p, r) { b.put(valley.plain(k.shape, seen, r, k.bevel), k.f, k.half, k.bevel, k.mat, k.hue) }
+        }
+    }
+}
+/// What on the stage throws a shadow.
+pub fn Game.shades(g: Game, mut b: santa.Batch) {
+    for k in g.grand { b.put(k.shape, k.f, k.half, k.bevel, k.mat, k.hue) }
+}
+/// The pianist, the keys, and the player's own hands.
+pub fn Game.actors(g: Game, mut b: santa.Batch) {
+    let k = keyboard().p
+    let far = g.eye.sub(k).len() * std.f32.min(1.0, g.half * 1.7)
+    if g.sees(k, 2.5) {
+        draw_action(mut b, g.tune.keys(g.at), g.tune.pedal(g.at), far)
+        g.man.draw(mut b, g.tune, turn(g.at, g.clock), far)
+    }
+    if g.hands > 0.02 && g.view == FROM_SEAT { draw_mine(mut b, santa.Frame.along(g.eye, santa.UP, g.look.sub(g.eye)), g.hands, g.beat_()) }
+}
+pub fn Game.crowd(g: Game, mut b: santa.Batch) { draw_crowd(mut b, g.mood, g.eye, g.look.sub(g.eye).unit(santa.UP)) }
+/// Dust in the light over the piano.
+pub fn Game.airs(g: Game, mut b: santa.Batch) {
+    for i in 0u32..90 {
+        let p = santa.v3(-2.6 + 5.6 * rnd(i, 1) + 0.3 * std.f32.sin(g.clock * 0.11 + i.to_f32()), 0.9 + std.f32.rem_euclid(4.8 * rnd(i, 2) - g.clock * 0.02, 4.8), 0.4 + 4.0 * rnd(i, 3) + 0.3 * std.f32.cos(g.clock * 0.09 + i.to_f32() * 2.0))
+        if p.sub(g.eye).len() < 1.2 { continue }
+        b.put(valley.PUFF, santa.Frame.at(p, 0.0), santa.v3(0.006, 0.006, 0.0), 0.16 * (0.5 + 0.5 * std.f32.sin(g.clock * 0.7 + i.to_f32() * 1.7)), 2.0, santa.v3(1.0, 0.8, 0.55))
+    }
+}
+
+priv fn glass(eye: santa.V3, look: santa.V3, half: f32, aspect: f32, near_: f32, far_: f32) -> Vec<f32> {
+    let fwd = look.sub(eye).unit(santa.v3(0.0, 0.0, 1.0))
+    let right = fwd.cross(santa.UP).unit(santa.v3(1.0, 0.0, 0.0))
+    let up = right.cross(fwd)
+    let proj: Vec<f32> = [1.0 / (half * aspect), 0.0, 0.0, 0.0, 0.0, 1.0 / half, 0.0, 0.0, 0.0, 0.0, (far_ + near_) / (near_ - far_), -1.0, 0.0, 0.0, 2.0 * far_ * near_ / (near_ - far_), 0.0]
+    santa.mul(proj, santa.view(eye, right, up, fwd.scale(-1.0)))
+}
+/// The great lamp that lights the stage, and where it points.
+pub const SPOT: santa.V3 = santa.V3 { x: 3.4, y: 9.6, z: -4.4 }
+pub const LAMPS: u64 = 12
+/// What the shaders need to know, in the order `v3/web/host.js` reads it.
+pub fn Game.lens(g: Game, aspect: f32) -> Vec<f32> {
+    let fwd = g.look.sub(g.eye).unit(santa.v3(0.0, 0.0, 1.0))
+    let right = fwd.cross(santa.UP).unit(santa.v3(1.0, 0.0, 0.0))
+    let up = right.cross(fwd)
+    let half = g.half * if aspect < 1.0 && g.view != KEYS { santa.mixf(1.0, 1.35, smooth(0.1, 0.5, g.half)) } else { 1.0 }
+    let out: Vec<f32> = []
+    for x in glass(g.eye, g.look, half, aspect, 0.05, 90.0) { out.push(x) }
+    for x in glass(SPOT, santa.v3(0.9, 1.1, 2.6), 0.30, 1.0, 5.0, 20.0) { out.push(x) }
+    for x in [g.eye.x, g.eye.y, g.eye.z, g.clock, right.x, right.y, right.z, aspect, up.x, up.y, up.z, half, fwd.x, fwd.y, fwd.z, g.mood.house, SPOT.x, SPOT.y, SPOT.z, 1.0] { out.push(x) }
+    g.lamps(mut out)
+    move out
+}
+/// The nearest lamps: place and reach, then colour.
+priv fn Game.lamps(g: Game, mut out: Vec<f32>) {
+    let at = g.eye.add(g.look.sub(g.eye).unit(santa.ZERO).scale(3.0))
+    let used: Vec<bool> = Vec.filled(g.hall.lights.len(), false)
+    for n in 0..LAMPS {
+        let best: f32 = 1.0e9
+        let pick = g.hall.lights.len()
+        for i in 0..g.hall.lights.len() {
+            let d = g.hall.lights[i].p.sub(at).len() - g.hall.lights[i].reach
+            if !used[i] && d < best {
+                best = d
+                pick = i
+            }
+        }
+        if pick == g.hall.lights.len() {
+            for k in 0u32..8 { out.push(0.0) }
+            continue
+        }
+        used[pick] = true
+        let l = g.hall.lights[pick]
+        let k = santa.mixf(1.0, g.mood.house, l.house)
+        for x in [l.p.x, l.p.y, l.p.z, l.reach, l.hue.x * k, l.hue.y * k, l.hue.z * k, 0.0] { out.push(x) }
+    }
+}

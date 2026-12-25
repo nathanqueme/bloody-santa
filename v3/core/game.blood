@@ -1,0 +1,222 @@
+/// The evening, from the murmur before it to the bravos after, and the player's eyes.
+namespace opera
+
+/// Seconds before the first note when the page opens, and how long the applause goes on after the last.
+pub const EARLY: f32 = 24.0
+pub const AFTER: f32 = 34.0
+
+@derive(Copy)
+pub struct Cue {
+    pub id: u32
+    pub gain: f32
+    pub rate: f32
+}
+/// A note about to be played, `soon` seconds from now.
+@derive(Copy)
+pub struct Strike {
+    pub key: u32
+    pub hard: f32
+    pub soon: f32
+    pub hold: f32
+}
+/// Where the player looks from: his seat, his opera glasses, or right over the keys.
+pub const FROM_SEAT: u32 = 0
+pub const GLASSES: u32 = 1
+pub const KEYS: u32 = 2
+
+pub struct Game {
+    pub tune: Tune
+    pub hall: Hall
+    pub grand: Vec<Item>
+    pub man: Pianist
+    /// Where the evening is: 0 is the first note.
+    pub at: f32
+    pub clock: f32
+    pub going: bool
+    pub mood: Mood
+    pub view: u32
+    pub yaw: f32
+    pub nod: f32
+    /// The camera, and half the height of its picture at one metre.
+    pub eye: santa.V3
+    pub look: santa.V3
+    pub half: f32
+    /// Set by `peek`: a camera of its own, for looking at one thing.
+    pub fixed: bool
+    /// The player claps: pressed now, and how much of it shows.
+    pub clapping: bool
+    pub hands: f32
+    pub cues: Vec<Cue>
+    pub strikes: Vec<Strike>
+    pub loops: [f32; 3]
+    next: u64
+    beat: f32
+    cough: f32
+    sorry: f32
+    /// Whether the player has clapped for him at the end.
+    pub thanked: bool
+}
+
+pub fn Game.new() -> Game {
+    let me = eyes()
+    Game {
+        tune: Tune.new(), hall: Hall.new(), grand: piano(), man: Pianist.new(), at: 30.0, clock: 0.0, going: false, mood: Mood {}, view: FROM_SEAT, yaw: 0.0, nod: 0.0
+        eye: me, look: me.add(santa.v3(0.0, 0.0, 1.0)), half: 0.55, fixed: false, clapping: false, hands: 0.0, cues: [], strikes: [], loops: [0.0; 3], next: 0, beat: 0.0, cough: 9.0, sorry: 0.0, thanked: false
+    }
+}
+/// The player's own eyes.
+pub fn eyes() -> santa.V3 {
+    let .Some(f) = seat(MY_ROW, MY_SEAT) else { return santa.v3(1.2, 1.9, -3.2) }
+    f.world(santa.v3(0.0, EYES, 0.05))
+}
+/// Before the first note again: lights up, everybody chatting.
+pub fn Game.start(mut g: Game) {
+    g.seek(-EARLY)
+    g.view = FROM_SEAT
+    g.yaw = 0.0
+    g.nod = 0.0
+    g.thanked = false
+}
+pub fn Game.seek(mut g: Game, at: f32) {
+    g.at = at
+    g.next = g.tune.first(at)
+    g.strikes.clear()
+}
+/// Straight to the music.
+pub fn Game.skip(mut g: Game) { if g.at < -3.2 { g.seek(-3.2) } }
+pub fn Game.closer(mut g: Game) {
+    g.view = (g.view + 1) % 3
+    g.yaw = 0.0
+    g.nod = 0.0
+    g.cues.push(Cue { id: S_SWITCH, gain: 0.25, rate: 1.0 })
+}
+pub fn Game.turn_head(mut g: Game, a: f32, b: f32) {
+    let k = g.half / 0.55
+    let most: f32 = if g.view == FROM_SEAT { 3.0 } else if g.view == GLASSES { 0.9 } else { 0.5 }
+    g.yaw = std.f32.clamp(g.yaw + a * k, -most, most)
+    g.nod = std.f32.clamp(g.nod + b * k, if g.view == FROM_SEAT { -0.9 } else { -0.4 }, if g.view == FROM_SEAT { 1.35 } else { 0.5 })
+}
+
+/// What the pianist does at this moment of the evening.
+pub fn turn(at: f32, clock: f32) -> Turn {
+    let end = LENGTH
+    let bow = std.f32.max(hump(at, -7.2, -4.9), std.f32.max(hump(at, end + 5.5, end + 9.0), std.f32.max(hump(at, end + 11.0, end + 14.5), hump(at, end + 17.0, end + 20.0))))
+    Turn {
+        at, clock, bow
+        come: smooth(-13.0, -7.6, at) * (1.0 - smooth(end + 22.0, end + 28.0, at))
+        sat: smooth(-4.6, -2.8, at) * (1.0 - smooth(end + 2.4, end + 4.6, at))
+    }
+}
+priv fn hump(x: f32, a: f32, b: f32) -> f32 {
+    let w = (b - a) * 0.36
+    smooth(a, a + w, x) * (1.0 - smooth(b - w, b, x))
+}
+
+pub fn Game.update(mut g: Game, dt: f32) {
+    g.clock += dt
+    g.at += dt
+    if !g.going && g.at > LENGTH - 12.0 { g.seek(30.0) }
+    if g.at > LENGTH + AFTER { g.start() }
+    let at = g.at
+    let end = LENGTH
+    let m = g.mood
+    m.clock = g.clock
+    m.house = std.f32.max(1.0 - smooth(-18.0, -13.5, at), smooth(end + 9.0, end + 15.0, at) * 0.75)
+    m.clap = std.f32.max(smooth(-13.4, -12.4, at) * (1.0 - smooth(-5.6, -3.8, at)) * 0.7, smooth(end + 1.3, end + 2.6, at) * (1.0 - smooth(end + 27.0, end + 32.0, at)))
+    m.stand = smooth(end + 4.0, end + 7.5, at) * (1.0 - smooth(end + 27.0, end + 31.0, at))
+    m.chat = std.f32.max(1.0 - smooth(-17.0, -13.6, at), smooth(end + 28.0, end + 32.0, at))
+    m.music = if at > -0.1 && at < end + 0.5 { g.tune.loud(at) } else { 0.0 }
+    let quiet = at > -2.5 && at < end + 0.6
+    if g.going && g.clapping && quiet && g.sorry <= 0.0 {
+        g.sorry = 4.5
+        g.cues.push(Cue { id: S_SHUSH, gain: 0.7, rate: 1.0 })
+    }
+    g.sorry = std.f32.max(0.0, g.sorry - dt)
+    if g.clapping && at > end + 1.0 { g.thanked = true }
+    let glare = smooth(0.0, 0.5, g.sorry) * (1.0 - smooth(3.9, 4.5, g.sorry))
+    m.glare = glare
+    g.mood = m
+    g.hands += ((if g.clapping { 1.0f32 } else { 0.0 }) - g.hands) * santa.ease(9.0, dt)
+    if g.clapping {
+        g.beat += dt * 4.4
+        if g.beat >= 1.0 {
+            g.beat -= 1.0
+            g.cues.push(Cue { id: S_CLAP, gain: 0.55, rate: 0.94 + 0.12 * rnd((g.clock * 60.0).to_u32(), 3) })
+        }
+    } else { g.beat = 0.9 }
+    g.noises(at, dt)
+    if g.going { g.play() }
+    g.camera(dt)
+}
+pub fn Game.beat_(g: Game) -> f32 { g.beat }
+/// The small sounds of a full house.
+priv fn Game.noises(mut g: Game, at: f32, dt: f32) {
+    let was = at - dt
+    for k in [(-17.6f32, S_BELL, 0.5f32), (-15.5, S_SWITCH, 0.5), (-3.7, S_BENCH, 0.5), (LENGTH + 2.6, S_BENCH, 0.5), (LENGTH + 2.4, S_BRAVO, 0.5), (LENGTH + 7.2, S_BRAVO, 0.6), (LENGTH + 13.0, S_BRAVO, 0.4)] {
+        if was < k.0 && at >= k.0 { g.cues.push(Cue { id: k.1, gain: k.2, rate: 1.0 }) }
+    }
+    let t = turn(at, g.clock)
+    if t.come > 0.02 && t.come < 0.98 && std.f32.floor(at * 1.9) != std.f32.floor(was * 1.9) { g.cues.push(Cue { id: S_STEP, gain: 0.22, rate: 0.95 + 0.1 * rnd((at + 50.0).to_u32(), 9) }) }
+    // Somebody always coughs, when it is quiet enough to be heard.
+    g.cough -= dt
+    if g.cough < 0.0 {
+        let q = rnd((g.clock * 7.0).to_u32(), 5)
+        if g.mood.music < 0.45 && g.mood.clap < 0.1 { g.cues.push(Cue { id: if q < 0.55 { S_COUGH } else { S_CREAK }, gain: 0.10 + 0.12 * q, rate: 0.85 + 0.35 * rnd((g.clock * 3.0).to_u32(), 6) }) }
+        g.cough = 9.0 + 22.0 * q
+    }
+    let goal: [f32; 3] = [0.34 * g.mood.chat, 0.75 * g.mood.clap * (0.8 + 0.2 * g.mood.stand), 0.10]
+    for i in 0u64..3 { g.loops[i] += (goal[i] - g.loops[i]) * santa.ease(5.0, dt) }
+}
+/// Hands over the notes that start within a quarter of a second, so that sound never waits for a picture.
+priv fn Game.play(mut g: Game) {
+    while g.next < g.tune.notes.len() && g.tune.notes[g.next].at < g.at + 0.25 {
+        let n = g.tune.notes[g.next]
+        g.next += 1
+        g.strikes.push(Strike { key: n.key, hard: n.hard, soon: std.f32.max(0.0, n.at - g.at), hold: n.hold })
+    }
+}
+
+/// Which way somebody at `p` turns his head to see `to`: yaw, nod.
+priv fn aim(p: santa.V3, to: santa.V3) -> (f32, f32) {
+    let d = to.sub(p)
+    (std.f32.atan2(d.x, d.z), std.f32.atan2(d.y, santa.v3(d.x, 0.0, d.z).len()))
+}
+priv fn Game.camera(mut g: Game, dt: f32) {
+    if g.fixed { return }
+    if !g.going {
+        // Behind the title: round the hall, over the heads.
+        let a = g.clock * 0.05
+        g.eye = santa.v3(4.6 * std.f32.sin(a), 5.4 + 0.7 * std.f32.sin(a * 1.3), -10.6 + 1.4 * std.f32.cos(a))
+        g.look = santa.v3(0.0, 3.6, 3.0)
+        g.half = 0.62
+        return
+    }
+    let me = eyes()
+    let there = g.man.focus(g.tune, g.at)
+    let who = if turn(g.at, g.clock).sat > 0.5 { there.add(santa.v3(0.3, 0.32, 0.0)) } else { santa.v3(2.2, 1.6, 2.2) }
+    let from = me
+    let to = santa.v3(0.7, 2.05, 2.6)
+    let half: f32 = 0.62
+    if g.view == GLASSES {
+        to = who
+        half = 0.115
+        // He leans over for a better look.
+        from = me.add(santa.v3(0.15, 0.16, 0.25))
+    } else if g.view == KEYS {
+        // Over his right shoulder, where no seat is.
+        from = there.add(santa.v3(0.10, 0.44, -0.50))
+        to = there.add(santa.v3(0.02, 0.0, 0.03))
+        half = 0.40
+    }
+    let w = aim(from, to)
+    let breath = if g.view == GLASSES { 0.0022 * std.f32.sin(g.clock * 1.3) } else { 0.0 }
+    let yaw = w.0 + g.yaw + breath
+    let nod = std.f32.clamp(w.1 + g.nod + breath * 0.7, -1.45, 1.45)
+    let way = santa.v3(std.f32.sin(yaw) * std.f32.cos(nod), std.f32.sin(nod), std.f32.cos(yaw) * std.f32.cos(nod))
+    let far = g.eye.sub(from).len()
+    let k = santa.ease(if far > 4.0 { 1.6 } else if g.view == KEYS { 3.0 } else { 7.0 }, dt)
+    let now = g.look.sub(g.eye).unit(way)
+    g.eye = g.eye.mix(from, k)
+    g.look = g.eye.add(now.mix(way, santa.ease(if g.view == GLASSES { 5.0 } else { 9.0 }, dt)).unit(way))
+    g.half += (half - g.half) * santa.ease(5.0, dt)
+}

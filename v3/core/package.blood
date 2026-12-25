@@ -1,0 +1,5 @@
+/// `opera`: the third game except the browser. A seat in the second row, a full house, a pianist and Beethoven.
+Package {
+    name: "opera"
+    deps: [Dep { name: "santa" }, Dep { name: "valley" }]
+}
