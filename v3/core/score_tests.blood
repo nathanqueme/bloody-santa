@@ -1,0 +1,87 @@
+namespace opera
+
+/// Semitones up the keyboard that each pair of fingers of one hand can be apart: thumb and 2nd, thumb and 3rd…
+fn reach(a: u32, b: u32) -> u32 {
+    if a == 0 { return [0u32, 11, 13, 14, 16][b.to_u64()] }
+    [0u32, 5, 7, 10][(b - a).to_u64()]
+}
+
+test "the notes are in order, on the keyboard, and end when LENGTH says" {
+    let t = Tune.new()
+    assert t.notes.len() > 4000
+    let end: f32 = 0.0
+    let was: f32 = 0.0
+    for n in t.notes {
+        assert n.at >= was && n.hold >= 0.025 && n.hold < 8.0
+        assert n.key < 88 && n.hand < 2 && n.finger < 5 && n.hard > 0.05 && n.hard <= 1.0
+        was = n.at
+        end = std.f32.max(end, n.at + n.hold)
+    }
+    assert std.f32.abs(end - LENGTH) < 0.002
+}
+
+test "a key is let up before it is struck again, and a finger before it strikes another" {
+    let t = Tune.new()
+    let key_up: Vec<f32> = Vec.filled(88, -1.0f32)
+    let finger_up: Vec<f32> = Vec.filled(10, -1.0f32)
+    for n in t.notes {
+        let k = n.key.to_u64()
+        let f = (n.hand * 5 + n.finger).to_u64()
+        assert n.at - key_up[k] > 0.0395
+        assert n.at - finger_up[f] > 0.0195
+        key_up[k] = n.at + n.hold
+        finger_up[f] = n.at + n.hold
+    }
+}
+
+test "the fingers of a hand lie in order and within reach" {
+    let t = Tune.new()
+    for i in 0..t.notes.len() {
+        let a = t.notes[i]
+        for j in i + 1..t.first(a.at + a.hold - 0.0005) {
+            let b = t.notes[j]
+            if a.hand == b.hand {
+                let low = if a.key < b.key { a } else { b }
+                let high = if a.key < b.key { b } else { a }
+                // Up the keyboard the right hand goes from the thumb out, the left hand in to it.
+                let inner = if a.hand == 1 { low } else { high }
+                let outer = if a.hand == 1 { high } else { low }
+                assert inner.finger < outer.finger
+                assert high.key - low.key <= reach(inner.finger, outer.finger)
+            }
+        }
+    }
+}
+
+test "it opens on the diminished seventh and ends on F minor" {
+    let t = Tune.new()
+    let down = t.keys(t.notes[3].at + 0.01)
+    let seen: Vec<u64> = []
+    for k in 0..down.len() { if down[k] > 0.9 { seen.push(k) } }
+    // B flat 2, G 3, E 4, D flat 5.
+    assert seen == [25, 34, 43, 52]
+    let last = t.keys(LENGTH - 0.2)
+    for k in 0u64..88 { if last[k] > 0.5 { assert k % 12 == 8 || k % 12 == 11 || k % 12 == 3 } }
+    assert last[8] > 0.9 && last[44] > 0.9
+}
+
+test "the short way to the keys that are down finds them all" {
+    let t = Tune.new()
+    for i in 0u32..900 {
+        let at = i.to_f32() * 0.4
+        let near = t.keys(at)
+        let all: Vec<f32> = Vec.filled(88, 0.0f32)
+        for n in t.notes {
+            let k = std.f32.min(smooth(-0.035, 0.0, at - n.at), 1.0 - smooth(0.0, 0.07, at - n.at - n.hold))
+            if k > all[n.key.to_u64()] { all[n.key.to_u64()] = k }
+        }
+        assert near == all
+        assert t.first(at + 0.05) - t.sounding(at) < 90 || at > LENGTH
+        let p = t.pedal(at)
+        let l = t.loud(at)
+        assert p >= 0.0 && p <= 1.0 && l >= 0.0 && l <= 1.0
+    }
+    assert t.pedal(LENGTH + 1.0) == 0.0 && t.loud(-3.0) < 0.9 && t.loud(LENGTH + 100.0) == 0.0
+    // The Presto shouts, the theme whispers.
+    assert t.loud(LENGTH - 25.0) > 0.6
+}

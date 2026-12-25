@@ -13,8 +13,8 @@ float fbm(vec2 p) {
 }
 // What a polished thing sees in direction `d`: the lit stage before it, rows of small lamps, and the dark.
 vec3 around(vec3 d) {
-  vec3 c = mix(vec3(0.020, 0.012, 0.012), vec3(0.16, 0.10, 0.06), uHouse);
-  c += vec3(0.42, 0.15, 0.08) * smoothstep(0.1, 0.95, d.z) * smoothstep(0.75, 0.0, abs(d.y - 0.15));
+  vec3 c = mix(vec3(0.020, 0.012, 0.012), vec3(0.34, 0.21, 0.11), uHouse);
+  c += vec3(0.50, 0.29, 0.14) * smoothstep(0.1, 0.95, d.z) * smoothstep(0.75, 0.0, abs(d.y - 0.15));
   c += vec3(0.30, 0.20, 0.11) * smoothstep(-0.05, -0.6, d.y);
   // Three balconies of lamps.
   float a = atan(d.x, d.z) * 9.0, e = d.y / max(length(d.xz), 1e-3);

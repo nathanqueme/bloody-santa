@@ -87,7 +87,20 @@ void main() {
   else if (mat == 43) {
     float a = texture(uNoise, vec2(atan(vL.x, vL.z) * 2.2, vL.y * 0.9)).r; c *= 0.55 + 0.95 * a; n = normalize(n + (a - 0.5) * 0.9 * vec3(n.z, 0.0, -n.x)); sheen = 0.6; rough = 0.45; wrap = 0.2;
   } else if (mat == 45) { c *= 0.8 + 0.5 * texture(uNoise, q * 6.0).g; sheen = 1.0; wrap = 0.15; rough = 0.9; spec = 0.02; }
-  else if (mat == 39) { rough = 0.9; }
+  else if (mat == 46 || mat == 47) {
+    // Veneer: panels with thin joints, each cut from another part of the tree.
+    vec3 a = abs(vLN), w3 = vL; vec2 w = a.y > a.x && a.y > a.z ? (vHalf.x > vHalf.z ? w3.zx : w3.xz) : (a.x > a.z ? (vHalf.y > vHalf.z ? w3.zy : w3.yz) : (vHalf.y > vHalf.x ? w3.xy : w3.yx));
+    vec2 cell = vec2(w.x / 0.62, w.y / 2.4 + 0.5 * mod(floor(w.x / 0.62), 2.0)); float id = hash(floor(cell) + 3.0);
+    float grain = texture(uNoise, vec2(w.x * 1.9 + id * 7.0, w.y * 0.11 + id)).r, fine = texture(uNoise, vec2(w.x * 9.0 + id, w.y * 0.35)).g;
+    c *= (0.70 + 0.42 * grain + 0.18 * fine) * (0.86 + 0.26 * id);
+    vec2 j = min(fract(cell), 1.0 - fract(cell)) * vec2(0.62, 2.4); c *= mix(1.0, smoothstep(0.0, 0.006, min(j.x, j.y)) * 0.45 + 0.55, smoothstep(24.0, 6.0, far));
+    rough = 0.32 + 0.15 * fine; spec = 0.045; mirror = 0.7;
+    if (mat == 47) {
+      float t = (abs(vLN.x) > 0.7 ? vL.z : vL.x) / 0.06, f = abs(fract(t) - 0.5) * 2.0, k = smoothstep(22.0, 7.0, far);
+      float gap = smoothstep(0.62, 0.78, f); c *= mix(0.80, 1.0 - 0.80 * gap, k); mirror *= 1.0 - gap * k;
+      vec3 along = normalize(cross(vec3(0.0, 1.0, 0.0), g0) + 1e-5); n = normalize(n + along * (fract(t) - 0.5) * 0.7 * k * (1.0 - gap));
+    }
+  } else if (mat == 48) { metal = 1.0; rough = 0.24 + 0.08 * texture(uNoise, vL.xz * 3.0 + vL.y * 0.02).g; }
 
   vec3 l = normalize(uSpot - vP), r = reflect(-v, n), h = normalize(v + l);
   float ring, nl = dot(n, l), lit = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0), sh = dot(g0, l) > -wrap ? spot(vP, g0, ring) : 0.0;
@@ -95,7 +108,7 @@ void main() {
   float ds = min(a2 / (3.1416 * dg * dg) * 0.25 / mix(nv, 1.0, 0.4), 12.0);
   vec3 F = mix(vec3(spec), c, metal), body = c * (1.0 - 0.75 * metal);
   // The hall's own light, and what comes back from the bright stage to the faces in front of it.
-  vec3 amb = mix(vec3(0.030, 0.019, 0.020), vec3(0.42, 0.27, 0.165) * (0.78 + 0.22 * n.y), uHouse);
+  vec3 amb = mix(vec3(0.040, 0.026, 0.022), vec3(0.62, 0.44, 0.29) * (0.78 + 0.22 * n.y), uHouse);
   vec3 s = vec3(clamp(vP.x, -4.0, 4.0), 1.2, 3.2) - vP; float m = length(s); s /= m;
   amb += vec3(1.0, 0.62, 0.36) * 1.9 * (0.15 + 0.85 * max(dot(n, s) * 0.8 + 0.2, 0.0)) / (4.0 + m * m * 0.30) * (vP.z < 0.0 ? 1.0 : 0.55);
   if (vP.z > 0.0) amb += vec3(0.20, 0.13, 0.10) * (0.7 + 0.3 * n.y);

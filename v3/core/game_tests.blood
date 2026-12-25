@@ -1,0 +1,119 @@
+namespace opera
+
+priv fn run(mut g: Game, seconds: f32) {
+    for k in 0u32..(seconds * 20.0).to_u32() { g.update(0.05) }
+}
+
+test "nobody sits in anybody's lap, and nobody in a wall" {
+    let all: Vec<santa.V3> = []
+    for r in 0..ROWS { for c in 0..SEATS {
+        let .Some(f) = seat(r, c) else { continue }
+        assert f.p.x.abs() < half_width(f.p.z)
+        for q in all { assert q.sub(f.p).len() > 0.55 }
+        all.push(f.p)
+    } }
+    assert all.len() > 230
+    for t in 0..TIERS { for i in 1..TIER_SEATS / 2 { assert tier_seat(t, i * 2).p.sub(tier_seat(t, i * 2 - 2).p).len() > 0.5 } }
+}
+
+test "the player sits in the second row and sees the keys over the row in front" {
+    let me = eyes()
+    let keys = keyboard().p
+    assert me.y > keys.y + 0.4
+    let .Some(front) = seat(0, MY_SEAT) else { assert false; return }
+    assert front.p.z > me.z
+    // Where the line to the keys passes the front row, it is higher than a head is.
+    let k = (front.p.z - me.z) / (keys.z - me.z)
+    let line = me.mix(keys, k)
+    for c in 0..SEATS {
+        let .Some(f) = seat(0, c) else { continue }
+        assert (f.p.x - line.x).abs() > 0.16 || line.y > f.p.y + EYES + 0.16
+    }
+}
+
+test "the keyboard has 52 white keys and 36 black ones, in order" {
+    let white: u32 = 0
+    for k in 0u32..88 {
+        if !is_black(k) { white += 1 }
+        if k > 0 { assert key_x(k) < key_x(k - 1) }
+    }
+    assert white == 52
+    assert (key_x(0) + key_x(87)).abs() < 0.001
+}
+
+test "the whole evening: murmur, applause, every note once, ovation, and again" {
+    let g = Game.new()
+    g.going = true
+    g.start()
+    run(mut g, 1.0)
+    assert g.mood.house > 0.9
+    assert g.mood.chat > 0.9
+    assert g.strikes.is_empty()
+    run(mut g, EARLY - 11.0)
+    assert g.mood.clap > 0.3
+    assert g.mood.house < DIM + 0.05
+    let played: u64 = 0
+    let now: f32 = g.at
+    while g.at >= now && g.at < LENGTH + 9.0 {
+        now = g.at
+        g.update(0.05)
+        for s in g.strikes {
+            assert s.soon >= 0.0
+            assert s.soon <= 0.26
+        }
+        played += g.strikes.len()
+        g.strikes.clear()
+    }
+    assert played == g.tune.notes.len()
+    assert g.mood.clap > 0.9
+    assert g.mood.stand > 0.9
+    run(mut g, AFTER)
+    assert g.at < 5.0
+}
+
+test "clapping in the middle of the music gets a look" {
+    let g = Game.new()
+    g.going = true
+    g.start()
+    g.skip()
+    run(mut g, 5.0)
+    assert g.mood.glare < 0.01
+    g.clapping = true
+    run(mut g, 1.0)
+    assert g.mood.glare > 0.9
+    g.clapping = false
+    run(mut g, 5.0)
+    assert g.mood.glare < 0.01
+}
+
+test "he walks in, sits down, and stays sitting while he plays" {
+    assert turn(-14.0, 0.0).come < 0.01
+    assert turn(-5.9, 0.0).bow > 0.9
+    assert turn(-2.0, 0.0).sat > 0.99
+    assert turn(LENGTH * 0.5, 0.0).sat > 0.99
+    assert turn(LENGTH * 0.5, 0.0).bow < 0.01
+    assert turn(LENGTH + 7.3, 0.0).sat < 0.01
+    assert turn(LENGTH + 30.0, 0.0).come < 0.01
+}
+
+test "the player can look all round, from every place, and nothing breaks" {
+    let g = Game.new()
+    g.going = true
+    g.start()
+    g.skip()
+    let b = santa.Batch.of(SHAPES)
+    for v in 0u32..3 {
+        for k in 0u32..12 {
+            g.turn_head(0.5, if k % 2 == 0 { 0.6 } else { -0.8 })
+            run(mut g, 0.5)
+            b.clear()
+            g.scenery(mut b)
+            g.actors(mut b)
+            g.crowd(mut b)
+            g.airs(mut b)
+            for list in b.rows { for x in list { assert x.is_finite() } }
+            for x in g.lens(0.5) { assert x.is_finite() }
+        }
+        g.closer()
+    }
+}

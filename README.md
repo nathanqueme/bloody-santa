@@ -18,9 +18,19 @@ The same Santa, without any blood. Ski down a piste at sunset, among other skier
 
 Arrows or WASD steer, push and brake, space jumps, E does what the prompt says, F takes the skis off, and dragging looks around. Tab shows the list. On a phone, a stick and two buttons. R, M and N are as above.
 
+## Santa at the Opera, at `/v3`
+
+[![Santa at the Opera](v3/web/card.jpg)](https://bloody-santa.vercel.app/v3)
+
+An evening out in a modern hall of golden wood: second row, a full house of Santas, elves and reindeer, and a pianist who plays the finale of Beethoven's *Appassionata*, without its long repeat. Every note is struck by the finger that would play it, on the key it belongs to. Do not clap before the end.
+
+Drag or use the arrows to look around, C (or the wheel) goes from your seat to the opera glasses to right over the keys, holding space claps, Enter skips to the music. On a phone, buttons do the same. R and M are as above.
+
+The notes come from the edition Stelios Samelis typeset for the [Mutopia Project](https://www.mutopiaproject.org) (Mutopia-2007/03/12-937, CC0). `v3/score/make.py` turns it into `v3/core/score.blood`, with the fingering. No recording is used: the piano is synthesised.
+
 ## What Blood does
 
-The course, the sled's physics, the ragdolls, the blood, every 3D model, the camera, the sound effects and the music are Blood, compiled to WebAssembly. The game uses no image or model files, and the only sound files are Santa's voice, made with ElevenLabs. `web/host.js` does what only a browser can: WebGL calls, playing sound, reading keys. `web/glsl` holds the shaders. The second game has its own in `v2/web`, and borrows the rest.
+The course, the sled's physics, the ragdolls, the blood, every 3D model, the camera, the sound effects and the music are Blood, compiled to WebAssembly. The game uses no image or model files, and the only sound files are Santa's voice, made with ElevenLabs. `web/host.js` does what only a browser can: WebGL calls, playing sound, reading keys. `web/glsl` holds the shaders. The second game has its own in `v2/web`, the third in `v3/web`, and they borrow the rest.
 
 | | |
 |---|---|
@@ -35,6 +45,13 @@ The course, the sled's physics, the ragdolls, the blood, every 3D model, the cam
 | `v2/core/game.blood` | skis, walking, other people, things to do, camera, what is heard |
 | `v2/core/bout.blood` | the match on TV |
 | `v2/core/sound.blood` | river, wind, fire, crowd, coffee |
+| `v3/core/score.blood` | the finale, note by note, with dynamics, pedal and fingering |
+| `v3/core/hands.blood` | the pianist and his ten fingers |
+| `v3/core/piano.blood` | the concert grand and its 88 keys |
+| `v3/core/hall.blood` | the opera house |
+| `v3/core/crowd.blood` | the audience |
+| `v3/core/sound.blood` | piano strings, the hall's echo, applause, coughs |
+| `v3/core/game.blood` | the evening, and where you look from |
 
 ## Build
 
@@ -42,7 +59,7 @@ Blood 0.0.19, and a recent `clang` and `lld`:
 
 ```bash
 blood test --release
-./build.sh   # dist/index.html and dist/v2/index.html, one file each
+./build.sh   # dist/index.html, dist/v2/index.html and dist/v3/index.html, one file each
 ```
 
 The finished pages in `dist` are committed, because Vercel cannot compile Blood: build before you commit, and Vercel serves what is there.

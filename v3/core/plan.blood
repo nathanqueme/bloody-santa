@@ -44,6 +44,17 @@ pub const M_LAMP: f32 = 44.0
 /// Good black cloth: a tailcoat.
 pub const M_WOOL: f32 = 45.0
 
+/// Golden veneer in long panels, the grain along the longer side: walls, balconies, ribs. Hue `HONEY` or `BIRCH`.
+pub const M_TIMBER: f32 = 46.0
+/// The same behind upright slats, 6 cm apart, dark between.
+pub const M_SLATS: f32 = 47.0
+/// Brushed pale metal: organ pipes, rails.
+pub const M_STEEL: f32 = 48.0
+
+pub const HONEY: santa.V3 = santa.V3 { x: 0.78, y: 0.42, z: 0.17 }
+pub const BIRCH: santa.V3 = santa.V3 { x: 0.92, y: 0.70, z: 0.44 }
+/// The seats, and the great petals that hang over the stage.
+pub const ROSE: santa.V3 = santa.V3 { x: 0.72, y: 0.045, z: 0.17 }
 pub const CRIMSON: santa.V3 = santa.V3 { x: 0.42, y: 0.020, z: 0.030 }
 pub const GILT: santa.V3 = santa.V3 { x: 1.0, y: 0.66, z: 0.26 }
 pub const CREAM: santa.V3 = santa.V3 { x: 0.80, y: 0.70, z: 0.55 }

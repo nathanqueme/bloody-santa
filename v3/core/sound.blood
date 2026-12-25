@@ -1,12 +1,10 @@
-/// Every sound of the evening, made from sines and noise when the page opens.
+/// Every sound in the house, made from strings, throats and noise at start-up.
 namespace opera
 
-/// These go on for ever; the game says how loud.
 pub const L_CHAT: u32 = 0
 pub const L_CLAP: u32 = 1
 pub const L_ROOM: u32 = 2
 pub const LOOPS: u32 = 3
-/// These happen once.
 pub const S_COUGH: u32 = 3
 pub const S_CREAK: u32 = 4
 pub const S_STEP: u32 = 5
@@ -16,14 +14,494 @@ pub const S_BRAVO: u32 = 8
 pub const S_BELL: u32 = 9
 pub const S_BENCH: u32 = 10
 pub const S_SWITCH: u32 = 11
-/// What the hall answers to a single sharp clap: for a convolver, left ear and right.
 pub const S_HALL_L: u32 = 12
 pub const S_HALL_R: u32 = 13
 /// The strings, from here on. `audio.js` knows which key each was struck for.
 pub const S_PIANO: u32 = 14
-pub const SOUNDS: u32 = 15
+pub const SOUNDS: u32 = 44
+
+/// One key in three, spread wide first, so that the piano can be played before it is finished.
+priv const STRUCK: [f32; 30] = [
+    48.0, 36.0, 60.0, 24.0, 72.0, 12.0, 84.0, 0.0
+    42.0, 54.0, 30.0, 66.0, 18.0, 78.0, 6.0
+    45.0, 51.0, 39.0, 57.0, 33.0, 63.0, 27.0, 69.0, 21.0, 75.0, 15.0, 81.0, 9.0, 87.0, 3.0
+]
+
+priv fn chance(mut t: santa.Tape) -> f32 { t.hiss() * 0.5 + 0.5 }
+/// Near enough to a bell curve.
+priv fn soft(mut t: santa.Tape) -> f32 { (t.hiss() + t.hiss() + t.hiss()) * 0.58 }
+/// How much is left of a sound per sample when it loses this many decibels a second.
+priv fn fade(db: f32) -> f32 { std.f32.exp(0.0 - db * 0.1151293 / santa.RATE) }
+priv fn power(x: f32, y: f32) -> f32 { std.f32.exp(y * std.f32.ln(x)) }
+/// Reads a curve given at the A's: 27.5, 55 and so on to 3520 Hz, and a last point at 7040.
+priv fn along(curve: [f32; 9], key: f32) -> f32 {
+    let x = std.f32.clamp(key / 12.0, 0.0, 7.99)
+    let i = x.to_u64()
+    santa.mixf(curve[i], curve[i + 1], x - i.to_f32())
+}
+
+/// Hertz of a key as a tuner leaves it: a little wide at both ends.
+pub fn tuned(key: f32) -> f32 {
+    let x = (key - 48.0) / 39.0
+    let cents = if x > 0.0 { 20.0f32 * x * x * x } else { 9.0f32 * x * x * x }
+    440.0 * std.f32.exp((key - 48.0 + cents / 100.0) * 0.05776227)
+}
+
+/// One key of the concert grand, struck hard. Softer strokes are filtered from it.
+priv fn string(key: f32) -> santa.Tape {
+    let long = along([7.0, 6.5, 6.0, 5.2, 4.4, 3.4, 2.2, 1.3, 0.8], key)
+    let t = santa.Tape.of(long)
+    let total = t.s.len()
+    t.seed = 1000 + (key * 37.0).to_u64()
+    let f1 = tuned(key)
+    let stiff = along([0.00026, 0.00010, 0.00009, 0.00025, 0.00070, 0.0021, 0.0062, 0.015, 0.03], key)
+    let struck = along([0.124, 0.122, 0.120, 0.119, 0.117, 0.105, 0.085, 0.070, 0.065], key)
+    let felt = along([480.0, 540.0, 620.0, 740.0, 930.0, 1300.0, 2000.0, 3000.0, 4000.0], key)
+    let loses = along([3.8, 4.4, 5.4, 7.0, 9.5, 14.0, 22.0, 32.0, 45.0], key)
+    let apart = along([0.0, 0.5, 0.55, 0.45, 0.40, 0.45, 0.6, 0.9, 1.0], key) * 0.00057762
+    let norm = std.f32.sqrt(1.0 + stiff)
+    for n in 1u32..100 {
+        let k = n.to_f32()
+        let hz = f1 * k * std.f32.sqrt(1.0 + stiff * k * k) / norm
+        if hz > 12500.0 { break }
+        // Where the hammer lands decides which partials it can wake.
+        let comb = std.f32.sin(k * 3.1415927 * struck)
+        let at = if comb.abs() < 0.10 { 0.10f32 } else { comb }
+        let x = hz / felt
+        let board = hz * hz / (hz * hz + 75.0 * 75.0)
+        let l = std.f32.ln(hz)
+        let grain = 1.0 + 0.20 * std.f32.sin(l * 9.7 + 0.8) + 0.16 * std.f32.sin(l * 23.0 + 2.0)
+        let gain = at / (1.0 + power(x, 1.85)) * board * grain * std.f32.exp(0.0 - hz / 9000.0)
+        if gain.abs() < 0.00006 { continue }
+        let air = hz / 1000.0
+        let quick = loses + 8.0 * power(air, 1.25)
+        // Three strings, never quite together: two that speak and one that stays.
+        let wide = apart * (1.0 + 0.35 * t.hiss())
+        for j in 0u32..3 {
+            let off = [0.0f32, 1.0, 0.0 - 0.7][j.to_u64()] * wide
+            let part = [0.52f32, 0.32, 0.19][j.to_u64()] * gain
+            let rate = quick * [1.0f32, 1.15, 0.30][j.to_u64()]
+            let w = 6.2831853 * hz * (1.0 + off) / santa.RATE
+            let r = fade(rate)
+            let c = std.f32.cos(w) * r
+            let s = std.f32.sin(w) * r
+            let ends = (8.7 * std.f32.ln(part.abs() / 0.000012) / rate * santa.RATE)
+            if ends < 1.0 { continue }
+            let last = std.f32.min(ends, total.to_f32()).to_u64()
+            let a: f32 = 0.0
+            let b = part
+            for i in 0..last {
+                t.s[i] = t.s[i] + a
+                let q = a * c + b * s
+                b = b * c - a * s
+                a = q
+            }
+        }
+    }
+    // The hammer is in the way for a moment, and the string can only swell.
+    let push = (along([3.2, 2.8, 2.4, 2.0, 1.6, 1.1, 0.8, 0.5, 0.4], key) * 0.001 * santa.RATE).to_u64()
+    for i in 0..push {
+        let e = std.f32.sin(1.5707963 * i.to_f32() / push.to_f32())
+        t.s[i] = t.s[i] * e * e
+    }
+    // Every string alike in loudness, the bass a little fuller.
+    let sum: f32 = 0.0
+    let heard = (0.18 * santa.RATE).to_u64()
+    for i in 0..heard { sum += t.s[i] * t.s[i] }
+    let level = along([0.19, 0.19, 0.18, 0.165, 0.15, 0.135, 0.115, 0.095, 0.08], key) / std.f32.sqrt(sum / heard.to_f32())
+    for i in 0..total { t.s[i] = t.s[i] * level }
+    // The key bottoms, the felt lands, and the soundboard answers with a knock.
+    let knock = along([0.020, 0.018, 0.016, 0.015, 0.015, 0.017, 0.020, 0.024, 0.026], key)
+    for m in [(62.0f32, 0.7f32), (97.0, 1.0), (143.0, 0.9), (188.0, 0.8), (251.0, 0.7), (337.0, 0.6), (452.0, 0.5), (613.0, 0.36), (880.0, 0.25), (1240.0, 0.16)] {
+        thud(mut t, 0.0, m.0 * (1.0 + 0.03 * t.hiss()), 260.0 + m.0 * 0.9, knock * m.1)
+    }
+    let y: f32 = 0.0
+    let z: f32 = 0.0
+    let brush = fade(1500.0)
+    let e = knock * 1.1
+    for i in 0..(0.05 * santa.RATE).to_u64() {
+        y += (t.hiss() - y) * 0.32
+        z += (y - z) * 0.09
+        t.s[i] = t.s[i] + (y - z) * e * std.f32.min(1.0, i.to_f32() / 20.0)
+        e = e * brush
+    }
+    close(mut t, 0.35 * long)
+    move t
+}
+
+/// A mode of something solid, struck at `at`, losing `db` a second.
+priv fn thud(mut t: santa.Tape, at: f32, hz: f32, db: f32, gain: f32) {
+    let first = (at * santa.RATE).to_u64()
+    let w = 6.2831853 * hz / santa.RATE
+    let r = fade(db)
+    let c = std.f32.cos(w) * r
+    let s = std.f32.sin(w) * r
+    let a: f32 = 0.0
+    let b = gain
+    for i in 0..(75.0 / db * santa.RATE).to_u64() {
+        if first + i >= t.s.len() { return }
+        t.s[first + i] = t.s[first + i] + a
+        let q = a * c + b * s
+        b = b * c - a * s
+        a = q
+    }
+}
+/// The last of a tape goes to nothing.
+priv fn close(mut t: santa.Tape, over: f32) {
+    let n = (over * santa.RATE).to_u64()
+    let from = t.s.len() - n
+    for i in 0..n {
+        let k = 1.0 - (i + 1).to_f32() / n.to_f32()
+        t.s[from + i] = t.s[from + i] * k * k * (3.0 - 2.0 * k)
+    }
+}
+
+/// What a throat does for the length of a syllable. Pitch, then three formants, each from and to.
+priv struct Mouth {
+    hz: (f32, f32)
+    a: (f32, f32)
+    b: (f32, f32)
+    c: (f32, f32)
+    breath: f32
+    /// 1 is close by, and less is further off and duller.
+    near: f32
+    /// Seconds to open and to shut.
+    open: f32
+    shut: f32
+}
+/// Tapes that go round are written round the end, and so have no seam.
+priv fn speak(mut t: santa.Tape, m: Mouth, at: f32, hold: f32, gain: f32) {
+    let first = (at * santa.RATE).to_u64()
+    let n = (hold * santa.RATE).to_u64()
+    let len = t.s.len()
+    let w: f32 = 0.0
+    let far: f32 = 0.0
+    let far2: f32 = 0.0
+    let glot: f32 = 0.0
+    let y = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let p = [0.0f32, 0.0, 0.0]
+    let q = [0.0f32, 0.0, 0.0]
+    let r = [0.0f32, 0.0, 0.0]
+    let step: f32 = 0.0
+    let wander: f32 = 0.0
+    for i in 0..n {
+        if i % 64 == 0 {
+            let k = i.to_f32() / n.to_f32()
+            wander += t.hiss() * 0.006 - wander * 0.08
+            step = santa.mixf(m.hz.0, m.hz.1, k) * (1.0 + wander + 0.012 * std.f32.sin(i.to_f32() * 0.0011)) / santa.RATE
+            let f = [santa.mixf(m.a.0, m.a.1, k), santa.mixf(m.b.0, m.b.1, k), santa.mixf(m.c.0, m.c.1, k)]
+            for j in 0u64..3 {
+                let wide = [90.0f32, 120.0, 190.0][j]
+                let e = std.f32.exp(0.0 - 3.1415927 * wide / santa.RATE)
+                p[j] = 2.0 * e * std.f32.cos(6.2831853 * f[j] / santa.RATE)
+                q[j] = e * e
+                r[j] = (1.0 - e) * 12.0 * std.f32.sin(6.2831853 * f[j] / santa.RATE) * [1.0f32, 0.62, 0.40][j]
+            }
+        }
+        w += step
+        if w >= 1.0 { w -= 1.0 }
+        let pulse = if w < 0.6 { w * w * (0.6 - w) * 20.0 } else { 0.0f32 }
+        let edge = (pulse - glot) * 9.0
+        glot = pulse
+        let src = edge * (1.0 - m.breath) + t.hiss() * m.breath * 0.55
+        let sum: f32 = 0.0
+        for j in 0u64..3 {
+            let o = src * r[j] + p[j] * y[j] - q[j] * y[j + 3]
+            y[j + 3] = y[j]
+            y[j] = o
+            sum += o
+        }
+        far += (sum - far) * m.near
+        far2 += (far - far2) * m.near
+        let s = i.to_f32() / santa.RATE
+        let env = std.f32.min(1.0, s / m.open) * std.f32.min(1.0, (hold - s) / m.shut)
+        let to = (first + i) % len
+        t.s[to] = t.s[to] + far2 * env * env * gain * 6.0
+    }
+}
+priv const VOWELS: [(f32, f32, f32); 8] = [
+    (700.0, 1150.0, 2500.0), (530.0, 1800.0, 2500.0), (320.0, 2200.0, 2900.0), (450.0, 850.0, 2450.0)
+    (330.0, 800.0, 2300.0), (600.0, 1000.0, 2450.0), (420.0, 1500.0, 2300.0), (500.0, 1400.0, 2400.0)
+]
+
+/// The house before the lights go: some fifty people talking, and hundreds behind them.
+priv fn chatter(mut t: santa.Tape, long: f32) {
+    for who in 0u32..46 {
+        let high = chance(mut t) < 0.5
+        let base = if high { 175.0 + 60.0 * chance(mut t) } else { 95.0 + 45.0 * chance(mut t) }
+        let size = if high { 1.14f32 } else { 0.98f32 }
+        let c = chance(mut t)
+        let near = 0.26 + 0.40 * c * c
+        let loud = 0.10 + 0.24 * c * c * c
+        let at = chance(mut t) * long
+        let ends = at + long * 0.88
+        while at < ends {
+            // A phrase, falling, and then the other one answers.
+            let words = 3 + (chance(mut t) * 9.0).to_u32()
+            for i in 0u32..words {
+                let k = i.to_f32() / words.to_f32()
+                let from = VOWELS[(chance(mut t) * 7.99).to_u64()]
+                let to = VOWELS[(chance(mut t) * 7.99).to_u64()]
+                let hold = 0.10 + 0.13 * chance(mut t)
+                let hz = base * (1.18 - 0.28 * k + 0.14 * t.hiss())
+                speak(mut t, Mouth {
+                    hz: (hz, hz * (1.0 + 0.10 * t.hiss()))
+                    a: (from.0 * size, santa.mixf(from.0, to.0, 0.5) * size)
+                    b: (from.1 * size, santa.mixf(from.1, to.1, 0.5) * size)
+                    c: (from.2 * size, to.2 * size)
+                    breath: 0.10 + 0.10 * chance(mut t), near, open: 0.03, shut: 0.06
+                }, at, hold, loud * (0.6 + 0.6 * chance(mut t)))
+                at += hold * (0.85 + 0.35 * chance(mut t))
+                if at >= ends { break }
+            }
+            at += 0.25 + 1.3 * chance(mut t)
+        }
+    }
+}
+
+/// One pair of hands: a crack, and the hollow between the palms.
+priv fn hands(mut t: santa.Tape, hollow: f32, dull: f32, long: f32) -> Vec<f32> {
+    let n = (long * santa.RATE).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(n)
+    let e = std.f32.exp(0.0 - 3.1415927 * hollow * 0.45 / santa.RATE)
+    let p = 2.0 * e * std.f32.cos(6.2831853 * hollow / santa.RATE)
+    let y: f32 = 0.0
+    let y1: f32 = 0.0
+    let low: f32 = 0.0
+    let far: f32 = 0.0
+    for i in 0..n {
+        let s = i.to_f32() / santa.RATE
+        let burst = std.f32.exp(0.0 - s * 420.0) + 0.22 * std.f32.exp(0.0 - s * 85.0)
+        let src = t.hiss() * burst * std.f32.min(1.0, i.to_f32() / 12.0)
+        let o = src * (1.0 - e * e) + p * y - e * e * y1
+        y1 = y
+        y = o
+        low += (src - low) * 0.12
+        far += (o * 1.5 + (src - low) * 0.45 - far) * dull
+        let k = std.f32.min(1.0, (n - i - 1).to_f32() / 200.0)
+        out.push(far * k)
+    }
+    move out
+}
+/// Three hundred people, each at their own pace, and the nearest of them plain to hear.
+priv fn applause(mut t: santa.Tape, long: f32) {
+    let len = t.s.len()
+    let kinds: Vec<Vec<f32>> = Vec.with_capacity(28)
+    for i in 0u32..28 {
+        let far = i.to_f32() / 27.0
+        let hollow = 620.0 + 1500.0 * chance(mut t)
+        kinds.push(hands(mut t, hollow, santa.mixf(0.85, 0.26, far), santa.mixf(0.035, 0.060, far)))
+    }
+    for who in 0u32..300 {
+        let c = who.to_f32() / 300.0
+        let kind = (c * 24.0 + 3.9 * chance(mut t)).to_u64()
+        let loud = 0.62 / (1.0 + 13.0 * c)
+        // Whole claps to the lap, so that nobody stumbles where the tape joins.
+        let beats = (long * (3.1 + 2.0 * chance(mut t))).to_u32()
+        let shift = chance(mut t)
+        for b in 0u32..beats {
+            if chance(mut t) < 0.06 { continue }
+            let at = (b.to_f32() + shift + 0.10 * t.hiss()) / beats.to_f32() + 1.0
+            let first = (at * len.to_f32()).to_u64()
+            let g = loud * (0.65 + 0.5 * chance(mut t))
+            for i in 0..kinds[kind].len() {
+                let to = (first + i) % len
+                t.s[to] = t.s[to] + kinds[kind][i] * g
+            }
+        }
+    }
+}
+
+/// Wood or a spring that catches and lets go: clicks that hurry and slow, and what they shake.
+priv fn creak(mut t: santa.Tape, at: f32, hold: f32, slow: f32, fast: f32, body: (f32, f32, f32), gain: f32) {
+    let s: f32 = 0.0
+    while s < hold {
+        let k = s / hold
+        let swell = std.f32.sin(3.1415927 * k)
+        let g = gain * (0.25 + 0.75 * swell) * (0.6 + 0.4 * chance(mut t))
+        thud(mut t, at + s, body.0 * (1.0 + 0.10 * k), 900.0, g)
+        thud(mut t, at + s, body.1 * (1.0 + 0.10 * k), 1300.0, g * 0.7)
+        thud(mut t, at + s, body.2, 2000.0, g * 0.4)
+        s += (0.8 + 0.4 * chance(mut t)) / santa.mixf(slow, fast, swell)
+    }
+}
+/// Noise between two one-pole filters, swelling and fading.
+priv fn breath(mut t: santa.Tape, at: f32, hold: f32, high: f32, low: f32, open: f32, gain: f32) {
+    let first = (at * santa.RATE).to_u64()
+    let n = (hold * santa.RATE).to_u64()
+    let y: f32 = 0.0
+    let z: f32 = 0.0
+    let z2: f32 = 0.0
+    for i in 0..n {
+        if first + i >= t.s.len() { return }
+        y += (t.hiss() - y) * high
+        z += (y - z) * low
+        z2 += (y - z - z2) * low
+        let k = i.to_f32() / n.to_f32()
+        let env = std.f32.min(1.0, k / open) * std.f32.min(1.0, (1.0 - k) / (1.0 - open))
+        t.s[first + i] = t.s[first + i] + (y - z - z2) * env * env * gain
+    }
+}
+
+/// The house answering a single clap, as one ear has it. Plush and gilt: warm, and soon dark.
+priv fn hall(mut t: santa.Tape, right: bool) {
+    let len = t.s.len()
+    t.seed = if right { 90210 } else { 12345 }
+    // Low, middle and high noise, each dying at its own speed. Decibels a second.
+    let bands = [(0.022f32, 31.0f32, 2.1f32), (0.10, 34.0, 0.95), (0.33, 53.0, 0.42), (0.75, 95.0, 0.16)]
+    for b in bands {
+        let y: f32 = 0.0
+        let y2: f32 = 0.0
+        let z: f32 = 0.0
+        let e = b.2
+        let r = fade(b.1)
+        for i in 0..len {
+            y += (soft(mut t) - y) * b.0
+            y2 += (y - y2) * b.0
+            z += (y2 - z) * b.0 * 0.22
+            let s = i.to_f32() / santa.RATE
+            // The far walls come in by degrees.
+            let build = std.f32.clamp((s - 0.012) / 0.07, 0.0, 1.0)
+            t.s[i] = t.s[i] + (y2 - z) * e * build
+            e = e * r
+        }
+    }
+    // Stage floor, boxes, ceiling and gallery, each once, and never the same for both ears.
+    for i in 0u32..22 {
+        let k = i.to_f32() / 22.0
+        let s = 0.007 + 0.085 * power(k + 0.02, 1.4) + 0.004 * chance(mut t)
+        let g = 0.17 * std.f32.exp(0.0 - s * 21.0) * (if t.hiss() > 0.0 { 1.0f32 } else { 0.0f32 - 1.0 })
+        let from = (s * santa.RATE).to_u64()
+        let y: f32 = 0.0
+        for j in 0u64..60 {
+            let d = if j == 0 { 1.0f32 } else { 0.0f32 }
+            y += (d - y) * 0.42
+            t.s[from + j] = t.s[from + j] + y * g
+        }
+    }
+    // With the pedal down the open strings hum along; it is so quiet that it can stay down.
+    for k in 0u32..60 {
+        let hz = tuned(k.to_f32() + 6.0)
+        thud(mut t, 0.012 + 0.01 * chance(mut t), hz, 24.0 + hz * 0.02, 0.0030 * (if t.hiss() > 0.0 { 1.0f32 } else { 0.0f32 - 1.0 }))
+    }
+    close(mut t, 0.5)
+    let sum: f32 = 0.0
+    for i in 0..len { sum += t.s[i] * t.s[i] }
+    let g = 1.0 / std.f32.sqrt(sum)
+    for i in 0..len { t.s[i] = t.s[i] * g }
+}
+
+/// A chime bar: the note, and two that are not its harmonics.
+priv fn chime(mut t: santa.Tape, at: f32, hz: f32, gain: f32) {
+    thud(mut t, at, hz, 17.0, gain)
+    thud(mut t, at, hz * 1.0016, 20.0, gain * 0.4)
+    thud(mut t, at, hz * 2.756, 48.0, gain * 0.22)
+    thud(mut t, at, hz * 5.404, 110.0, gain * 0.08)
+}
+
+/// Brings a tape to its loudest point, with no hum of its own below what a speaker can do.
+priv fn level(mut t: santa.Tape, peak: f32) {
+    let top: f32 = 0.0001
+    for i in 0..t.s.len() { top = std.f32.max(top, t.s[i].abs()) }
+    for i in 0..t.s.len() { t.s[i] = t.s[i] * peak / top }
+}
 
 pub fn sound(id: u32) -> Vec<f32> {
-    let t = santa.Tape.of(0.2)
-    move t.s
+    if id >= S_PIANO {
+        if id >= SOUNDS { return Vec.filled(1, 0.0f32) }
+        let t = string(STRUCK[(id - S_PIANO).to_u64()])
+        return std.mem.take(mut t.s)
+    }
+    let long = [9.0f32, 7.0, 6.0, 0.75, 0.9, 0.35, 0.12, 0.75, 1.3, 4.6, 0.8, 0.16, 2.2, 2.2][id.to_u64()]
+    let t = santa.Tape.of(long)
+    match id {
+        0 => {
+            chatter(mut t, long)
+            level(mut t, 0.7)
+        }
+        1 => {
+            applause(mut t, long)
+            level(mut t, 0.85)
+        }
+        2 => {
+            // Air through old ducts. The tape is made longer than it is, and folded over itself.
+            let len = t.s.len()
+            let over = 32000u64
+            let y: f32 = 0.0
+            let y2: f32 = 0.0
+            let z: f32 = 0.0
+            for i in 0..len + over {
+                y += (t.hiss() - y) * 0.035
+                y2 += (y - y2) * 0.06
+                z += (y2 - z) * 0.006
+                if i < over { t.s[i] = (y2 - z) * std.f32.sqrt(i.to_f32() / over.to_f32()) }
+                else if i < len { t.s[i] = y2 - z }
+                else { t.s[i - len] = t.s[i - len] + (y2 - z) * std.f32.sqrt(1.0 - (i - len).to_f32() / over.to_f32()) }
+            }
+            level(mut t, 0.35)
+        }
+        3 => {
+            for c in [(0.0f32, 1.0f32), (0.30, 0.7)] {
+                breath(mut t, c.0, 0.05, 0.6, 0.10, 0.10, 0.8 * c.1)
+                speak(mut t, Mouth { hz: (190.0, 120.0), a: (720.0, 480.0), b: (1350.0, 1050.0), c: (2700.0, 2400.0), breath: 0.72, near: 0.55, open: 0.006, shut: 0.20 }, c.0, 0.26, 1.2 * c.1)
+            }
+            level(mut t, 0.7)
+        }
+        4 => {
+            creak(mut t, 0.02, 0.55, 26.0, 85.0, (410.0, 930.0, 1900.0), 0.3)
+            thud(mut t, 0.62, 120.0, 330.0, 0.5)
+            level(mut t, 0.6)
+        }
+        5 => {
+            for m in [(74.0f32, 0.9f32), (118.0, 1.0), (176.0, 0.7), (263.0, 0.45), (410.0, 0.25)] {
+                thud(mut t, 0.0, m.0, 230.0 + m.0, m.1)
+                thud(mut t, 0.055, m.0 * 1.06, 260.0 + m.0, m.1 * 0.35)
+            }
+            breath(mut t, 0.0, 0.018, 0.5, 0.08, 0.1, 0.8)
+            close(mut t, 0.1)
+            level(mut t, 0.8)
+        }
+        6 => {
+            // Gloves take the crack away and leave the hollow.
+            let one = hands(mut t, 760.0, 0.24, 0.10)
+            for i in 0..one.len() { t.s[i] = one[i] }
+            level(mut t, 0.8)
+        }
+        7 => {
+            breath(mut t, 0.0, 0.42, 0.60, 0.33, 0.22, 0.9)
+            breath(mut t, 0.17, 0.52, 0.52, 0.28, 0.30, 0.7)
+            level(mut t, 0.6)
+        }
+        8 => {
+            for v in [(0.0f32, 205.0f32, 1.0f32, 1.0f32), (0.09, 168.0, 0.95, 0.8), (0.21, 236.0, 1.06, 0.6), (0.30, 150.0, 0.93, 0.7)] {
+                let hz = v.1
+                let k = v.2
+                speak(mut t, Mouth { hz: (hz * 0.92, hz * 1.12), a: (420.0 * k, 740.0 * k), b: (1000.0 * k, 1180.0 * k), c: (2300.0 * k, 2550.0 * k), breath: 0.10, near: 0.38, open: 0.05, shut: 0.05 }, v.0, 0.25, v.3)
+                speak(mut t, Mouth { hz: (hz * 1.22, hz * 0.94), a: (500.0 * k, 420.0 * k), b: (900.0 * k, 780.0 * k), c: (2450.0 * k, 2400.0 * k), breath: 0.08, near: 0.38, open: 0.05, shut: 0.30 }, v.0 + 0.24, 0.62, v.3 * 1.15)
+            }
+            level(mut t, 0.7)
+        }
+        9 => {
+            chime(mut t, 0.0, 622.25, 0.5)
+            chime(mut t, 0.55, 523.25, 0.5)
+            chime(mut t, 1.10, 415.30, 0.55)
+            close(mut t, 1.0)
+            level(mut t, 0.7)
+        }
+        10 => {
+            creak(mut t, 0.03, 0.30, 35.0, 120.0, (290.0, 640.0, 1450.0), 0.25)
+            creak(mut t, 0.40, 0.22, 60.0, 30.0, (260.0, 590.0, 1300.0), 0.18)
+            for m in [(88.0f32, 0.6f32), (141.0, 0.5), (230.0, 0.25)] { thud(mut t, 0.0, m.0, 300.0, m.1) }
+            level(mut t, 0.6)
+        }
+        11 => {
+            thud(mut t, 0.0, 1750.0, 1500.0, 0.4)
+            thud(mut t, 0.0, 420.0, 900.0, 0.5)
+            thud(mut t, 0.032, 2300.0, 1900.0, 0.22)
+            thud(mut t, 0.032, 560.0, 1100.0, 0.3)
+            level(mut t, 0.5)
+        }
+        _ => hall(mut t, id == S_HALL_R)
+    }
+    std.mem.take(mut t.s)
 }

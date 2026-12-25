@@ -1,4 +1,5 @@
-/// The music: every note of it, and the finger that plays it.
+/// The music: every note of it, and the finger that plays it. The last movement of Beethoven's sonata in F minor,
+/// opus 57, the "Appassionata". `v3/score/make.py` turns the printed score into the performance below.
 namespace opera
 
 @derive(Copy)
@@ -14,16 +15,77 @@ pub struct Note {
     pub hand: u32
     pub finger: u32
 }
+/// A foot on the right pedal: at `at` it is let up, and goes down again to `deep`.
+@derive(Copy)
+pub struct Foot {
+    pub at: f32
+    pub deep: f32
+}
 /// How long it all takes, in seconds, up to the last key let go.
-pub const LENGTH: f32 = 8.0
+pub const LENGTH: f32 = 350.627
+
+/// Slices to a second in `open` and `swell`.
+priv const SLICES: f32 = 8.0
 
 pub struct Tune {
     /// In the order they start.
     pub notes: Vec<Note>
+    pub feet: Vec<Foot>
+    /// For every slice of time, the first note not yet over when it begins.
+    priv open: Vec<u32>
+    /// And how loud it is.
+    priv swell: Vec<f32>
 }
+
+/// Reads numbers of one or two characters out of a string of them; whatever is not a digit is passed over.
+struct Reader { at: u64 }
+fn Reader.digit(mut r: Reader, from: [u8]) -> u32 {
+    while from[r.at] <= ' ' { r.at += 1 }
+    let c = from[r.at].to_u32()
+    r.at += 1
+    if c > 92 { c - 38 } else { c - 37 }
+}
+fn Reader.pair(mut r: Reader, from: [u8]) -> u32 {
+    let a = r.digit(from)
+    a * 89 + r.digit(from)
+}
+
 pub fn Tune.new() -> Tune {
-    let t = Tune { notes: [] }
-    for i in 0u32..40 { t.notes.push(Note { at: 0.2 * i.to_f32(), hold: 0.18, key: 30 + i * 7 % 36, hard: 0.6, hand: i * 7 % 36 / 18, finger: i % 5 }) }
+    let t = Tune { notes: Vec.with_capacity(COUNT), feet: Vec.with_capacity(STEPS), open: [], swell: [] }
+    let text = std.bytes.of_str(NOTES)
+    let r = Reader { at: 0 }
+    let now = 0u32
+    for _ in 0u64..COUNT {
+        now += r.pair(text)
+        let hold = r.pair(text).to_f32() / 1000.0
+        let key = r.digit(text)
+        let hard = r.digit(text).to_f32() / 88.0
+        let who = r.digit(text)
+        t.notes.push(Note { at: now.to_f32() / 1000.0, hold: hold, key: key, hard: hard, hand: who / 5, finger: who % 5 })
+    }
+    let steps = std.bytes.of_str(FEET)
+    r.at = 0
+    now = 0
+    for _ in 0u64..STEPS {
+        now += r.pair(steps)
+        t.feet.push(Foot { at: now.to_f32() / 100.0, deep: r.digit(steps).to_f32() / 88.0 })
+    }
+    // A key is on its way up for a moment after it is let go, so nothing is over until then.
+    let first = 0u64
+    let next = 0u64
+    let level: f32 = 0.0
+    for i in 0u32..((LENGTH + 4.0) * SLICES).to_u32() {
+        let from = i.to_f32() / SLICES
+        while first < COUNT && t.notes[first].at + t.notes[first].hold + 0.1 < from { first += 1 }
+        t.open.push(first.to_u32())
+        let top: f32 = 0.0
+        while next < COUNT && t.notes[next].at < from + 1.0 / SLICES {
+            top = std.f32.max(top, t.notes[next].hard)
+            next += 1
+        }
+        level = if top > level { level + (top - level) * 0.6 } else { level + (top - level) * 0.07 }
+        t.swell.push(level)
+    }
     move t
 }
 /// The first note that starts at or after `t`.
@@ -36,21 +98,304 @@ pub fn Tune.first(t: Tune, at: f32) -> u64 {
     }
     a
 }
+/// The first note that may still be down at a moment: all that sound are between this and `first`.
+pub fn Tune.sounding(t: Tune, at: f32) -> u64 {
+    let i = (std.f32.max(0.0, at) * SLICES).to_u64()
+    if i < t.open.len() { t.open[i].to_u64() } else { t.notes.len() }
+}
 /// How far down every key is at a moment, 0 to 1.
 pub fn Tune.keys(t: Tune, at: f32) -> Vec<f32> {
     let out: Vec<f32> = Vec.filled(88, 0.0f32)
-    for i in t.first(at - 9.0)..t.first(at + 0.05) {
+    for i in t.sounding(at)..t.first(at + 0.05) {
         let n = t.notes[i]
         let k = std.f32.min(smooth(-0.035, 0.0, at - n.at), 1.0 - smooth(0.0, 0.07, at - n.at - n.hold))
         if k > out[n.key.to_u64()] { out[n.key.to_u64()] = k }
     }
     move out
 }
-/// The right pedal, 0 to 1.
-pub fn Tune.pedal(t: Tune, at: f32) -> f32 { 0.0 }
+/// The right pedal, 0 to 1. It comes up as the new harmony is struck and goes down again just after.
+pub fn Tune.pedal(t: Tune, at: f32) -> f32 {
+    let a: u64 = 0
+    let b = t.feet.len()
+    while a < b {
+        let m = (a + b) / 2
+        if t.feet[m].at <= at { a = m + 1 } else { b = m }
+    }
+    if a == 0 { return 0.0 }
+    let before = if a > 1 { t.feet[a - 2].deep } else { 0.0 }
+    let since = at - t.feet[a - 1].at
+    std.f32.max(before * (1.0 - smooth(0.0, 0.06, since)), t.feet[a - 1].deep * smooth(0.08, 0.17, since))
+}
 /// How loud it is around a moment, 0 to 1.
 pub fn Tune.loud(t: Tune, at: f32) -> f32 {
-    let sum: f32 = 0.0
-    for i in t.first(at - 1.0)..t.first(at) { sum = std.f32.max(sum, t.notes[i].hard) }
-    sum
+    let x = std.f32.max(0.0, at * SLICES)
+    let i = x.to_u64()
+    if i + 1 >= t.swell.len() { return 0.0 }
+    t.swell[i] + (t.swell[i + 1] - t.swell[i]) * (x - i.to_f32())
 }
+
+// What v3/score/make.py wrote. Not by hand.
+
+priv const COUNT: u64 = 4874
+priv const STEPS: u64 = 483
+/// Seven characters a note: milliseconds since the one before (2), how long it is held (2), key, strength, hand and finger.
+priv const NOTES: str = """
+    &A,L>y(%(,GY|-%.,FPy*%),HGs%,e'1Yt-%''(>q(%+'2Pn*%+',Gj%'F,E>x(%,,?Y|-%.,AGr%%%,?Pw*,`'(>q(%&'/Ys-%.'/Pm*%'',Gi%'F(S>s(%-(HYw-%-(OGn%%&(HPs*
+    (j%tYp-%(%n>m(%+%uPl*%+%nGg%&2(N>q(%((NYu-%.(NGl%%&(NPo*(l%w>p(%(%xYp-%.%{Gi%%&%xPk*&:([>u(%)(TYs-%/(RPq*%'(WGn%(s%{Yo-%(%r>m(%*%|Pj*%,%rGj%
+    &6(h>s(%+(eYr-%+(hGn%%((dPo*))%y>r(%(%vYo-%-%xPi*%&%}Gm%&=*q>}(%%*qYz-%/*gPs*%+*aGx%1G&pfD.&d&heB-&Z&hcG,&^&eeC-&X&fcC,&T&ka@+&Y&j`F*&b&`a@+
+    &U&4`B*&R&g^>+&_*z]I*.@&dY?.&R&jX>-&a&aVE,&Y&`X=-&R&fV@,&V&hT<+&Y&fSA*&Z&dT;+&X&8SA*&V&dQ;+&W*uPG*.0&ZYF.&U&SXA-&E&ZVH,&L&YXC.&N&VVE-&P&OTC,
+    &D&TSG+&I&STF,&F&USG+&L&>QE*&B&UPM+&K&PQF,&F&PPL+&?&IMH*&M&PLM+&?&WML,&O&NLP+&@&BKL*&F&SJT+&E&TLP,&J&OJT+&H&<HP*&@&QGV+&E&QHS,&G&NGW+&C&@ET*
+    &D&6DZ+&@&PEW,&B&7DZ+&B'aAY*'a&M4X'%)&2@b+&=&L5W&%)&1A`,&;&5@a+%(&J4X'&=&L3V(%'&3?^*&5&<4^'%.&3@e+&9&8A^,%-&H5X&&9&6@b+%)&24^'&?&I3X(%&&1?a*
+    &;&34^'%'&1@c+&;&45[&%&&3A^,&<&54Z'%%&5@a+&;&8?^*%0&E3Z(&5&64^'%&&5@e+&A&35[&%&&2Aa,&<&4@b+%)&14^'&;&4?]*%*&G3Y(&:&54^'%&&4@f+&>&65Z&%)&2A_,
+    &<&6@a+%(&34Z%&?&M3Y&%&&4?_*&:&;2_'%-&3>c+&:&;4^%%+&5@]-&B&52Z&%)&2>_,&A&J1Y'%%&3=]+&>&72]&%&&6>a,&B&O4Y%%(&4@`-&8&>2Z&%-&7>`,&B&P1X'%'&6=^+
+    &?&:2b&%(&7>d,&?&;@a-%+&54Z%&A&7>a,%(&42[&&6&?=[+%+&R1Y'&C&92^&%*&4>a,&;&<4Z%%.&4@`-&:&=2]&%(&:>^,&E&R1Y'%%&:=]+&H&82Z&%%&8>a,&A&U4P%%&&T@V-
+    &F&V2T&%%&V>U,&E&Y1M'%'&W=S+&M&T2O&%'&R>S,&?&a4H%%'&_@P-&X&U>P,%&&T2I&&C&d1F'%'&b=G+&S&d2J&%&&c>M,&U&g/>(%'&e;@*&Y&h0?'%%&h<@+&X&p>>,%'&n2;&
+    &_&u@A-%)&q4>%&_'%>:,%/&u25&&k'%07'%&&~<6+&n&|/.(%'&h;1*&j*t-6)&_&.@4+&V&ZE7*&P&XH5+&L&YL=-&O&UM:.&E&ZL9-&L&VJ6,&M&PH;+&B&TJ5-&E&VH8,&J&RG2+
+    &A&WE5*&K&QG4+&M&IH6,&<%z94%%)&<E4+&9*:-7)&Q&J@/*&<&QE4+&B&RH3,&C&RL;-&H&LM8.&?&OL:-&@&RJ5,&E&OH9+&D&NJ5-&C&NH9,&E&LG3+&D&KE6*&B&MG3+&B&OH4,
+    &C&@E2+%(&N92%&:*B26(&M&QA1*&A&VF5+&G&TJ3,&F&TM=-&H&SO5.&O&JM9-&>&RL4,&G&QJ;+&D&RL5,&C&UJ7+&J&%H6*&C&QF6+&E&PH4-&G&MF7,&?&Q5.&%)&ME2+&7'a41'
+    %4&JD:*&9&SE3+&C&RG7,&K&ID2*&9'X52&%'&OE8+&A&PG5,&A&PH7-&H&IE6+&4'_22'%.&NG;,&D&KH4-&>&OJ8.&>&SG5,&H'X40&%'&LD7*&@&QE1+&A&XG8,&R&RD4*&:*L-<)
+    %4&RE7+%**895%&<&Z@1*&Q&NE4+&?&TH5,&F&RL<-&D&SM8.&L&LL8-&:%kT:&%*%pX5%%(&OJ4,&3**TW&%/*]XO%%+&QHA+&E&QJ4-&E&PH8,&B&RG4+&<'cQ=(%)'_T7&%.&LE7*
+    &?&PG4+&G&LH6,&B&;E2+&7*3-9)%9)y94%&5&O@/*&E&KE5+&?&MH4,&A&LL9-&D&HM6.&>&KL:-&<%lT8&%*%qX5%%'&HJ6,&5)pTV&%.&JH=+%&*CXR%&:&OJ5-&F&JH8,&A&JG5+
+    &9'ZQ<(%(&OE8*%&'VT9&&@&PG4+&C&OH6,&D&=E1+&5*>2;)%9**>7%&;&OA/*&C&PF5+&G&LJ3,&?&QM9-&E&PO6.&G&MM9-&?&RL3,%'%iV8(%)%mY4&&5/7VU(%-/oYR&%'&QJ>+
+    &F&NL7,&<&UJ7+&J%yH1*&=&SF8+&F&OH5-&D&MF6,&>&PE4+&;&EVA(%,&>X9'%)&KD:*&@&KE4+&<'T42)%.&FG7,%,'D@.%&6&HD2*&>&JE9+&;&NG5,&4'_54(%2&LH6-%('NA.%
+    &;&ME3+&B&KG:,&A&IH3-&<&MJ;.%''Q23)%5'A>.%&*&QG3,&G&JD5*&E&HE1+&6&YG2,%&'B42(%5'2@.%&8&ZD1*&C*C-;)%+%sE9+%3*/95%&:&WL8*&G&SQ<+&B&ST=,&B&,X@.
+    &I&OL8*&@&RQ>+&;%sE<&%)%wH6%%0&:T@-&4*;EI&%-*3HB%&H&ML=*&=&RQA+&G&NTA,&A&&XJ.&C&ML>*&9&UQD+&A%zEE&%)%zH@%%&&?TF-&:.q@d)%0/PEW&%)/'H`%&@&GK>*
+    &:&LNB+&8&STC-&D)dWN.&C&JK=*&:&ONA+&?&OT?-&5'_@D)%.'UD<'%'){WO.%''QGA%&?&LK;*&H&DP@+&=&GS@,&;*(XL.&?&ML8*&C&KP>+&:&AS?,&>*64B)%9)|@=%&0&TL<*
+    &H&NP@+&B&OSA,&C&)XG.&F&LL=*&@&NPC+&=%jGB(%(&ASB-%&%nJ=&&6*=GM(%-*5JG&&O&IL?*&9&RPF+&C&QSH,&H%xXN.&;&QLD*&H&IPJ+&;&>SH-%)%fGI(%)%fJB&&,.zEb)
+    %+/XG[(%)/TJa&&D&LLE*&A&KPH+&<&NSG,&>)oXU.&K&BLD*&9&HPK+&=&ISI,&5'XEM)%-'PHH'%.)XXV.&6&KLC*&B&HPH+&>&JSD,&;**XO.&B&MLB*&B&KQD+&<&?T@,&:*79H)
+    %9)}EC%&;&JQ>*&>&NUG+&H&IXF,&@%{^L.&>&PQC*&K&HUI+&6%qLK(%)%uOE&%*&;XI-&8*5LW(%-*-OR&&D&LQI*&>&PUP+&F&LXN,&>&(^W.&E&KQK*&E&GUR+&-%|LR(%)%|ON&
+    %*&@XR-&<1JJm)%,1MLc(%)1IOi&&7&RQN*&F&KUV+&=&LXU,&>)|^d.&?&LQV*&9&:UZ+&F&3X],&8&9Ud+%-&1Q`*&;&5^`.&7'KJ_&%)'GM[%%'&7Vc+%/&-Q]*&:&2^b.&7&:Xj,
+    %('GHb'%+'AL`%%&&0Qd*&;&5^e.&;&:Yj-%.'5Gd(%%&1Qf*%)'1J_&&9&<^e.&;*2@H)%/*(E>'%))~HD%&;&LL<*&C&JQ?+&?&NT>,&C)rXM.&;&TL<*&D&SQA+&B&SEA'%)&/H;&
+    %'&MT?,&8*6@L)%0)mXN.%'*)GA&%)*%JG%&7&(L>*&G&LSD+&>&PVA-&C){XJ.&A&PL>*&?&VP@+&E&ZD@(%)&VG=&%'&TS>,&E&SEB'%(*+XR.%.%oLK*%%)|QG+%%)|TE-&?&LLB%
+    &D&GHB&&7&NE?'&F&G@?)&@&EHE%&>&EEB&&:%naL,%&&I@<(%.%n^D*&/&O<C)%*)zaU,%/)p^P*&8&GED%&7&N@A&&E&H<>(&;&M9A)&A&L@C%&>&N<?&&8%yaH,%-%y^E*%+&I9='
+    &7&S4B)%)/iaV,%-/;^P*&5&S9>'&F&O<B&&=&T@C%&H&N?F&&D&M@C%&E&J?C&&:&R@D%&<'a`O+%+&S?G&%('W]K*&=&U@D%&I&N;A'&C&L@E%&C&J8C)&A&J@D%&<&N;C'&?%{@E%
+    &>&P4C)&>&R8?'&H&H;B&&;&L@C%&B&H8B)&;&L;A(&:&P@E&&<&RDD%%*%jcJ-%-%k`E+&2*(cV-%.)y`O+%&&H;D)&@&F@A'&5&PDE&&G&HGF%&>&I@C)&E&DD@'&7&NGC&&9%scK-
+    %&&TLC%%.%r`E+&9/ncf-%)&OEY)%*/e`g+&>&NH?(&C&MLG&&C&LQG%&A&MPJ&&?&PQH%&B&QPF&&B&QQD%&B&QPK&%('VaO,%.'M^J*&4&SQE%&I&LLF'&?&OQF%&D&LHE)&A&NQG%
+    &?&TLE'&J%yQH%&<&BE^)&L&;IZ'&H&2L`&&8&8Q^%&C&4IZ)&B&HLY(&=&2Q^&&;%ohg+%.%nea*%&&,UZ%&1&8L`)%))|hq+%-)tek*&:&1Q['&;&5U^&&:&9Xa%&C&6Q^)&A&5U]'
+    &A&4X^&&>&7^_%%&%nhg+%.%me^*&4&:Up)%&1oh~+%-1gez*&@&3^`%&C&2]a&&@&4^^%&=&8U_)&>&<^`%&J&MUY)&E&3^[%&?&6U_)&G&1^_%&9'Jfb.%*&MVY(%)'Ac],&>&L^X%
+    &='Iea-%(&MXV'%,'?aY+&6&Q^V%&B'kcY,%,&HYS&%('B`R*&>%c^R%&7&OLT)%%*&af+%/)v^^*&9&LQP'&=&MTS&&=&OXT%&G&FWW&&?&FXU%&;&IWV&&:%|j^.%'%xXU%%,%|^V*
+    %%%}aT+&1*(li.%(&OLR)%+)y`d*%&)xc]+&<&JPP(&C&FSQ&&:%|XT%&?&LLO)&?&OSO'&F&NVQ&&:&4i[.%*%oXS%%)&3]W*%%&4`O+&C&(ja.%(%pEP)%*%z^W*%&%yaT+&=&XQQ'
+    %)&TTP&%(%~XN*&>&ULY)%+&O^T+%/&EXV%&7&PaU,%(&MQX'%)&ITR&&8&;L_)%,&4e_-%.&+XX%&3&:f[.%'&9QZ'%)&5TU&&9&=L_)%,&6e`-%.&-XY%&6&9c],%&&9QZ'%)&5TV&
+    &7&@Le)%5&0af+%)&,X_%&3&;Q^'%)&7TW&%&&6c^-&8&>a`,%*&:La)%5&*XZ%&)&ZQY'%)&VTU&%.&M`Y+&;&;L`)%/&2^]*%+&+XX%&1&SQV'%(&P`U+%&&OTS&&?&PaZ,%&&OLY)
+    %5&?XR%&,%nQS'%'&?^P+%'%jTL&&=%oEO)&B&MQU'%(%vXP*%&&ITO&&5&;L])%+&5^Z+%/&+XX%&7&3Q['%&&2a[,%(&/TV&&8&5Lb)%)&1ed-%1&%X`%&)&9Q['%)&5TU&%*&1f].
+    &3&;L^)%-&3e]-%-&+XX%&-&SQY'%)&OTN&%(&LcV,&9&:L[)%/&GaU+%/&&XU%&,&PQX'%)&LTN&%%&LcV-&8&:L_)%3&-a[,%'&*XV%&0&9Q['%)&5TX&%+&/`Z+&9&6Lf)%(&2^[*
+    %2&&X^%&,&:`]+%)&7Q_'%)&3TX&&7&@Lb)%.&OaZ,%,&0X[%&7%]QW'%)%[TT&%(&B^Q*&@%~;O)&I&UEO'%(&RGL&%,&K^N*&=&OBW)%&&NdX+%0&CKS%&6&NET'%&&MgX,%&&LGP&
+    &7&?B[)%-&7jc-%)&3KX%&7&UEW'%'&SGT&%&&:l`.&A&;B^)%,&5ja-%*&/KX%&9&8E['%%&8h^,%'&6GV&&8&@Bd)%)&;gf+%1&0K_%&5&;h^,%&&;EZ'%)&7HX&&:&=g_+%)&:B`)
+    %1&.K[%&8&6eZ*%)&3E['%)&/HS&&5&:B`)%(&7d[+%.&.KY%&4&QEX'%'&OGS&%'&MeW,&<&QBX)%.&HgX-%(&EKT%&4%vEQ'%'&=dQ+%&%sGM&&>%i;O)&4&XET'%(&UGN&%1&I^N*
+    &6&9BZ)%'&NdW+%/&-KR%&4&NgW,%'&LEW'%(&IGR&&8&7B`)%&&6j_-%0&+K[%&0&8EZ'%'&6GS&%1&+l`.&0&7ja-%(&5B`)%1&)K[%&1&5E^'%(&2GT&%&&1h],&3&;Be)%.&2gd+
+    %,&+Kb%&5&4EZ'%(&1h[,%&&0HX&&/&>Ba)%1&2KU%%'&1g^+&4&REY'%)&NHT&%,&4eY*&8&5d[+%(&3B^)%1&'KW%&-&PEV'%'&NGP&%(&KeV,&;&OBW)%%&OgX-%1&CKP%&/&TEP'
+    %(&QGJ&%*&;dS+&=%l@P)&?&PLS'%)&LOQ&%&&K`Q*&4&?G[)%1&KeV+%)&/SW%&9&OLY'%(&LhZ,%&&KOU&&8&<G`)%5&,S[%%%&-la-&/&=m[.%&&ULZ'%)&QOV&&7&BGa)%5&2SY%
+    %%&4lb-&8&<L['%)&8OU&%)&4j^,&5&@Ge)%3&2hf+%+&,Sa%&2&;L['%)&7OV&%&&6j]-&8&>Gc)%.&5ha,%,&.SW%&2&TLY'%)&POS&%(&MgY+&7&>G_)%5&.S[%%&&EeZ*&2&RLW'
+    %(&OgV+%&&NOO&&8&UGY)%/&KhY,%+&EST%&4%mLT'%)%iOM&%)&7eS+&8&p@R)&@&K`O*&>&JST'%&&IeS+&<&JhT,%&&IOM)&7&OXX%%)&KlZ-&;&5m[.%)&ISR'&;&JXX%%)&/l[-
+    &6&MjX,%,&FSP)&2&9[_&%,&2ha+&<&KXU(%,&DjZ-&5&4h[,%*&G[Y&&:&JXU(%&&IgY+&<&4`a%%)&0e_*&<&4g]+%(&I[W'&<&8`[%%)&5h`,&;&Y[X'%*&Ce_*&?,h^{&%--,av%
+    &A&TfX+&E&OhM,&E&KfH+&=&NhP,&D&KfJ+&7'q[K(%+'k`F&%,&GeK*&;&<fI+&7*OZR)%-*G^N'&C&LdI*&>&NeJ+&K&3dG*&3*C[S(%**>`M&&@&IeH+&>&JgK,&G&1eH+&',y^d'
+    %-,qae%&B&LfJ,&=&LhL-&<&MfJ,&A&IhP-&;&KfI,&4'l[M(%*'g`F&%/&EeK+&:&7fJ,&/*EZR)%-*=^M'&=&MdG*&B&IeL+&7&?dH*&=*E[S(%+*?`N&&>&KeK+&A&IgN,&A&7eK+
+    &3,_^g'%-,[aa%&8&TfH,&I&KhM-&@&LfI,&9&ThO-&E&PfM,&A'm[M'%(&MeN+%''h`K%&?&<gJ,&3*TZV(%-*L^P&&F&MdK*&<&ReP+&J&7dJ*&5)mXW)%))i[S'&D&JaM+&?&JcS,
+    &>&:aQ+&9*AW_&%-)gZX%&:&L`T*&?&KaV+&<&<`V*&4*EUa'%))gXW%&G&H_W,&9&4`Z-&B&6_Y,&3*/Tg(%/)`Xa%&9&4^Z+&<&6``-&@&;^^,&<*CSj&%,*<Xc%&<&2[_+&B&0^f,
+    &>&8[b+&9/-Rh'&F&2[_,&9&9^e-&C&?[a,&G)oUb%&<&7Z^+&D&5[a,&=&@Z]+&</AGg)%3)zOZ&%+/-Sa%&3&PXY*&E&LZY+&D&8XW*&>*%NZ&&C&JWQ+&?&PXW,&D&CWQ+&C,gEj)
+    %-,dHd'%,,OMc%&5&,TG*&I%waN.&:&&TF*&C%vaQ.&9&(TF*&9'iCJ(%*'dG?&%,';LD%%%%saO.&6&:TD*&2*IBS)%-*AEG'%-)vKL%&=%sTE*&6&PaO.&D&J`L-&9*FCQ(%*)uGD&
+    %%&K^P,%,)tLK%&7&;[F*&?&LZJ+&G&5XF*&/-3Ee'%-,^H^&%+,^Md%&A%~aH*&A%zmO.&=&(aJ*&E%zmQ.&=&&aI*&:'tCK(%+'nG@&%(%ymQ.%('JLH%&9&BaH*&>*SBU)%-*KEH'
+    %-*&KP%&?&&aI*&C&HmO.&;&NlN-&=*HCR(%*&LjQ,%&)vGK&%+)wLR%&<&IhN+&;&&gN*&D&9eN+&3,|Ef'%-,MHa&%,,LMb%&:%}TF*&@%zaM.&=%{TE*&>%yaP.&<%xTI*&9'kCO(
+    %'&'aM.%)'eGF&%+'=LJ%&:&9TJ*&0*6B])%-*2EP'%-)wKU%&:&%aN.&B%wTO*&:&<aP.&<*H@](%)*DCP&%,)uHV%&9%{mW.&>%~aV*&A&<mX.&4*+?`)%-*NBV'%,*(GZ%&A%rl[-
+    &<&&`V*&C&>lZ.&<*T=a)%))u@W(%)*LCX&%))yF[%&<%|k[-&F&&_W*&C&:k_.&.*[?f(%-*/B['%)*OEb%&K%nj_-&8&,^Z*&I&;ja.&?*F@g'%))lCd&&:&8hb.&>&:`c+%-&2[`*
+    &@&9hc.&4/%:m)%-.w=b(%-*&Ce&&8&5he.&>&6bf+%-&.[a*&9&:h`.&;*ABa%&I%ug]-&7&3b_+%.&*Z[*&6&9g].&8/';^)%/*7@Z&&8%zeX.&<%{[Z+%.%rXR*&4&>eW.&C)n?Q'
+    &C%udR.&7&-ZT+%.%~WO*&@%|dQ.&:%|ek.%&'_4_)%-'V7V(%%%sXi*%%%s`e,%&%r[d+%)'Q;V&%,'J@[%&3&(SY*&H&0X_*&>&1[_+&=&2`e-&;&6G[)%*&1ad.&:&6L_'%+&0`e-
+    &8&7^c,%)&3Oa&&?&3Sh%%(&0[i+&8&6Ta&%)&2^b,&<&5S`%%+&/[d+&9&4Q^&%&%tZ`*&>&3Xg,%(%uOb'&:&3Vb+%'&1N^%&9&5Tb*%'&3L]&&:&5J]'%)&2Sa+&<%lQe*%&%lHc(
+    &5&7O_,%)&4G[%&<&3E_&%)&0Nc+&:&1L^*%'&/C]'&7&3Bb(%&'0Kb+&:&3C_'&<&2Ed&%%&}Sy.%-&~Gs*%&&|Kj+%%'5No,&0%tC_'&9'&Sm.%'&5Be%%+''Kc+%&'&Gf*%%'&Qb-
+    &=&-@^&&/'1Sh.%-&1?]'%&'1Gb*%%'2K]+%%'2Q]-&=%j<X(&7&4;]%%('&Sh.%.'&Gd*%&'%KX+%%'%Q^-&0&69Z&&;'>Sg.%.'>G`*%%'IK[+%%'IQZ-%'&27['&?&96Z(&9&J4f)
+    %-&B7]'%'%]Sk.%(&=;X&%*%YL^+%%%YO`,%&%XGe*%&&6@`%&=&5`d*&?&5eg+&>&6hh,&A&4ll-&;&8Sc)%,&2mg.&6&:li-%1&/Xd'&8&6[c&%.&.jf,&;&2`i%%%&2hh+&;&5ae&
+    %(&2je,&9&8hi+%-&0`g%&<%pgd*%'&1^c&&8&7ei,%'%w[h'&>&5Z`%%*&0cc+&;&2ae*%*&.Xc&&3&7``+%'&5V^'&9%|^g*%)%xTg(&B&0[d,%(&-S[%&8&0Zc+%)&-Qa&&6&2Xb*
+    %+&-O_'&4'1We+%'&2Nd(&;&2Ob'&:&}`w.%-&,Qg&%&&}Sv*%%&|Wp+%%'6Zm,&6%tO`'&3'.`n.%-&2Ng%%%'0Wa+%&'.Sh*%%'/^c-&=&/La&&7'+`k.%+&.Ka'%('*Se*%&')W`+
+    %%'*^_-&1%pHa(&=&5Gc%%'',`l.%-'.Sh*%%',Wa+%&'+^b-&9&/E^&&9'%`j.%)&/Cb'%)'8W^+%%'9^`-%'&}Sd*&5&2B^(&5,9`v.%&&:@c)%,,1Sk*%&,0Xi+%&,/[i,&;&5B^(
+    &A&3Cc'&?&4E^&&I%mGf%&1&8Id&&B&6Kj%%'',l~.%-',`z*%%'<eu+%&';hs,&<&0Lb&&3&<Nk%%('3lu.%-'4`o*%%'4ji-%&'2dh+&;&5Le&&=&7Kf%%&'+lo.%-'-de+%&'+`k*
+    %%'+je-&7%|Id&&:'4lr.%+&3Gf%%('3`k*%%'4jf-%&'2dg+&<&2E^&&=&3Cb'%%')lp.%-'*`i*%%'8dh+%&'7je-&8&0B[(&4&8@d)%()vly.%-)neo+%%)nhp,%&)m`s*&6&3B_(
+    &A&/Ce'&;&0E_&&9%xGd%&<&3Ic&&='*`y.%&&1Kj%%,'6[o,%''(St*%%'4Xo+&1&3Ld&&;&4Nj%%('&`m.%-''Si*%&'&Wc+%&'&^e-&4&/Ld&&7')`k.%(&2Kg%%+')Sf*%%')W_+
+    %&')^^-&8%pIb&&4&8Gd%%'')`n.%.')Sh*%%'*Wc+%&'(^a-&9&1Ea&&5'1`k.%-&2Cb'%&'1Sg*%%'?^a-%&'>W^+&6&8B](&@*'`t.%&&7@e)%-)xSo*%&)wXj+%%)w[k,&9&4Ba(
+    &>&5Cg'&C&2Ea&&B%pGg%&:&6Ie'&B&5Ki&%%'/e~.%-'/Xy*%%'<[t+%&'.`s,&7&5Lf%&>'/eu.%&&6Jl&%,'1Xp*%%'0]j+%%'1`i,&:%uHf'&<&8Gg%%%',ep.%.',]g+%&'*Xl*
+    %%'*`h,&=&1Ec&&4'4ep.%*&7Dh%%('5Xn*%%'4`h,%&'4]j+&=&5Ab&&='&ep.%)&2@c'%)'<`g,%&'&Xn*%%'8]h+&9&2>_(&3)~e|.%,&6<f)%')uXw*%%)u^q+%&)taq-&A&/>a(
+    &5&6@f'&?&4Ba&&<%uDj%&<&5Ee'&='(Xz.%'&2Gk&%+'9Tq,%&'(Lv*%%'8Qs+&5&3Hh%&9')Xr.%'&5Gl&%,'(Ln*%%')Pg+%&'(Vh-&7%wEd'&7&~Xm.%,&1Dg%%&&~Lj*%&&}Pd+
+    %%&}Vc-&A&,Ab&&)'?Xm.%-'@Lm*%%'@Pf+%%'@Vd-%+&2@f%&=&5>b&&C&6<e'%%'3Xp.%.'3Lh*%%'CPe+%%'CVg-&7%t;c(&B&,Xw.%+'[.o)%(%}Ls*%%%}On+%%%}Uo-%6'G:l%
+    &2&)Ig*&A&7Li*&K%uOi+&=&2Rl*&<%{Uj+&C&5Xo*&E%r[l+&:&9_s*&A&9bo+&G&4eu,&E&1hs-&;&6kv.&B&5hq-&A&5ep+&>%}bn*&E&2_t+&<%w[m*&?&6Xo+&F%tUm*&<&3Rl+
+    &C%kOh*&3&<Lh+&D&?Ic*&D&5Fl%&@&4Cj&&>%t@g'&B&6=d%&C%{:e&&C&47b%&E&24^&&<&91](&@&=._)&I&S1Y(&E&W4Y&&L&V7V%&K&X.S)&F&b1O(&U&^4P&&P&a7N%&N&h.L)
+    &V&i1D(&d&_4D&&O&k7B%&[&m.?)&e&k1:(&e&n4<&&`&s75%&a*l-5)&W&fI/*&Y&YL4+&O&UO4,&H&WR<-&K&TT7.&J&QR8-&E&QQ5,&K&KO;+&C&MQ8-&E&NO7,&@&SM5+&I&PL8*
+    &?&WM2+&O&OO8,&C&'9.%%%&BL4+&D*F-7)&A&]I1*&P&TL4+&F&VO5,&A&_R:-&S&ST8.&I&RR7-&H&RQ4,&>&]O:+&R&RQ6-&E&TO6,&F&UM3+&L&PL7*&I&MM2+&D&OO7,&B&AL2+
+    %,%{9/%&>*6-7)&I&LI/*&B&NL9+&A&QO6,&C&QR:-&C&QT:.&>&VI9)%(&SR<-&H&NJ8(%%&NQ8,&9&XLF'%3'-OT+&;&RM<&&A&TO?+%+&NL?'&B&PQ=,%)&LJ9(&?'8IA)%+&KRD-
+    &<&STA.&E&RI=)%,&KRD-&9&WJ?(%.&NQD,&@'EO[+%&&SLK'&D&TMC&&H&RLC'%,&KOF+&<&UJA(%%&UQE,&F'AIF)%+&ORL-&D&RTI.&F&RIE)%'&PRI-&C&SQE,%(&PJC(&B&TLL'
+    %,'<OI+&D&OMD&&=&XLI'%-'q_T.%.'CRL*&=%uJD(&:'}^S-%-&RIG%%&'UQM*&F&RFB&&D'VbO.%(&TE?'%*'VUI*&C&XC<(&H&%cN.%*9VA@)%(%wVG*&D&TE:'%%&TQ;*&E&QV@+
+    %&&PJ=%&@&RY?,%(&OE7'&B&O^C-%&&NJA%&@&PE9'%)&L_A.&A&MJ=%%'&K^C-&?&ME8'%+&G[@,&4&UJC%%-&MYE+&;&T[?,%,&ME6'&?&PJ>%%(&MYB+&@&PE:'%*%yX?*&=&QVC+
+    %'&OJA%&=&UE9'%,&NX>,&C&OJ>%%&&NYA-&B&PE:'%%&?V;+&E9rAA)&C&QE:'%%&QQ;*&G&OVA+%'&MJA%&@&SY=,%(&PE9'&B&T^E-%(&QJ@%&F&PE:'%*&K_C.&@&Q^C-%'&OJ>%
+    &D&QE:'%(&N[A,&9&ZJD%%3&LYF+&<&VE9'%)&R[A,&E&RJ>%%)&NY?+&>&UE:'%.%zX>*&;&UJ@%%(&RVA+&D&RX?,%(&OE9'&E&MYA-%&&LJ?%&?&@V=+%(&ME:'&:9NCD)&I&OR:*
+    %'&MF;'&;&TK?%%.&KWC+&D&I[A,%&&HF;'&8&RKG%%)&N_G-&A&NF;'%+&HaC.&:&O_H-%*&JKA%&=&NF='%%&N^H,&:&VKF%%-&N[M+&<&S^G-%+&MF@'&@&O[J,%(&LKE%&=&QYF+
+    %'&OFB'&@&RWJ*%,&KKG%&?&OFA'%(&LYJ+&=&RKI%%%&R[L,&C&FWJ*%+&MFD(&;/QEP)%.&MVO+&>&SJH&%-&KXJ,&<&TMJ%%&&SVL+&C&UUI*%+&OJF&&E&OVM+%&&NMJ%&@&SJF&
+    %(&PXI,&F&PMJ%%&&OYK-&B&RVE,%&&QJD&&@/ZCJ)%'&TUK+&L&MVG,%'&KE>(&B&NUG+%*&ILC%&<&QSC*%*&LE=(&E&LUH+%'&JLF%&;&TVC,%,&ME<(&E&QLA%%'&OXH-&F&TU?+
+    %'&RE;(&B'GVG,%(%zA?)&J&@Q@%&I&IVB*&:&PYA+&>&R^I-%,)|JG(&:&R_E.%(&OMA&&B&M^I-%,&FQD%&9&L[E,%(&IM>&&@)xI^(%%&IYO+&=&LMC&%&&K[H,&?&LYH+%&&KQJ%
+    &=&OMG&%'&/XF*&=**cY.%))gJL(%+%|VO*&9&NMF&%&&MXI*&B&LYL+%(&IQK%&9%sMI&%*&LVJ*&9%yAK)%/)yb].&?&<QL%&>&QVO*&?&TYO+&C*2cd.%,)}JR(%(&1^X,&8&S_S-
+    %*&NML&&=&S^V,%(&PQT%&B&P[T+%)&LMO&&<&9Y]*%&*+Ii(&B&OMQ&%*&J[T+&?&LQV%%(&:YW*&>&LXT+%(&IMP&&9*(ci.%-)tJ[(%'%}V_*&5&RMT&%+&LXT*&B&NYY+%(&KQY%
+    &?&0VV*%&%|MR&&>&>dj.%'%cC[)%,%mWe*&6&ARb&%,&:W_%%*%q__+&?&4dc*%+&/O](&6&5Rd&%%&5h^+%,&.W_%&4&6kg-%+&1O^(&5&9Ra&%(&5me.%(&3W_%&>&1O[(%&&0kf-
+    &2&;Rc&%+&5W]%%%&5ja,&<&6O`(%)&2hf+&:&5Rb&%(&2ja-%)&.W[%&9&3OZ(%(&0ha,&1&<Rb&%,&5W[%%'&3f`+&=&4O^(%&&3db*&9&9Rc&%(&6f_+%)&2WZ%&7&9db*%/&0OZ)
+    &5&:Rb(%*&5c`+%'&3WX%&9&:Qa)%,&3bd*&;&9Ua'%)&5XY&%)&1[Z%%&&0e`,&:&6Q[)%&&5hd.&=&9Uc'%)&5XW&%)&1[[%%(&/f_-&:&5Q^)%(&3ec,&7&<Ud'%)&8XY&%)&4[[%
+    %&&4f`-&?&6Q^)%'&4ec,&;&;Ub'%(&7ca+%&&7XY&%)&3[^%&;&8bf*%(&6Qa)&?&8U_'%)&4ca,&@&)Q`)%%&5ba+&A%u_^*%*%jU]%&:&%EZ)%(&4^c-&?&&Q[%%&&5[[,&B&(EY)
+    %'&6Y`+&C%eQ]%%&&+X]*&?'.>X)%/&<V`+'T&UJL(%)&QMI&%/)c^e.&7&NQG%&9&SJM(%)&OMG&&?&NQH%&;&QJJ(%)&MMF&%.&4^M,&6&LQH%&8&RJM(%-&JMJ&%(&7^N,&8&MQF%
+    &?&MJO(%)&IMH&%')a_b-&:&LPG%&=&NJK(%)&JMF&&A&IPG%&4&UJK(%)&QMG&%*&<_N-&?&NPF%&9&VIN)%-&NLJ'%&&<_P-&D&JPF%&9&SIL)%()q^e,%&&OLG'&H&JQG%&;&QIM)
+    %)&MLF'&D&KQF%&:&TIK)%(&@^I,%&&PLE'&B&QQG%&5&_IN)%-&VLF'%)&A^N,&I&LQH%&>&PIL)%)&LLB'%(&8XF*&E&FQI%&7&QIK)%)&MLE'%)&8YJ+&<&PQH%&<&ZIK)%(&F[G,
+    %&&VLE'&S&LQG%&7&BJd(%-&:M`&%'&?Yb+&B&;Q^%&?&<Je(%')hj~.%'&8M[&%+)i^y*&>&3Q^%&3&?Je(%)&;M^&&H&2QZ%&3&>J_(%)&:M[&%)&=jh.%.&4^e*&7&5Q_%&6&?Je(
+    %-&7M^&%%&>jn-%.&5^f*&;&2Q]%&:&8Jb(%&)gk~.%(&4M[&%,)g_y*&6&7P]%&6&AJa(%)&=M]&&O&0P[%&0&AJa(%)&=M[&%'&Bkf.%/&8_d*&:&9P`%&9&BIf)%+&Ckk.%'&:L^'
+    %,&:_g*&=&9P_%&=&?Id)%%)vj~-%)&;L['%+)u^y*&?&9Q_%&;&AId)%)&=L^'&P&2Q_%&6&Gji.%'&>I_)%)&:LY'%(&>^c*&D&6Q^%&7&CIc)%-&;L_'%&&Ajk.%/&7^f*&?&5Q[%
+    &8&@Ia)%)&<L['%'&Beg-%.&9Xa*&4&@Q_%&G&=I`)%)&9L_'%&&?fj.%.&6Ye*&=&6Q]%&;&Ihk.%)&>Ia)%)&:L]'%&&@[d*&H&;Q]%&<&_JP'%,&FfU-%&&VMI&%-&=YR*&D%tQK%
+    &8&XDM)%)&TGD(%-)fX`,&?&MLG%&9&TDI)%)&PGE'&F&ILF%&5&TDH)%)&PG@'%(&<XI,&D&HLE%&-&ZEN)%-&RHI'%)&=XM,&B&KLG%&8&SEJ)%)&OHH'%%)kWb+&<&RNG%&H&JEL)
+    %)&FHF'&:&LNH%&9&TEH)%)&PHF'%)&;WJ+&C&JNG%&,&`DM)%-&WGJ'%/&<WN+&B&LNI%&=&PDK)%)&LGJ'%&)oXe,&F&GLI%&4&UDJ)%)&QGE'&C&PLG%&?&RDI)%)&NGD'%(&;XI,
+    &B&KLG%&3&YDO)%-&QGH'%,&9XM,&?&LLH%&5&XDH)%)&TGD'%+&=SF*&G&GLG%&8&ODL)%&&=TJ+%(&KGE'&=&OLG%&=&VDG)%)&RGD'%)&=VG,&@&ULH%&>&AEd)%,&ATa+%&&9H^'
+    &E&6L_%&=)ae~.%&&6Ee)%)&2H_'%))`Xz*&?&,L[%&1&7Eb)%)&3H`'&>&2L]%&5&9Eb)%)&5H['%*&7ej.%-&/Xc*&2&2L^%&2&<Ef)%,&<eo.%&&4H`'%-&3Xk*&:&/L]%&6)]d~-
+    %'&4Ed)%)&0H['%()]Wz*&7&3N_%&6&:Ed)%)&6H`'&E&/N^%&5&8Ed)%&&=dh.%(&4H^'%+&4Wf*&7&5Na%&3&@Df)%-&8G`'%(&=dq-%.&4Wg*&8&4N`%&7)je~.%.&4Df)%&)iXz*
+    %(&0Ga'&8&6L_%&9&=Da)%)&9G_'&H&1L_%&7&:Dc)%&&@en.%(&6G]'%+&7Xf*&@&0L`%&.&ADg)%-&9Gb'%)&<eo.%.&3Xj*&4&7Lb%&9&>Da)%)&:G_'%'&?`i,%/&5Sd*&;&2Lb%
+    &3&=Dg)%)&9G`'%.&8an-%.&/Te*&1&6L`%&=&Ccn.%&&;Dd)%)&7G^'%)&:Vf*&A%hL`%&=*&9k)%&%faq-%,)x<b(%(%[Tk*%')s@^&%,)lEg%&.&:L]*&I&/Q`+&:&0Ta,&?&-Xg-
+    &4&3@^&%&&3Ye.&=&1Xd-%-%lE_%&4&0H_&%'&/Vc,&/&:Lg%%/&1Tk+&>&.Vf-%'&-Mc&&6&2Te,%*&-Le%&3&5Se+%,&/J`&&7&4Qg*%(&1Hc'&9&4J`&%'&3Sd+&<&3Tg,%)&0Ld%
+    &;&2H`'%'&0Qb*&:&4Je&%%&4Rk+&?&3La%%&&2Mb*&<&4Rg+%(&1Jc&&=&3Ve,%'&1Hb'&>&1Yl-%&&1Fd(&6&8[h.%(&6A[)&@&5Fb&%)&1Yj-&;&4Xh,%+%rJa%&:&4Mi&%,&-Vl+
+    &8&3Oe%%(&0Xf.&9&4Vh-%)&1Me&&9&5Tg,%(&2Lc'&<&4Je(%'&2Rf+&<&3La'%%&3Tf,&<&3Mf&%+&.Vi-&6&3Jc(%(&1Rd+&5&7Lk'%.&.Un,&9&0Oa*%'&/Mb&&8&1Ui+%'&/Ld%
+    &8&2Jb&%)&.Xg,&;&.[m-%&&-Ic'&7&0^k.%&&/C^)&7&2[l-%&&1Id&&8%uLc%%.&+Yj,&4&1Oj&%)&-Xo+&8&/Qd%%%&/Yj-&7&3Xh,%/&*Oh&&2&2Vh+%'&0Md'&5&6Ul*%'&4Lf(
+    &?&3Mc'%%&3Vf+&<&7Xl,%(&5Og&&>&;Lc'%(&8Uh*&@&:Mo&%/&0Vr+&9&8Ec)%'&6Qj*&?&5Jj'%)&1Vn+&?&0Yk,%*&,Mh&&7&2^r-%&&1Qm%&;&4_n.%'&2Rg&&<&4Qk%%-&-^q-
+    &3&7Oh&%,&0[k,&7%~Mn'%+&1Yu+&7%xXk*%-&0Lf%&6&7Jh&%)&3Vn,&=&3Tj+%'&1Hg'&9%}Rn*%'%qFi(&>&2Ee%%)&.Qi,&4&5Ok+%-&.Ch&&7%uMi*%)%mAe'&4&6@k%%/&-Lp-
+    &3&4Jg,%-&,>d&&5&2<e'%'&0Hl+&8%m:d(%)%nFh*&5&3Ej,%&&29e%&9&37b&%(&1Ce+&;&05f'%+&+Aj*&0&4@e+%&&34a(&8&62f)%/&,>j*&0&64b(%/&-@e+&6&15c'%%&1Ag,
+    &9&3@c+%'&14b(&?':>g*%&';2c)'I'QHj.%)'M3d(%)'I?h*%&'HBb+%%'HEb,'[&B4g'%(&8Gp-%.%l@k*%&&.Dd+&2&ELl.%.&<@f*&C&78g%&>&8Li.%.&/@g*&7&64c'&5&?Lk.
+    %.&6@i*&9&;9g%&;&?Lm.%-&7@f*&;&:4g'&;&=Lj.%/&3@f*&5&<;i%&<&=Lj.%.&4@g*&:&84f)&6&>Lj.%.&5@e*&9&9<k&&=&8Lj.%.&/@d*&1&:4i)&9&<Xo.%-&4Lj*&6&9>l%
+    &:&:Xq.%/&0Lj*&-&=4j)&?&9Xn.%.&0Lk*&4&7<m&&<&5Xp.%/&+Lj*&)&=4k)&=&;Xn.%/&1Lj*&5&7;k%&9&9Xm.%.&0Lj*&5&74i)&=&7Xk.%.&.Lh*&0&:9k&&<&;Xn.%.&2Lg*
+    &/&@4m)&?&?eq.%/&5Xl*&6&=8l'&A&;es.%.&2Xm*&5&;4m)&@&:et.%.&1Xl*&:&69n&&:&:er.%.&1Xm*&3&=4n)&<&?es.%/&5Xj*&7&<;p%&>&<eq.%-&4Xj*&=&54n)&4&>eq.
+    %.&5Xn*&:&8<r&&@&4es.%.&+Xk*&&&A4p)&?&?qw.%.&6et*&8&;=q%&4&Dqx.%.&;es*&@&94m)&7&@qy.%/&6es*&9&<>r%&>&=q{.%.&4ev*&4&A4q)&G&;q{.%.&2et*&2&B?s%
+    &E&@qz.%-&8ev*&:&C4l)&H&Cq{.%.&:ev*&:&K@s%&J'Uqz.%/'Kev*'J'g2w)%-'_5n(%,'W:l&%*'R>q%&5&?Ap*&J&7Fr+&E&4Jn-&@'TMq.&>&8>n)&I&2Ap(&<&7Fq&&B'WJx%
+    &C&6Mo*&A&7Rr+&?&9Vq-&C'UYy.&B&6Jq)&A&5Mq(&F&0Rt&&5'VVv%&C&6Yu*&D&1_x+&8&8cu-&@'Sfy.4e'm4p)%3'_;j'%)'Z>i&%''X@n%&A&9Dj*&C&9Gn+&C&:Jj,&E'ZPo.
+    &G&6@e(&@&%Gn%&G&7Jj&&:'cLs%&H&<Pl*&E&;Sq+&E&:Vm,&D'Y]w.&F&6Ll)&B%zSq%&B&6Vp&&A'VXv%&B&6]n*&@&8`r+&G&2cn,&A'Pir.5)'c5X((5&xAS&&n&iDQ%&n&VGS*
+    &H&VJR+&H&WMT,&T&LPU-&@'dS[.03&W8R)&u&RDL%&u&mGN&&q&VJT*&J&TML+&E&WPO,&K&USP-&O'^VW.0>&[;E)&y&[GJ%&~&tJI&&}&ZMK*&M&^PH+&S&ZSI,&O&[VJ-&V'lYQ.
+    0k&]>D)&z&`JB%'(&sMB&&y&[PE*&S&WS@+&J&^VF,&O&^YB-&P'r]I.13(FA9)(=(4D:('y(CG>'(:(6J>&()'~M@%(.(:P7*(-(8S9+()(9V:,(2'QY=-(&(2]:*(%(4`>+(''^c=,
+    (,(0fA*'|(8iA+(-(7lB-(-(8o?.(/(:lB-(+(Bi>,(5(Af=+(8'fc>*(.(D`@+(;'c]9*(1(@Y;,(9(:V:+(/'dS=*(2(=P7,(1(?M:+(6'bJ6*(*(FG6+(8'fD3*(4(KA5,(=(K>5+
+    (D1m;=*2;2h89%2Q2c54&2S2|26'2jBN/3)B8{W44&%+1mD?.%.1d>5+%%1d@8,%&1c;:*D`/|PF.%-/tJ9+%&/sG>*%%/sL8,4/00]F.%.0'V<+%%0'X<,%&0&S>*4:02iF.%.0)`=*
+    %&0(c;+%%0(e<,4H0jD;.%.0a@2,%&0`;8*%%0`>1+-'1-4.&1W''4.&&o+0-9)%9*v93%&O&i@1*&`&_E3+&S&_H2,&Q&aL9-&Q&aM6.&T&]L7-&P&ZJ5,&F&bH;+&Y&SJ6-&@&]H6,
+    &J&ZG2+&P&QE8*&G&QG4+&D&RH7,&I&>E.+&2*G-:)%9*398%&B&P@.*&F&OE4+&B&QH5,&E&OL:-&A&RM6.&B&SL9-&D%nT;&%*&NJ5,%&%qX5%&8){TV&%)&TH?+%**SXR%&A&RJ5-
+    &J&LH8,&?&QG4+&<'eQ<(%)'aT9&%+&PE5*&@&UG3+&E&UH3,&H&BE2+&?*G2:)%9*3>6%&=&OA0*&@&VF5+&I&TJ5,&F&UM;-&N&OO6.&A&UM;-&D%qV6(%)%uY3&%+&NL6,&7/NVW(
+    %-00YR&%&&UJ?+&E&WL8,&H&VJ7+&I&'H4*&E&SF6+&G&RH5-&E&RF6,&G&OE2+&6&FVB(%,&?X:'%(&SD8*&@&VE3+&>'e40)%.&SG7,%,'T@.%&A&ND2*&?&QE9+&G&MG4,&>'Y52(
+    %-&IH7-%-'IA.%&5&OE2+&C&NG=,&E&LH6-&>'Z24)%%&QJ6.%5'J>.%&1&SG3,&F&QD2*&E&RE2+&?'L45)%*&XG5,%0'<@/%&>&]D0*&M%a-5(%&'HE;+%8%W91%&<&T@.)&H&RE3'
+    &E&SH2&&B&JL9%&N&>M3&&B&SL5%%%'uP7*&H&QJ5&&?&GQ=+%(&VH;'&C&YJ6&&I&ES=,%*&QH7'&?&XG5(&C&IT>-%.&QE6)&B&UG8'&F&UH9&%)&@Q>+&I&ME7(&6&]HC&&Q&P@2)
+    &A&SE;'&G&QH:&&D&GLC%&K&7M?&&6'd]K.%*&VLA%%)'NPF*&C&TJ<&&@&ZHE'%%&H^M-%-&@QJ*&J&NJB&&<&G`M.%(&UHC'%+&>SI*&C&SG?(&H&SED)%%&BaO.%-&:TJ*&B&QG?(
+    &B&XHD'%('e^M-%.'[QG*&B&TE>)&B&]JK&&L&[A?)&M&ZFI'&M&*JD%&L&ZMN&&N&YOI%&K&JMK&%'((^Q-%.'ZQM*&C&ZLH%&H&aJM&%)'Y_W.%-'QRR*&N&TLI%&B&`JN&%+()cX-
+    %/'UVR*&D&YHI'&E&Pf[.%)&^FL(%*&GYV*&I&]HH&&K'OfZ.%-'PYV*%'&TFL'&G&ZEJ(&J&^DT)%(*gfe.%.*hY_*&E&^EJ(&Q&aGO'&S&fHM&&T3)e_.%)&iJO%%+2yX]*&S&pHK&
+    &c&rGO'&d&xEJ(&j&~DR)&r&OEF(&w'/DF%&x',A@&'*.B]S.%+'A@@%%(.APK*'0'P>7&'G'[<9''N'g;3('T'Y^K.%&,A9A)%,'QQG*'y&iL;*&^&^Q<+&Q&]TA,&U&*XG.&G&XL=*
+    &I&XQB+&A%qEE'%)%uH@%%+&CTE-&7*HES'%-*@HK%&K&SLA*&G&QQJ+&@&UTH,&K&%XO.&B&OLC*&B&PQL+&A%xEK&%)%xHC%%&&<TJ-&9.}@f)%//`E_&%)/4Ha%&?&KKF*&;&QNG+
+    &K&GTH-&=)fWP.&=&OKA*&<&TND+&G&NTB-&2'd@K)%.'ZD>'%(*+WQ.%&'VGE%&F&KK?*&>&NPH+&D&LSB,&B*-XO.&D&JL>*&<&QPB+&B&ASB,&<*?4J)%9*+@B%&7&RL>*&J&LPB+
+    &@&QSA,&B&*XJ.&G&QL?*&J&LPF+&;%qGF(%)%uJ>&%'&?SC-&;*?GM(%-*7JJ&&D&RLA*&I&MPG+&@&QSG,&J%~XP.&A&LLE*&B&MPI+&?%qGH(%'&=SL-%'%qJC&&6/'Ec)%,/bG](
+    %)/^Jd&&C&KLC*&=&OPK+&I&GSG,&9)lXV.&I&FLB*&6&PPG+&C&NSF,&7'^EI)%-'UHC'%()gXS.&B&KLB*&>&NPC+&?&PSB,&@*1XN.&D&OL=*&?&SQA+&F&?T@,&;*<9J)%9*(EE%
+    &8&OQB*&>&UUH+&N&KXF,&@&&^P.&C&PQC*&A&TUK+&D%qLK(%%&CXK-%)%uOH&&=*;LW(%-*3OS&&E&NQH*&G&KUM+&<&RXO,&L&%^V.&B&JQM*&E&GUQ+&/%|LT(%)%|OO&%+&?XS-
+    &;1]Jp)%,1`Le(%)1[Oi&&=&OQO*&D&LUT+&A&KXW,&C%u^`.&8&PQU*&E&KUY+&F&.X[-&.&?Ue+%.&6Q`*&?&7^^.&<'LJa&%(&9Vd+%&'HM[%%.&/Q`*&>&2^b.&6&=Xg,%-'FHc'
+    %'&3Qf*%)'@La%&<&5^f.&9&=Yi-%&'BGc(%)'>J^&%*&3Qd*&=&@^d.&?*7@I)%/*-E='%)*)HB%&1&XL:*&M&OQ?+&M&ET@,&:)xXI.&E&NL<*&A&QQA+&C&RE?'%&&QT?,%(&.H8&
+    &9*<@K)%/)zXN.%(*/G@&%)*+JE%&:&%L;*&D&QS@+&G&MVB-&F)zXL.&>&PL<*&E&RPA+&?&^D@(%)&YG;&%&&XS=,&F&XEB'%**1XQ.%.%oLJ*%%*(QD+%%*(TE-&?&PL>%&@&PHB&
+    &B&NE<'&A&M@C)&?&MH=%&I&DEB&&5%laH,%+&I@=(%(%l^D*&3*,aT,%)&N<A)%*)}^O*&<&ME>%&<&Q@A&&F&L<;(&?&M9B)&<&R@>%&J&J<D&&6%saJ,%+&P9:'%(%t^C*&:/xac,
+    %+&O4S)%)/P^b*&:&T9:'&J&M<B&&B&N@A%&E&L?F&&=&S@A%&K&K?E&&>&Q@?%&?&U?F&%)'Z`N+%.'Q]I*&?&L@@%&?&P;A'&F&M@A%&:&U8D)&N&I@C%&<&N;B'&>&%@A%&B&P4D)
+    &A&O8='&D&J;E&&?&K@@%&<&N8F)&C&J;?(&>&L@E&&>%ncJ-%)&IDB%%+%m`F+&-&U;F)%,*'cV-%.)x`P+&8&L@?'&@&LDE&&=&OGC%&>&Q@D)&E&MD@'&@&NGF&&:%qcJ-%(&SLA%
+    %+%p`E+&8/wce-%+&QEY)%'/o`c+&E&LH@(&?&OLI&&H&JQD%&9&TPK&&H&OQE%&I&JPF&&@&MQC%&7'baQ,%'&WPK&%+'Y^K*&A&RQF%&E&PLG'&@&RQC%&D&PHG)&A&SQE%&K&NLH'
+    &>&-QD%&J&<EZ)&J&NIQ'&?&OLZ&&B&LQX%&?&4IZ)&=&NLU(&C&2Q[&&6%uhb+%(&OUY%%,%ue[*&8&OLZ)%()}hp+%/)sek*&8&IQW'&>&3U^&&<&NXX%&E&1QZ)&9&PUX'&C&6X`&
+    &:%xhd+%.%xe_*%*&0^^%&9&8Ul)%&1lh~+%.1cez*&4&;^Z%&D&9]a&&B&9^]%&G&5U_)&D&4^^%&D&3U[)&B&4^]%&>&8Ub)&L&F^Y%&3'Nfc.%'&SVW(%,'Ec[,&D&J^V%&7'Me`-
+    %-&LXW'%&'Da]+&=&O^V%&9'scX,%-'R`V*%+&IYR&&5%n^P%&B&RLQ)%.)yac+%.)p^Z*&4&KQK'&?&KTT&&?&KXP%&@&IWU&&>&JXP%&@&HWU&&;%xXP%%&%tj[.%.%s^U*%%%uaO+
+    &)*-li.%-&OLQ)%%*%`c*%')}c]+&B&IPJ(&<&LSR&&C%~XQ%&A&GLO)&:&OSO'&@&UVV&&H&-iZ.%&%fXR%%-&-`O+%&&-]V*&8%xEO)%(&*j_.%.%{aT+%&%z^Z*&>&UQS'%)&QTM&
+    %(%vXO*&6&BL[)%1&N^T+%)&2XS%&6&VQS'%)&RTP&%-&JaV,&9&<Lc)%)&7e`-%1&,XX%&6&8QZ'%%&8f].%)&4TU&&=&9ea-%(&7Lb)%5&'X[%&-&;c[,%+&6Q['%)&2TW&&1&BLe)
+    %2&5ad+%,&.X_%&.&BQ['%)&>TV&%-&6c_-&:&>L_)%5&.X[%%%&/a`,&4&SQZ'%)&OTU&%+&I`W+&3&?La)%-&7^[*%-&/X[%&3&TQU'%)&PTQ&%*&K`V+&=&NLX)%(&KaX,%2&>XU%
+    &2%hQQ'%&&:^Q+%(%dTO&&7%mEP)&@&OQS'%'&%XP*%'&KTK&&=&LLX)%'&J^X+%3&<XU%&&&TQV'%)&PTO&%)&LaT,&:&9L`)%+&3e`-%/&)XY%&,&RQX'%)&NTS&%,&0f_.&0&=L`)
+    %3&0e`-%'&-XY%&5&NQY'%'&4c],%'&JTX&&:&7Lf)%)&3ab+%5%}X`%&*&7Q]'%)&3TU&%+&-c]-&8&3La)%&&2a^,%4%}XZ%&(&9Q['%)&5TV&%*&H`X+&7&9La)%+&3^[*%/&)X]%
+    &0&:QZ'%)&6TT&%'&L`U+&@&PaV,%)&5L[)%5&%XX%&*%aQV'%)%_TP&%.&>^O*&B%t<P)&?&XFQ'%'&V_R*%&&UHL&&=&YCY)%1&MLR%%)&IeW+&4&WFW'%'&UHP&%-&MhX,&@&7k^-
+    %'&5C_)%1&)LY%&-&UFY'%(&RHU&%*&5m].&:&=C^)%/&3ka-%'&1LZ%&4%xFZ'%(%uHX&%'&9j^,&>%w<X)%-&5hf+&:&<F]'%(&9HX&%(&6j_-&<&;C`)%)&7h_,%-&/LZ%&8&PFZ'
+    %&&OfX+%'&MHU&&8&=C_)%+&7e]*%+&1LY%&7&RFW'%(&OHU&%'&MfU+&;&QCX)%-&IhX,%)&ELT%&3%vFR'%'%tHQ&%'&=eQ+&=%o<R)&:&SFT'%(&PHM&%+&J_O*&8&PCX)%+&JeW+
+    %+&DLV%&3&OFY'%(&LHR&%+&FhY,&5&6k]-%'&5C_)%1&)LY%&-&PFY'%(&MHS&%(&3m^.&4&<Cb)%/&2ka-%'&0LZ%&6&7j[,%(%nF]'%(%kHV&&6%t<Z)%-&1he+&7&7F['%(&4HU&
+    %*&0j^,&8&5C_)%+&/h`+%+&)LX%&1&6FZ'%(&3HS&%,%pfZ*&/&;C_(%-&3eZ,%)&/LY%&4&QFV'%(&NHS&%0&-cZ+&/&TCX(%1&HLR%%%%taT*&8&O_P+%'&MFQ'%(&JHL&&:%gAP)
+    %)&L^W*&8&TMT'%(&&aR+%'&OQQ&&7&@H[)%5&0TV%%'&GeU*&5&RMU'%%&RjU+%*&MQO&&:&=H])%*&7m[-%0&-TW%&1&ToV.%,&MMV'%*&HQP&&6&THW)%*&7mZ-%0&DTT%&-%wMS'
+    %+%qQO&%%&RkW,&C&7j]+%(%`AQ)&5&XMS'%+&RQO&%(&OkU,&<&SHX)%*&NjW+%0&CTS%&5&OMV'%(%~hT*%'&JQN&&6&SHZ)%/&IfW+%+&CTU%&3&OMS'%)&KhR,%&&JQO&&9&PHV)
+    %'&NjW-%3&@TS%&-%lMS'%*%gQN&%'&:fT+&:%mAR)&A&KaO*%&&JMT'%+&DQM&&5&MfW+%'&KHX)%5&;TQ%&+&MMT'%(&JjY,%'&HQM&&>&6TU%%%&0m^-&<&0o].&8&;YU&%'&3m^-
+    &;&4k],&8&@^a%%,&2jb+&>&1k[,&;&:a^&%)&/mb-&>&/k`,&9&:fd%%(&1jc+&?&2k`,&<&@fc%%%&9me-&F&Bja+&<-5c{'%---f{%&D&SkW,&I&JmU-&?&KkP,&H&CmW-&6&NkQ,
+    &:'qaT(%*&OjU+%&'keR&&A&=kS,&<*J`])%-*BcV'&@&JiR*&B&HjR+&:&=iR*&6*Ja[(%**EeU&&E&LjT+&?&KlW,&G&2jQ+&%,ycn'%-,qfj%&F&JkS,&9&NmV-&D&FkS,&8&KmV-
+    &>&IkQ,&7'gaV(%*'beO&%'&GjU+&:&9kS,&2*B`[)%-*:cU'&=&KiR*&<&LjS+&@&9iR*&:*?a](%**:eV&&=&HjR+&A&FlW,&9&;jR+&9,Uco'%-,Rfl%&?&IkS,&8&QmT-&G&JkT,
+    &:&PmY-&B&NkU,&='maV'%*'heR%%)&HjW+&>&:lU,&/*R`^(%-*JcY&&N&EiR*&:&KjY+&>&;iR*&>)a^a)%))]aX'&?&HfU+&A&EhX,&;&7fW+&3*@]d&%-)j``%&>&IeX*&;&3f[+
+    &A&5e[*&2*;Zg'%))^^b%&@&0dZ,&<&0ea-&4&?d^,&=*(Yj(%.)Y^f%&9&1cb+&@&.ef-&?&2cd,&3*>Xq&%,*7^i%&8&4ac+&?&3cj,&A&7ae+&<.vWn'&?&2ae+&>&4ch,&C&7aa+
+    &:)mZi%&D&2``*&C&/aa+&7&>`_*&9.[Lh)%4)lT^&%*.GXd%&8&1^[+&7&9`_,&F&9^Y+&8)IS]&&E&L]U*&=&Q^Z+&I&=]V*&2,g>g)%-,dA`'%,,OFd%&?%}ME*&@%vYL.&9&(MC*
+    &E%uYN.&8%zMD*&8'f<I(%*'a@:&%%%|YL.%,'6E?%&8&5ME*&+*C;O)%-*;>E'%-)oDJ%&@%{ME*&>&@YO.&3&JXI-&8*?<N(%+)l@D&%%&HVM,%+)mEH%&3&8TG*&<&NSJ+&A&:QG*
+    &4-%>d'%-,TAY&%,,TFb%&8%yYJ*&<%}fP.&@%|YG*&?&%fS.&B%{YH*&='j<K(%&%}fP.%)'e@@&%,'<EH%&5&<YI*&4*M;U)%-*E>H'%-)vDP%&;&%YG*&B&IfP.&@&HeN-&3*C<T(
+    %*)x@K&%'&LcQ,%*)xEM%&;&JaL+&>%v`P*&:&;^M+&<,f>h'%-,:Ab&%,,9Fc%&7%xMG*&;%rYN.&5%|MG*&?%yYP.&<%|MF*&5'c<N(%+']@D&%)%oYO.%''4EJ%&0&;MJ*&1*%;Z)
+    %-){>Q'%-)fDT%&;%sYL.&6%~MN*&A&6YN.&/*D9_(%)*@<Q&%,)oAU%&>%yfW.&<%}YS*&@&6fW.&,)~8`)%-*D;S'%,){@[%&:%yeZ-&C%{XY*&>&:eY.&:)p6a)%)*@9T(%)*<<W&
+    %))p?[%&4%wd]-&A%vWX*&9&Bd].&<*I8e)%-*A;X'%)*=>`%&A%rca-&<%xV[*&;&<c_.&>)x9e(%))^<_&&>&1ab.&;&3Xe+%-&+Ta*&1&=ac.&4.i3l)%5)|<f&&6&4ad.&9&7Zf+
+    %.&.T`*&8&8aa.&>*.;`%&4%y`^-&;&5Zc+%/&+SZ*&2&:`Z.&5.u4_)%0*09Y&&<%r^W.&4%}TX+%-%uQT*&7&9^U.&:)l8U'&<%|]U.&>&%ST+%-%wPO*&9&6]P.&A'a-a)%-'X0V(
+    %*%u^m.%&'R4U&%+'L9Y%%&%mTc+%&%lQf*&7&NLX*&B&2Q]+&?&2T^,&C&.Xf-&8&4Yc.%'&2@[)&;&6E^'%-&.Xc-&5&7H]&%*&3Va,&8&9Ld%%*&4Th+&;&7Ma&%&&6Ve,&B&3Ld%
+    %'&1Te+&;%qSe*%'&1J^&&9&5Qf,%(%vHe'&=&3GZ%%'&1O`+&9&4E`&%(%pMb*&=&0C^'%%&0La-&8%qAc(%,&-Jf,&7&1@Z%%'&0H`+&8&2>^&%*%tGa*&8&0EZ+%'&/<Z'&:'(Db*
+    %,&);a(&8&+<Z'&/'&Lu.%(&3>e&%+'&Dq+%&'6Gm,&7%n<`'&4')Ll.%&&5;e%%-'(Dc+%%'*Ja-%&''@g*&3&39[&&;'&Le.%&&28_%%,'(@b*%%''DZ+%''%J]-&5%u6W&&6')Le.
+    %(&24_%%+'(D_+%%'(J^-%&'(@f*&3&M2Z&&;'6Le.%)&80Z'%)'HDZ+%%'HJ]-%&'6@b*&=&:/[(&?'^-d)%%%_Lk.%-'U0X'%%%ZE_+%%%ZH^,%&%Z@c*%*'O4[&%+'I9_%&6&6Xc*
+    &D&0^j+&<&2ah,&=&3em-&:&6fh.%-&/Lb)&4&8ek-%*&4Qg'&:&7Tc&%'&6ce,&9&:Xj%%+&5al+&A&2Yc&%&&1cf,&=&1ah+%&&0Xg%&=%o`f*%'&/Vb&&7&4^h,%-%oTg'&6&2S`%
+    %+&-[d+&8%rYe*%(&.Qb&&6&3Oa'%%&3Xe,&:%sMg(%(&1Vf+&;&1Td*%'&/La%&>&,Sf+%&&+J_&&5&0H_'%)&,Qb*&4&2Gc(%)'*Pd+&8&0H`'&9&{Xy.%'&/Jh&%+&|Lt*%%&}Pp+
+    %''1Sp,&4%kHa'&2&5Gh%%%'(Xn.%.')Li*%%''Ve-%&'(Pd+&4&1Ec&&6&5Dd%%(&zXj.%-&|V]-%'&zLg*%%&zP^+&3%qB_&&2'(Xm.%(&5@d%%,'(Lg*%%''Pc+%%'(Vc-&9&1>a&
+    &4',Xh.%.&0<a'%%';Pa+%&'*Lf*%%':Vb-&9&2;_(&8)xXv.%&&59c)%,)pLp*%%)pQk+%&)oTi,&9&1;](&7&6<d'&D&0>b&&;%x@h%&<&4Bc&&;&6Di%%*&}e~.%.&}X|*%%'6^t+
+    %%'6aw,&/&7Ec&&:'2ex.%)&7Gj%%*'3Xp*%%'1ci-%&'0]j+&5&8Ef&&B'*er.%'&2Df%%+',]g+%%'*ci-%''*Xn*&3%uBa&&9&6@f%%('/et.%-'0cf-%''.Xn*%%'.]h+&5&1>b&
+    &8&4<a'%,&uet.%.&uXl*%%'.]h+%%'0cg-&/&0;^(&2)re{.%,&29e)%')iXw*%&)h^p+%%)haq,&A&);](&2&0<c'&>&,>`&&;%s@h%&7&-Bc&&8&xX{.%'&,Dj%%+'0Qq+%%'0Tr,
+    %&&xLv*&*&4Eg&&:&{Xp.%(&1Gn%%+&|Lm*%%&{Pf+%%&{Vf-&7&-Ef&&0'&Xo.%+&1Dj%%(''Pd+%%''Vb-%&&~Lk*&8%zBe&&3'0Xn.%-'2Li*%''0Pd+%%'0Vd-%&&,@i%&9&0>a&
+    &;'3Xl.%&&3<c'%.'1Lg*%%'=Pc+%%'=Vc-&4&9;`(&@*%9e)%)&7Xk.%-&/Lh*%%%{Qa+%%&/Tb,&9&6S^+&B&1Ta,&;%jVa-&:&5Xf*&@&2Zc+&8&6]h,%'&}4d)%,':9W'%)'6<Y&
+    %*''@a%&5&,^d-&-'.4l)%.'+8`(%)'+;`'%(&,`~.%&'+>a&%('*@g%&4&0^f-&5'&4e)%+'%8Z(%'&.]j,%''%;['%)'%>Z&%''&@_%&1&1Ye+&4'%4h)%*'%8](%'%uXh*%''%;Z'
+    %)'%>Y&%('%@c%&0&2Vb+&4&x4c)%*'<8X(%(&0Tf*%&'2;Y'%)'2>W&%(&|@`%&2&0Sa+&+)r4k)%0)g9b'%(&0Qg*%&)c<c&%*)^@i%&/&3Sb+&A&+Td,&6%jVb-&:&+Xk*&4&.Zc+
+    &5&t@j)%*&,]i,%''2Eb'%)'.H^&%*&xLf%&+&-^h-&.')@r)%.'%Dg(%)'%Gg'%'&(`~.%''%Jg&%('%Lm%&)&1^e-&:&/]i,%&&w@l)%*&wD`(%)&wGa'%)&wJ`&%(&wLd%&,&*Ye+
+    &0&|@n)%*&|Db(%'%qXj*%'&|Ga'%)&|Jd&%(&|Li%&,&/Vc+&5&}@l)%*'7D`(%&&-Tf*%('3Gb'%)'/J_&%(''Lg%&0&,Sc+&2)i@t)%/)_Ei'%%&)Qf*%))ZHh&%+)TLo%&1&(Sa+
+    &4&,Ti,&1%nVe-&>&.Xl*&5&1Zh+&9&0]l,%&&m4i)%+',9^'%)',<^&%+&q@c%&(&.^i-&*'*4o)%.''8b(%'&/`p.%''';d'%)''>a&%('&@f%&4&(_k-&0&-`k.%&&p4k)%+&o8_(
+    %)&o;`'%)&o>`&%'&p@f%&&&*_l-&/&i4o)%)&*`r.%&&i8e(%)&i;c'%)&i>f&%(&i@i%&'&)_m-&'&i4l)%*&m8d(%)&m;b'%&&)`n.%(&m>c&%(&m@h%&/%~_n-%y&r4r)%.&n8h(
+    %(&(`t.%&&n;h'%)&n>j&%(&n@m%&,%}_o-&'&^4p)%*&^8e(%&%}`p.%(&^;g'%)&^>h&%(&^@j%%w&(_n-&&&e4v)%*&e8j(%)&e;j'%%&%`v.%)&e>h&%(&e@p%&'%|_q-%}&_4s)
+    %*&d8k(%(%{`v.%&&d;i'%)&d>h&%(&c@n%%z%}_t-%~&_4z)%/&Z8q(%%%x`|.%)&Z;p'%)&Z>o&%'&Z@u%%v%{^u-%~&[4w)%+&[8l(%(%x]y,%&&[;m'%)&[>l&%'&[@r%%z%zYu+
+    %{&b4|)%&%mXw*%*&a8m(%)&a;q'%)&a>p&%'&b@v%%|%|Vt+&%&c4z)%%%cTx*%*&^8n(%)&Y;p'%)&U>p&%(&R@s%&'&%St.%|.>-~)%-.>0v(%).sQ~-%&.>4u&%,.>9y%%&.8L}+
+    %&.7H~*.R,b-~)%+,nT~.%',Y0~(%*,R4~&%',nH~*%%,nL~+%*,M9~%,v&,4G)%'&*SH.%.%{GC*%%%{J?+%.%r@D%&n&%PD-%)%{48)%)%wG@*%&%vJ:+&v%{4<)%'%zLF,%.%qG=*
+    %&%pJ=+&q%yPF-%+%s49&%'%qG>*%%%qJ;+&g&+-C)%)&'QL.%.%xHF*%%%xLB,%,%q9B%&m&%LE+%-%wH?*%,%q9=%&r%{QI-%)%w9@%%*%rHF*%%%rLA+&s%}9>&%+%wTH.%-%oHE*
+    %&%nL=+&i&*4N)%(&'SK.%-%yJD+%&%xGG*%-%p@F%&n&)PE-%)&%49)%)%{GC*%'%yJ=+&w&)LD,%'&'4@)%+%{GA*%&%zJ<+&z&(PF-%.%y4=&%%%yGA*%%%yJ?+&u&,-H)%*&'QL.
+    %.%xLB,%&%wHG*%*%r9B%&t&%LF+%&%~9?%%-%vH>*&|%{9C%%%%{QK-%.%rL@+%&%qHE*&r&%TM.%(%|9B%%+%vHE*%&%uL?+&u%~-?)%%%~SP.%-%vGI*%'%tLB+&v%{OJ-%&%z9A%
+    %,%sL?+%&%rG?*&q%~NJ,%-%v-=)%&%uGE*%&%tK?+&r&%SI.%+%y-;)%'%wKB+%&%vGF*&q(t4F%%((qLM,+'%qLJ+%&%`4E%%R%b2I&%1%vNK,%J%V0L'%D%sPW-%2%f/R(%L,m-~)
+    %-,m0{'%&-'Q~.%),n4y&%),pL{+%',mH~*%&,m9|%-),f-~)%-,^0~(%(,oT~.%(,U4~&%*,pH~*%&,Q9~%%%,oL~+,z&,4H)%)&(SK.%.%yGF*%%%yJB+%,%r@D%&s%~49)%%&%PE-
+    %.%vG>*%&%uJ:+&y%zLG,%(%w4=)%+%qG?*%%%qJ<+&v%zPF-%)%v4;&%*%qG@*%%%qJ:+&k&*-F)%,%}QM.%.%tHE*%%%tL>,%)%p9A%&m&(LE+%+%|9=%%(%yH@*&w&(QH-%+%|9@%
+    %(%yHC*%&%xL>+&y&'TJ.%+%{9@&%(%xHE*%%%xL=+&o&24K)%-&*SL.%-%|JC+%'%zGG*%'%x@C%&x&*4<)%(&'PF-%.%xJ:+%&%wGD*&z&(4>)%%&(LG,%/%xGA*%%%xJ=+&z&*PG-
+    %-%|4=&%&%{GE*%&%zJ;+&z&,-I)%,&%QM.%.%vHF*%%%vLB,%)%r9C%&q&+LG+%.%|H@*%(%z9@%&y&+QJ-%,%~9C%%'%|HF*%%%|L?+&|&)TI.%-%{L@+%&%zHD*%&%y9B%&x&)-<)
+    %'&'SN.%.%xLC+%&%wGI*&v&(OD-%*%}9A%%(%zL<+%&%yGC*&w&)NI,%,%|->)%&%{GE*%'%yK?+&{%~-;)%%%~SJ.%-%vK?+%'%tGF*&x(u4H%%&(tLJ,++%tOH+%(%q7D'%e%sQQ,
+    %)%o9M&%f%Y;S%%'%oSW-%[,m0~)%)-+T~.%*,m4x(%),m7z&%%,rO~+%&,sL~*%+,m<~%-),Z0~)%.,Q4~'%&,jX~.%(,I7~&%*,kO~+%',F<~%%%,hL~*,m&)7J(%0%xVM.%-%pJG*
+    %&%oCE%%%%oM?+&m%|SG-%.%s7:(%%%sJ?*%&%rM:+&n%|7<(%,%vOF,%.%mM:+%&%lJC*&`&)SD-%-%{M;+%'%yJ@*%'%x7;&&n&(0F)%+%|TL.%.%sLE*%&%rO?,%)%n<C%&g&&OD+
+    %-%xL>*%(%u<>%&v%yTJ-%&%x<B%%,%qLD*%%%qO>+&o%|XK.%*%x<>&%)%sLC*%%%sO<+&h&-7L)%2%{VP.%,%sCE%%'%rJH*%&%qMA+&n&&SG-%)%|7=)%*%wJB*%%%wM<+&u&%7@)
+    %'%~OG,%-%vJC*%&%uM=+&o&)7>&%(&'SH-%.%xJB*%%%xM>+&p&,0I)%+&&TK.%.%wLJ*%%%wOB,%*%r<D%&s%|<@%%(%yOD+%-%qL@*&q%}TJ-%)%y<B%%)%uLG*%&%tO>+&t%{XL.
+    %)%w<A&%*%rLE*%%%rO@+&l&&-H)%'%~UL-%-%vOD+%&%uLG*%.%l9B%&d&'QH,%,%z-;)%&%yO<+%&%xL@*&n&(UK-%.%yLG*%&%xOD+%)%t-@)&o%}XM.%*%x-=)%*%sLF*%%%sOA+
+    &l&%2M(%+%yVO-%.%pQG+%&%oMI*%)%k>C%&b&'QH+%.%x>D%%&%wMC*&y%x>F%%&%wVP-%.%nMH*%%%nQB+&o%yYP.%&%x>F%%,%qMF*%&%pQD+&k&&4E)%+%{XR.%-%sLK*%%%sQE+
+    &p&%@G%%%&%TJ-%-%wLE*%%%wQ>+&u&%SL,%,%x4@)%&%wPB+%&%vLD*&u&%XM.%*%z4A&%(%wLI*%&%vPB+&l(z-N)%7(hQO,%'(f9H%*m%s7D'%(%pOK+%c%pQP,%)%l9K&%a%oSY-
+    %&%N;V%%R,B0~)%/,B4y(%),B7y&%',LT~.%),B<}%%),<L~*%%,;O~+,T,E0~)%-,MX~.%',;4~'%),37~&%(,MO~+%&,LL~*%',1<~%,W&'7K(%'%~VI.%.%uJF*%%%uM@+%.%mCD%
+    &j&%SF-%-%w7:(%&%vJA*%&%uM<+&r&%OG,%*%z7=(%(%wM=+%&%vJA*&s&'SF-%(%~7=&%*%yM;+%&%xJA*&p&+0G)%/%{TK.%-%sLE*%&%rO@,%&%q<A%&q%|OF+%(%y<@%%+%sLA*
+    &q%~TK-%)%z<B&%*%uLF*%%%uO@+&r%}<@&%*%xXJ.%.%oLE*%%%oOA+&i&%7L)%&%~VL.%-%vJF*%%%vME+%0%kCE%&c&&SK-%-%x7>)%%%xM>+%&%wJC*&s%{OJ,%.%r7A)%%%rJC*
+    %&%qM>+&o%ySI-%&%x7@&%.%oJD*%%%oM>+&f&&0L)%'%~TM.%.%uLI*%&%tOD,%-%l<E%&f%}OH+%-%u<B%%&%tLA*&l&&TL-%-%xOB+%&%wLI*%'%v<C%&t%{<D&%(%xXM.%.%oLF*
+    %%%oOD+&d&+-L)%3%xUQ-%+%q9E%%(%oLK*%&%nOF+&l%}QM,%.%t->)%%%tO@+%&%sLB*&u%zUO-%&%y-C)%-%qLI*%&%pOC+&g&,->)%,&%XN.%/%uLJ*%%%uOC+&m&+2P(%*&%VS-
+    %.%vMM*%%%vQF+%+%q>K%&n%~QK+%-%vMF*%&%v>H%&w%zVQ-%(%w>J%%+%qML*%&%pQE+&e&*YQ.%.%{QH+%&%zMJ*%(%w>L%&s%}XV.%'%{4G)%+%uQI+%&%tLP*&o%}TO-%-%uQF+
+    %&%tLI*%(%r@J%&r%x4E)%%%xSP,%-%pLH*%&%oPE+&p%~XS.%,%w4D)%'%uPE+%&%tLJ*&p%W-d(%2%vQc,%,%M9^%%v&4LZ*%(,H9])%~+`<a(%)%rQ_+%w*g@a&%+%rT_,%y%vXh-
+    %')XEw%&&%sYc.%u%{Xd-&,%tV`,&(%qTf+%u,Y9_)%'%xVa-&&+j<c(%%%wTa,&&%wS^+%&*l@c&%})dEu%%'%vQe*&'%uS^+&+%pTc,%}%rQ_*%z%dTf,%~,O9])%'%vLZ*%~%wQa+
+    %(+^<`(&%%tT`,%**]@`&%v)]Ew%%/%nXi-%y%sYb.&%%rXg-&&%pVc,%~%oTf+%v+T9[)%%%uV_-%{%wTa,%**W<d(%y)a@b&%&%tSb+&&%qQe*%&(bEv%%~%nS`+%w%sTd,%}%rQ]*
+    %y%uRg+&&%qM^*%',=>a)%t+^Ab(%'%uRc+%{%wVa,%**^Fb&%z)WJv%%,%oYk-%x%s[d.%{%vYf-%}%vXc,&%%uVi+%{+g>`)%)%uXd,%z*lAb(%'%wVe+%{)qFb&%)%eTb*%y(wJx%
+    %/%sRf+%{%vTa-&(%tRb,%x%zQa+&)%vPe*&%%vQ_+%(,H@_)%v+aGf'%*%vSd,%|*[Jb&%+%rTc-%z%vVl.%()XLz%&%%rTc-%~%qSf,%z%tQb+%|%tPe*%v%`Q`+%.+X@])%u%xSe*
+    %/*]Ge'%x)gJe&%(%oT`+%t(rLx%%)%UVf,%z%vXb*%}%xZd+&(%x]c,&%%x^o-&%%xXf*%&,CEh)&&+UHj(%&%r^k+%z%taj,%&*[Lh&%})TQ}%%%%set-%z%ufn.%z%wem-&)%rci,
+    %{%tao+%|,NEi)%&%uck-%u%}an,%/+_Hi(%~%t`i+%(*aLi&%u%y^q*%,)[Q~%&&%r`j+%~%ral,%{%u^j*%y%kap,&),@Eg)%)%qXg*%u+[Hi(%+%t^m+%z*^Li&%/%naj,%v)QQ~%
+    %%%tes-%{%vfn.%{%weo-&(%rcj,&&%nar+%s+NEf)%)%rcn-%y*SHm(%(%ral,%x)[Lk&%&%t`m+%|(aQ~%%'%q^s*%y%s`k+%v%wam,&%%s^h*%z%t_o+&%,6Ji)%(%nYh*%y%p_m+
+    %*+IMm(%q*ZRp&%)%qcn,%x)RV~%%%%tfs-%|%thn.%y%wfr-%y%zeq,&+%scu+%y+^Jj)%%%wep,%~*bMn(%%%vco+&')dRp&%)%Yai*%x(kV~%%%%t_t+&(%pak-%~%p_o,%y%t^j+
+    &%%r]r*%x%w^m+%)+SLn)%|*ZPp'%%%u`o,%{)bSp&%%%vaq-%}(hX~%%%%vcx.&/%jan-%q%t`q,&%%q^m+&*%i]t*%p+=@k)%+%V^m+%u%s`n*%0*5Dm'%s%Tao+%');Gi&%q%wcw*
+    %.(7L~%%y%qeo+%}%rgp,%y%yiq-%t'*9q)%2%vjx.%,&pEk%%t%yam*&'%seq+%v%wjr-&()xm~.&u,4Xv)%y+<^r&%|*=ay%%}%vem*%{%wjq+&'%tmn,%~%sqx.&&%pmq,%z%xLg)
+    %%%slq+%{%_io*%{%|Qp&%)%sjw-%{%tah*&%%rem+%~%qjm-%u)}m~.&z,%Xq)%|+*^r&%{*,az%%z%tej*%z%ujq+&&%omo,%t%uqv.&*%kmq,%t%vLg)%,%jlr+%w%Rin*%n%}Qj&
+    %*%sjt-&%%nai*%{%nel+%x%pjk-%y)vm~.&u,-Xq)%{+3^p&%|*4aw%%u%yei*&'%ujq+%z%wmo,&(%rqu.&%%pmn,%w%zLh)%%%ulo+&)%]in*%u%{Qm&%-%njt-%|%oag*%x%rei+
+    %{%sjk-&&)rm~.&n+rXs)&%*t^q&%w)zav%%w%yek*&)%qjp+%{%omn,%{%nqt.%u%rmk,%|%tLj'%)%llm+%t%pij*%t(aQv%%(%sjq+%~%neh*%|%ljo+%s%rmo,%z%sqt.%}%pmp,
+    %s&kLp&%)%slr+%}%rim*%u(hEw)%'%uju+%{%ven*%{%vjr+&&%smp,%~%qqw.%w%umq,%x&n@o&%-%rlt+%z%tio*%{(e9u)%'%sjw+%w%weo*&&%sjt+%~%qmt,%r%yq~.&*%pmv,
+    %z%qlx+%+&^4n&%t%qis*%u&h-u)%(%sq~.%y%smu,%z%rlx+%)&a4q&%v%ris*%|%oq~.%&&_-x)%s%smx,%y&e4u&%,%mlz+%p%uiu*%z%t-z)%,%mq~.%t%rmx,%+%m0q(%u%pjz+
+    %'%o4u&%|%V9x%%%%lev*%t%r-w)%%%rm}.%v%vjz-%(%s0r(%v%we{+%*%r4v&%w%_9v%%(%sat*%y%v-v)%*%qj~.%{%qew,%&%p0o(%y%say+%'%q4w&%w%^9v%%)%r^v*%v%we~.
+    %&%v-u)%~%u0r(%,%oay,%p%z4u&%/%q^z+%x%]9t%%&%tXu*%y%w-v)%(%ta|.%w%y0o(%(%v^u-%~%tXw+%)%q4u&%w%uTq*%,%U9t%%s%w-s)%*%r^{.%w%v0q(%&%uXv,%~%sTw+
+    %)%o4v&%u%^9t%%*%pQs*%u%uX~.%&%u-u)%y%vTw,%+%q0n(%x%sQv+%)%p4u&%t%vLp*%.%]9r%%u%tT|.%*%o-r)%r%x0n(%&%wQu-%{%w4t&%*%sLt+%|%sHp*%*%O9q%%m%}-q)
+    %*%xQ{.&)%sLv,%&%r0n(%z%u4t&%)%qHu+%z%e9t%%%%uEq*%~%vLy.%)%s-q)%z%y0l(%(%vHu,%x&&Et+%+%z4q&%~&&@o*%/%b9r%&%%~-t)%+%xHy.%}&)Es-%0%y0m(&%&)@t+
+    %,%}4o&&(&,<p*%*%m9t%&.&-Eu.%'&+-p)&.&30n(%/&*@t+&4&-4t&%'&,<u*&3%r@u+%-%s9u%&/'d-~)%''bE~.%+'[0}(%('X@{+%&'W<~*%&'V4z&%,'O9~%1*'o-~)%+'i^~.
+    %''g0z(%+'a4{&%&'`Q~*%%'`X~,%&'_T~+%)'Z9~%2cBu-~)%-BL0x(%*B84z&%&C/Q~.%+B89~%%'B8H~+%%C/L~,%&BaE~*
+    """
+/// Three characters a foot: hundredths of a second since the one before (2), and how far down.
+priv const FEET: str = """
+    %1~)qz%}Z%^?%^z%^?%]?%^?%^z%]?%Y?%X?%V?%V?%V?%V?%U?%a?%S?%S?%S?%R?%T?%T?%U?%T?%U?%V?%Y?%_?%fz%[?%X?%V?%Uz%U?%T?%U?%Uz%U?%V?%V?%U?%T?%T?%T?
+    %Vz%V?%V?%UZ%Tz%T?%T?%SZ%Tz%U?%U?%U?%TZ%SZ%SZ%TZ%Uz%Uz'0z%Sz&Xz&Yz&)z&Wz&Zz&(z%Rz'/z%Vz',z%T?%TZ%Tz'+z%Tz%T?%TZ%Tz&,z&VZ%Tz%Tz%Tz&)?%Rz%SZ
+    %Uz&,Z&)z&(Z&)z%Uz%Tz%Tz&(z%Rz%Rz%Sz&*z&Vz%Rz%Rz%Tz%Uz%Sz%Tz%Sz%Rz%Rz%Sz%Sz%Sz%Tz%S?%S?%S?%R?%S?%S?%S?%TZ%T?%Uz%Tz%RZ%S?%Sz%Tz%Tz%Tz%Sz%Sz
+    %Rz%Sz%Sz%Tz%Uz%Tz%Sz&(z&W?%S?%S?%R?%RZ&Tz%Sz%SZ%S?%S?%RZ&SZ&(Z&(Z&%Z&'Z',Z%RZ%RZ&(~+az%Z?%W?%U?%Vz%W?%V?%W?%Uz%U?%U?%U?%U?%V?%V?%UZ%Wz%UZ
+    &Zz%VZ&^z%TZ&ZZ&-?%UZ%Vz%UZ%TZ%SZ%Tz%TZ%TZ%TZ%Uz%Sz%Rz%Rz%Sz%Tz%TZ&*z&)z&(z&Zz%Uz&*z&)z&[z%Vz&*z&(z&Yz%Uz&'z&&z&Wz%Tz%S?%Q?%R?%RZ%SZ%S?%R?
+    %RZ%RZ%Q?%Q?%Tz%S?%R?%S?%R?%Q?%Q?%RZ%Sz'*z'%z')z'9~(3%&*~(8%&-~&m%%W~&b%%X~&k%%Z~&k%%]z%^z%]z%]z%]z%[z%[z%[z'Sz%^z%^z%^z%_z'az'ez'sz%i~/(z
+    %^?%Z?%X?%Vz%U?%U?%UZ%Uz%V?%W?%V?%UZ%UZ%TZ%UZ%Vz%W?%V?%VZ%Uz%V?%UZ&/z%X?%XZ&4?%[?%b?%k?%{z%jz'4z%Tz&Zz&]z&)z&Zz&]z&)z%Sz'2z%Vz'.z%T?%UZ%Uz
+    ',z%Tz%U?%TZ%Uz&+z&WZ%Tz%Uz%Tz&)?%Rz%SZ%Uz&,Z&)z&(Z&)z%Uz%Tz'+z%RZ%Sz&*z&Vz%Rz&(z%Uz%Sz%Tz%Sz%Rz%Rz%Rz%Rz%Sz%Tz%Sz%Sz%Rz%Rz%R?%R?%S?%SZ%T?
+    %Tz%Sz%QZ%R?%Rz%Sz%Sz%S?%Sz%Rz%Qz%Rz%Rz%Sz%Sz%Sz&&z%Qz&V?%R?%S?%R?%RZ&Sz%Sz%S?%R?%R?%QZ&QZ&&Z&&Z%~Z&&Z&'Z&%Z%|Z%}Z%|Z&mZ%rz&lz%lz%lz%nz%nz
+    %Hz%Hz%I?%Jz&_z%mz%nz%oz%oz%Iz%Iz%I?%Kz&^z%kz%kz%mz%lz%kz&4z%l?%Iz&Vz%lz%lz%jz%kz%lz&4z%Hz%I?%H?%I?%Hz%I?%H?%H?%Gz%H?%H?%H?%I?%H?%H?%G?%Iz
+    %l?%H?%Hz%l?%G?%Gz%jZ%H?%H?%H?%H?%Gz%kz%kz&Uz&Tz&Tz&Sz%Hz%Gz%Gz%h~/W%
+    """
