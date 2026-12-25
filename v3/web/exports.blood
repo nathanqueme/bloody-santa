@@ -11,6 +11,8 @@ pub extern service Page {
     fn mix(id: u32, gain: f32) = "page_mix";
     /// Strike a key `soon` seconds from now and let go after `hold`.
     fn note(key: u32, hard: f32, soon: f32, hold: f32) = "page_note";
+    /// The same for somebody in the orchestra, or the soloist: `part` and `how` as in `band.blood`.
+    fn bow(part: u32, key: u32, hard: f32, soon: f32, hold: f32, how: u32) = "page_bow";
     fn pcm(id: u32, xs: [f32]) = "page_pcm";
 }
 
@@ -22,11 +24,12 @@ struct World {
     way: santa.V3
     half: f32
     sent: bool
+    song: u32
 }
 
 @export("op_open")
 pub fn open() -> u64 needs { Page } {
-    let w = World { game: opera.Game.new(), batch: santa.Batch.of(opera.SHAPES), at: santa.ZERO, way: santa.UP, half: 0.0, sent: false }
+    let w = World { game: opera.Game.new(), batch: santa.Batch.of(opera.SHAPES), at: santa.ZERO, way: santa.UP, half: 0.0, sent: false, song: 0 }
     for s in 0u32..opera.SHAPES.to_u32() {
         let m = opera.mesh(s)
         Page.mesh(s, m.verts, m.idx)
@@ -45,7 +48,7 @@ pub fn look(h: u64, turn: f32, nod: f32) {
     w.game.turn_head(turn, nod)
     std.hot.box_put<World>(h, move w)
 }
-/// 0: from the beginning, in his seat. 1: skip to the music. 2: closer, or back. 3: start clapping. 4: stop. 10 and on: who plays. 20 and on: a view.
+/// 0: from the beginning, in his seat. 1: skip to the music. 2: closer, or back. 3: start clapping. 4: stop. 10 and on: who plays. 20 and on: a view. 30 and on: a piece.
 @export("op_tell")
 pub fn tell(h: u64, what: u32) {
     let .Some(w) = std.hot.try_box_take<World>(h) else { return }
@@ -58,7 +61,7 @@ pub fn tell(h: u64, what: u32) {
         2 => w.game.closer()
         3 => w.game.clapping = true
         4 => w.game.clapping = false
-        _ => if what < 20 { w.game.swap(what - 10) } else { w.game.sit(what - 20) }
+        _ => if what < 20 { w.game.swap(what - 10) } else if what < 30 { w.game.sit(what - 20) } else { w.game.play_song(what - 30) }
     }
     std.hot.box_put<World>(h, move w)
 }
@@ -69,10 +72,17 @@ pub fn frame(h: u64, dt: f32, aspect: f32) needs { Page } {
     w.game.update(dt)
     for c in w.game.cues { Page.cue(c.id, c.gain, c.rate) }
     w.game.cues.clear()
-    for n in w.game.strikes { Page.note(n.key, n.hard, n.soon, n.hold) }
+    for n in w.game.strikes { if n.part < opera.PARTS { Page.bow(n.part, n.key, n.hard, n.soon, n.hold, n.how) } else { Page.note(n.key, n.hard, n.soon, n.hold) } }
     w.game.strikes.clear()
     for i in 0u64..3 { Page.mix(i.to_u32(), w.game.loops[i]) }
     let way = w.game.look.sub(w.game.eye).unit(santa.UP)
+    if w.song != w.game.song {
+        w.song = w.game.song
+        w.sent = false
+        w.batch.clear()
+        w.game.shades(mut w.batch)
+        send(1, w.batch)
+    }
     if !w.sent || w.game.eye.sub(w.at).len() > 0.10 || way.dot(w.way) < 0.9994 || (w.game.half - w.half).abs() > 0.01 {
         w.sent = true
         w.at = w.game.eye
@@ -92,7 +102,7 @@ pub fn frame(h: u64, dt: f32, aspect: f32) needs { Page } {
     w.game.airs(mut w.batch)
     send(4, w.batch)
     Page.draw(w.game.lens(aspect))
-    Page.hud([w.game.at, opera.LENGTH, w.game.view.to_f32(), w.game.mood.clap, w.game.mood.glare, w.game.mood.house, if w.game.thanked { 1.0f32 } else { 0.0 }, if w.game.film { 1.0 } else { 0.0 }, w.game.who.to_f32()])
+    Page.hud([w.game.at, w.game.long, w.game.view.to_f32(), w.game.mood.clap, w.game.mood.glare, w.game.mood.house, if w.game.thanked { 1.0f32 } else { 0.0 }, if w.game.film { 1.0 } else { 0.0 }, w.game.who.to_f32(), w.game.song.to_f32()])
     std.hot.box_put<World>(h, move w)
 }
 

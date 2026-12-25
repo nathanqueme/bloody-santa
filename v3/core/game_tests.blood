@@ -43,6 +43,7 @@ test "the keyboard has 52 white keys and 36 black ones, in order" {
 
 test "the whole evening: murmur, applause, every note once, ovation, and again" {
     let g = Game.new()
+    g.play_song(APPASSIONATA)
     g.going = true
     g.start()
     run(mut g, 1.0)
@@ -73,6 +74,7 @@ test "the whole evening: murmur, applause, every note once, ovation, and again" 
 
 test "clapping in the middle of the music gets a look" {
     let g = Game.new()
+    g.play_song(APPASSIONATA)
     g.going = true
     g.start()
     g.skip()
@@ -88,12 +90,13 @@ test "clapping in the middle of the music gets a look" {
 
 test "the film never leaves the hall, and stands still for nobody" {
     let g = Game.new()
+    g.play_song(APPASSIONATA)
     g.going = true
     g.start()
     for k in 0u32..190 {
         let t = -24.0 + 2.1 * k.to_f32()
         if t > LENGTH + 29.0 { break }
-        let s = shot(t, g.man.focus(g.tune, t), eyes())
+        let s = shot(t, LENGTH, g.man.focus(g.tune, t), eyes())
         assert s.eye.y > 1.0 && s.eye.y < 10.0
         assert s.eye.x.abs() < RADIUS && s.eye.z < 5.0 && s.eye.z > BEND - RADIUS
         assert s.look.sub(s.eye).len() > 0.4
@@ -116,17 +119,18 @@ test "the film never leaves the hall, and stands still for nobody" {
 }
 
 test "he walks in, sits down, and stays sitting while he plays" {
-    assert turn(-14.0, 0.0).come < 0.01
-    assert turn(-5.9, 0.0).bow > 0.9
-    assert turn(-2.0, 0.0).sat > 0.99
-    assert turn(LENGTH * 0.5, 0.0).sat > 0.99
-    assert turn(LENGTH * 0.5, 0.0).bow < 0.01
-    assert turn(LENGTH + 7.3, 0.0).sat < 0.01
-    assert turn(LENGTH + 30.0, 0.0).come < 0.01
+    assert turn(-14.0, 0.0, LENGTH).come < 0.01
+    assert turn(-5.9, 0.0, LENGTH).bow > 0.9
+    assert turn(-2.0, 0.0, LENGTH).sat > 0.99
+    assert turn(LENGTH * 0.5, 0.0, LENGTH).sat > 0.99
+    assert turn(LENGTH * 0.5, 0.0, LENGTH).bow < 0.01
+    assert turn(LENGTH + 7.3, 0.0, LENGTH).sat < 0.01
+    assert turn(LENGTH + 30.0, 0.0, LENGTH).come < 0.01
 }
 
 test "the player can look all round, from every place, and nothing breaks" {
     let g = Game.new()
+    g.play_song(APPASSIONATA)
     g.going = true
     g.start()
     g.skip()
@@ -146,4 +150,74 @@ test "the player can look all round, from every place, and nothing breaks" {
         }
         g.closer()
     }
+}
+
+test "the violin's notes are all there, in order, and can be reached by a hand" {
+    for which in 0u32..2 {
+        let c = Concert.new(which)
+        assert c.solo.len() > 900
+        assert c.band.len() > 4000
+        let last: f32 = 0.0
+        for n in c.solo {
+            assert n.at >= last
+            last = n.at
+            assert n.string < 4 && n.finger < 5 && n.key < 88
+            let open = [34u32, 41, 48, 55][n.string.to_u64()]
+            assert n.key >= open
+            if n.finger == 0 { assert n.key == open } else { assert n.key > open }
+            assert n.at + n.hold < c.long + 3.0
+        }
+        last = 0.0
+        for n in c.band {
+            assert n.at >= last
+            last = n.at
+            assert n.part > SOLO && n.part < PARTS && n.key < 88
+        }
+    }
+}
+test "the finger that plays is on its string, and the bow is too" {
+    let c = Concert.new(CONCERTO)
+    let on = 0u32
+    for i in 0u64..c.solo.len() / 9 {
+        let n = c.solo[i * 9]
+        if n.finger == 0 || n.hold < 0.12 || n.how & HOW_PLUCK != 0 { continue }
+        // Two strings at once: the picture follows one of them.
+        if i > 0 && n.at - c.solo[i * 9 - 1].at < 0.02 || i * 9 + 1 < c.solo.len() && c.solo[i * 9 + 1].at - n.at < 0.02 { continue }
+        let t = n.at + 0.004
+        for kind in [DEER, SANTA] {
+            let f = c.fiddler(turn(t, 0.0, c.long), kind)
+            let v = f.hold.v
+            let half = (n.key - [34u32, 41, 48, 55][n.string.to_u64()]).to_f32()
+            let want = v.world(string_at(n.string.to_f32(), stop_at(half)))
+            assert f.left.f.world(f.left.tips[n.finger.to_u64()]).sub(want).len() < 0.02
+            assert want.x.abs() < 9.0 && want.y > 0.8 && want.y < 2.6
+        }
+        let w = c.bowing(SOLO, t)
+        assert w.off < 0.001 && w.on > 0.0 && w.on < 1.0
+        on += 1
+    }
+    assert on > 100
+}
+test "a whole evening with the violin, and the rondo by itself" {
+    let g = Game.new()
+    assert g.song == CONCERTO
+    g.going = true
+    g.start()
+    g.play_song(3)
+    assert g.at > RONDO - 3.0 && g.at < RONDO
+    let heard = 0u32
+    for i in 0u32..400 {
+        g.update(0.05)
+        for s in g.strikes { if s.part == SOLO { heard += 1 } }
+        g.strikes.clear()
+        assert g.eye.x.abs() < 14.0 && g.eye.y > 0.2 && g.eye.y < 14.0
+    }
+    assert heard > 40
+    g.play_song(APPASSIONATA)
+    assert g.long == LENGTH
+    g.play_song(ROMANCE)
+    assert g.long != LENGTH
+    g.seek(g.long + 5.0)
+    g.update(0.05)
+    assert g.mood.clap > 0.1
 }

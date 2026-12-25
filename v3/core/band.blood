@@ -1,0 +1,249 @@
+/// Beethoven for violin and orchestra: every note of everybody, and how each bow goes.
+/// `v3/score/violin.py` turns the printed scores into the numbers in `concert.blood`.
+namespace opera
+
+/// Who plays a note.
+pub const SOLO: u32 = 0
+pub const VIOLINS: u32 = 1
+pub const SECONDS: u32 = 2
+pub const VIOLAS: u32 = 3
+pub const CELLOS: u32 = 4
+pub const BASSES: u32 = 5
+pub const FLUTE: u32 = 6
+pub const OBOE: u32 = 7
+pub const CLARINET: u32 = 8
+pub const BASSOON: u32 = 9
+pub const HORN: u32 = 10
+pub const TRUMPET: u32 = 11
+pub const TIMPANI: u32 = 12
+pub const PARTS: u32 = 13
+/// How it is played: on the bow of the note before, plucked, too quick for vibrato, long enough to swell, with an up bow.
+pub const HOW_SLUR: u32 = 1
+pub const HOW_PLUCK: u32 = 2
+pub const HOW_QUICK: u32 = 4
+pub const HOW_LONG: u32 = 8
+pub const HOW_UP: u32 = 16
+
+/// What is played tonight.
+pub const CONCERTO: u32 = 0
+pub const ROMANCE: u32 = 1
+pub const APPASSIONATA: u32 = 2
+
+@derive(Copy)
+pub struct Tone {
+    pub at: f32
+    pub hold: f32
+    /// 0 to 87, as on a piano.
+    pub key: u32
+    pub hard: f32
+    pub part: u32
+    pub how: u32
+    /// The soloist's only: 0 to 3 for G, D, A and E; 0 open or 1 to 4; and how many half steps up the neck the first finger is.
+    pub string: u32
+    pub finger: u32
+    pub place: f32
+}
+/// One bow, however many notes are on it.
+@derive(Copy)
+pub struct Stroke {
+    pub at: f32
+    pub end: f32
+    /// Where the string touches the bow: 0 by the hand, 1 at the tip.
+    from: f32
+    to: f32
+    pub hard: f32
+    pluck: bool
+}
+/// A beat, and which of its bar it is; 0 is the first.
+@derive(Copy)
+struct Beat {
+    at: f32
+    of: u32
+}
+pub struct Concert {
+    pub long: f32
+    pub solo: Vec<Tone>
+    pub band: Vec<Tone>
+    /// For every part, its bows; for the winds, its breaths.
+    pub strokes: Vec<Vec<Stroke>>
+    beats: Vec<Beat>
+    /// Eight a second: how loud it is.
+    swell: Vec<f32>
+}
+priv fn Reader.three(mut r: Reader, from: [u8]) -> u32 {
+    let a = r.pair(from)
+    a * 89 + r.digit(from)
+}
+priv fn tones(text: str, count: u64, alone: bool) -> Vec<Tone> {
+    let from = std.bytes.of_str(text)
+    let r = Reader { at: 0 }
+    let out: Vec<Tone> = Vec.with_capacity(count)
+    let now = 0u32
+    for _ in 0u64..count {
+        now += r.three(from)
+        let hold = r.pair(from).to_f32() / 500.0
+        let key = r.digit(from)
+        let hard = r.digit(from).to_f32() / 88.0
+        let t = Tone { at: now.to_f32() / 1000.0, hold, key, hard, part: SOLO, how: 0, string: 0, finger: 0, place: 1.0 }
+        let who = r.digit(from)
+        if alone {
+            t.how = who
+            let on = r.digit(from)
+            t.string = on / 5
+            t.finger = on % 5
+            t.place = r.digit(from).to_f32()
+        } else {
+            t.part = who / 4
+            t.how = who % 4
+            if hold < 0.17 { t.how += HOW_QUICK }
+            if hold > 1.2 { t.how += HOW_LONG }
+        }
+        out.push(t)
+    }
+    move out
+}
+pub fn Concert.new(which: u32) -> Concert {
+    let one = which == CONCERTO
+    let solo = if one { tones(CONCERTO_SOLO_NOTES, CONCERTO_SOLO, true) } else { tones(ROMANCE_SOLO_NOTES, ROMANCE_SOLO, true) }
+    let band = if one { tones(CONCERTO_BAND_NOTES, CONCERTO_BAND, false) } else { tones(ROMANCE_BAND_NOTES, ROMANCE_BAND, false) }
+    let c = Concert { long: if one { CONCERTO_LONG } else { ROMANCE_LONG }, solo, band, strokes: [], beats: [], swell: [] }
+    for p in 0..PARTS {
+        let s = c.bows(p)
+        c.strokes.push(s)
+    }
+    let from = std.bytes.of_str(if one { CONCERTO_BEAT_TIMES } else { ROMANCE_BEAT_TIMES })
+    let r = Reader { at: 0 }
+    let now = 0u32
+    for _ in 0u64..(if one { CONCERTO_BEATS } else { ROMANCE_BEATS }) {
+        now += r.pair(from)
+        while from[r.at] <= ' ' { r.at += 1 }
+        c.beats.push(Beat { at: now.to_f32() / 100.0, of: from[r.at].to_u32() - 48 })
+        r.at += 1
+    }
+    let i: u64 = 0
+    let j: u64 = 0
+    let level: f32 = 0.0
+    for k in 0u32..((c.long + 4.0) * 8.0).to_u32() {
+        let upto = (k + 1).to_f32() / 8.0
+        let top: f32 = 0.0
+        while i < c.solo.len() && c.solo[i].at < upto {
+            top = std.f32.max(top, c.solo[i].hard * 0.7)
+            i += 1
+        }
+        while j < c.band.len() && c.band[j].at < upto {
+            top = std.f32.max(top, c.band[j].hard)
+            j += 1
+        }
+        level += (top - level) * (if top > level { 0.6f32 } else { 0.05 })
+        c.swell.push(level)
+    }
+    move c
+}
+/// Puts the notes of a part on bows, down and up by turns; quick ones stay near the middle, long ones take all of it.
+priv fn Concert.bows(c: Concert, part: u32) -> Vec<Stroke> {
+    let out: Vec<Stroke> = []
+    let where_: f32 = 0.25
+    let up = true
+    for n in if part == SOLO { c.solo } else { c.band } {
+        if n.part != part { continue }
+        let end = n.at + n.hold
+        let k = out.len()
+        if k > 0 && (n.how & HOW_SLUR != 0 || n.at - out[k - 1].at < 0.03) {
+            out[k - 1].end = std.f32.max(out[k - 1].end, end)
+            continue
+        }
+        up = if part == SOLO { n.how & HOW_UP != 0 } else { !up }
+        out.push(Stroke { at: n.at, end, from: 0.0, to: if up { 0.0 } else { 1.0 }, hard: n.hard, pluck: n.how & HOW_PLUCK != 0 })
+    }
+    for i in 0..out.len() {
+        let s = out[i]
+        if i > 0 && s.at - out[i - 1].end > 0.5 { where_ = if s.to > 0.5 { 0.14 } else { 0.80 } }
+        let far = std.f32.min(0.80, 0.05 + (0.20 + 0.22 * s.hard) * (s.end - s.at))
+        out[i].from = where_
+        // Back towards the middle, so as not to run out of bow.
+        where_ = std.f32.clamp(where_ + (if s.to > 0.5 { far } else { -far }) + (0.45 - where_) * 0.10, 0.06, 0.94)
+        out[i].to = where_
+    }
+    move out
+}
+priv fn before(v: Vec<Stroke>, t: f32) -> u64 {
+    let a: u64 = 0
+    let b = v.len()
+    while a < b {
+        let m = (a + b) / 2
+        if v[m].at <= t { a = m + 1 } else { b = m }
+    }
+    a
+}
+/// The first note at or after a moment.
+pub fn next_tone(v: Vec<Tone>, t: f32) -> u64 {
+    let a: u64 = 0
+    let b = v.len()
+    while a < b {
+        let m = (a + b) / 2
+        if v[m].at < t { a = m + 1 } else { b = m }
+    }
+    a
+}
+/// What a bow, or a breath, is doing just now.
+@derive(Copy)
+pub struct Bowing {
+    /// Where on the bow, 0 by the hand to 1 at the tip.
+    pub on: f32
+    /// Metres off the string.
+    pub off: f32
+    /// 1 while it sounds.
+    pub live: f32
+    pub hard: f32
+    /// 1 in a long rest: the instrument may come down.
+    pub rest: f32
+    pub pluck: bool
+}
+pub fn Concert.bowing(c: Concert, part: u32, t: f32) -> Bowing {
+    let v = c.strokes[part.to_u64()]
+    let n = v.len()
+    let i = before(v, t)
+    let b = Bowing { on: 0.3, off: 0.05, live: 0.0, hard: 0.0, rest: 1.0, pluck: false }
+    if n == 0 { return b }
+    let from: f32 = -99.0
+    let next = c.long + 99.0
+    if i > 0 {
+        let s = v[i - 1]
+        let u = santa.clamp01((t - s.at) / std.f32.max(0.03, s.end - s.at))
+        b.on = s.from + (s.to - s.from) * u
+        b.hard = s.hard
+        b.pluck = s.pluck
+        b.live = 1.0 - smooth(s.end, s.end + 0.12, t)
+        if t <= s.end { b.off = 0.0; b.rest = 0.0; return b }
+        from = s.end
+    }
+    if i < n {
+        next = v[i].at
+        let k = smooth(from + 0.1, next - 0.05, t)
+        if from < -90.0 { k = 1.0 }
+        b.on = b.on + (v[i].from - b.on) * k
+        if next - t < 0.5 { b.pluck = v[i].pluck }
+    }
+    let gap = next - from
+    b.off = std.f32.min(0.05, 0.10 * gap) * smooth(from, from + 0.35 * gap, t) * (1.0 - smooth(next - 0.35 * std.f32.min(gap, 1.0), next, t))
+    b.rest = if gap > 5.0 { smooth(from + 0.5, from + 1.9, t) * (1.0 - smooth(next - 2.4, next - 0.9, t)) } else { 0.0 }
+    b
+}
+/// How loud it is around a moment, 0 to 1.
+pub fn Concert.loud(c: Concert, at: f32) -> f32 {
+    let x = std.f32.max(0.0, at * 8.0)
+    let i = x.to_u64()
+    if i + 1 >= c.swell.len() { return 0.0 }
+    c.swell[i] + (c.swell[i + 1] - c.swell[i]) * (x - i.to_f32())
+}
+/// Which beat of the bar it is, 0 the first, and how much of it is over.
+pub fn Concert.beat(c: Concert, t: f32) -> (u32, f32) {
+    let a: u64 = 0
+    let b = c.beats.len()
+    while a < b {
+        let m = (a + b) / 2
+        if c.beats[m].at <= t { a = m + 1 } else { b = m }
+    }
+    if a == 0 || a >= c.beats.len() { return (3, 0.5) }
+    (c.beats[a - 1].of, (t - c.beats[a - 1].at) / std.f32.max(0.05, c.beats[a].at - c.beats[a - 1].at))
+}

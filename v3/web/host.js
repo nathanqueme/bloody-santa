@@ -42,27 +42,33 @@ for (const k of ["touchend", "pointerup", "click", "keydown"]) addEventListener(
 document.addEventListener("visibilitychange", () => { if (sound.ac) (document.hidden ? sound.ac.suspend() : sound.ac.resume()).catch(() => {}); });
 
 // ---- the page --------------------------------------------------------------
-const VIEWS = ["Behind Santa", "Film", "Opera glasses", "On the keys"], CAST = ["Reindeer", "Elf", "Kid", "Yeti", "Santa"];
-let chosen = 0, last = [], shown = "", gone = 0, told = 0, view = 0;
+const VIEWS = ["Behind Santa", "Film", "Opera glasses", "On the fingers"], SONGS = ["Violin Concerto", "Violin Romance no. 2", "Appassionata", "Concerto: the Rondo"], CAST = ["Reindeer", "Elf", "Kid", "Yeti", "Santa"];
+let chosen = 0, song = 0, last = [], shown = "", gone = 0, told = 0, view = 0;
 function say(text, small, ms = 4200) { const t = $("toast"); t.textContent = text; t.dataset.small = small; t.classList.add("on"); clearTimeout(gone); gone = setTimeout(() => t.classList.remove("on"), ms); }
 const time = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 function hud(x) {
-  const [at, long, v, , glare, , , film, who] = last = [...x];
+  const [at, long, v, , glare, , , film, who, piece] = last = [...x];
   if (playing) document.body.classList.toggle("film", film > 0.5);
   if (who !== chosen) pick(who, true);
+  if (piece !== song) mark(piece);
   if (!playing) return;
   const key = [Math.floor(at), v, glare > 0.5, film].join(); if (key === shown) return; shown = key; view = v;
   $("bar").style.transform = `scaleX(${Math.max(0, Math.min(1, at / long))})`; $("time").textContent = at < 0 ? "" : time(Math.min(at, long));
   const now = film ? 1 : v; document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", +b.dataset.view === now)); $("skip").classList.toggle("on", at < -4); document.body.classList.toggle("music", at > -2 && at < long);
   if (glare > 0.5 && !(told & 1)) { told |= 1; say("Shhh!", "Clap at the very end", 2600); }
-  if (at > 0.5 && at < 6 && !(told & 2)) { told |= 2; say("Beethoven, Appassionata", `Sonata no. 23, the finale. At the piano: ${CAST[chosen].toLowerCase() === "santa" ? "you" : "the " + CAST[chosen].toLowerCase()}`, 5200); }
+  if (at > 0.5 && at < 6 && !(told & 2)) { told |= 2; const by = chosen === 4 ? "you" : "the " + CAST[chosen].toLowerCase(); say(...[["Beethoven, Violin Concerto", `Opus 61, second movement: Larghetto. Violin: ${by}`], ["Beethoven, Romance no. 2", `In F major, opus 50. Violin: ${by}`], ["Beethoven, Appassionata", `Sonata no. 23, the finale. At the piano: ${by}`]][song], 5200); }
   if (at > 14 && at < 20 && v === 0 && !(told & 4)) { told |= 4; say("Look closer", touch ? "Tap Change view" : "Press C or click Change view", 4600); }
+  if (song === 0 && at > RONDO + 1 && at < RONDO + 7 && !(told & 16)) { told |= 16; say("Rondo", "Opus 61, the last movement, without a pause", 4600); }
   if (at > long + 1.5 && !(told & 8)) { told |= 8; say("Bravo!", touch ? "Hold Clap" : "Hold space to clap", 4600); }
 }
 // Who plays: the same row of buttons on the title and in the hall.
 function pick(who, told_) { chosen = who; if (!told_) X.op_tell(H, 10 + who); document.querySelectorAll("[data-who]").forEach((b) => b.classList.toggle("on", +b.dataset.who === who)); }
-for (const box of document.querySelectorAll(".who")) CAST.forEach((name, i) => { const b = document.createElement("button"); b.dataset.who = i; b.textContent = name; b.onclick = () => { if (!H) return; pick(i); b.blur(); document.body.classList.remove("menu"); if (playing) say(name, i === 4 ? "You play, and a reindeer keeps your seat" : "takes over the piano", 2600); }; box.append(b); });
+for (const box of document.querySelectorAll(".who")) CAST.forEach((name, i) => { const b = document.createElement("button"); b.dataset.who = i; b.textContent = name; b.onclick = () => { if (!H) return; pick(i); b.blur(); document.body.classList.remove("menu"); if (playing) say(name, i === 4 ? "You play, and a reindeer keeps your seat" : song === 2 ? "takes over the piano" : "takes the violin", 2600); }; box.append(b); });
 pick(0, true);
+// What is played. The rondo by itself is for those who have taken their seat.
+const mark = (k) => { song = k; document.querySelectorAll("[data-song]").forEach((b) => b.classList.toggle("on", +b.dataset.song === k)); };
+for (const box of document.querySelectorAll(".songs")) for (const i of box.id ? [0, 3, 1, 2] : [0, 1, 2]) { const b = document.createElement("button"); b.dataset.song = i; b.textContent = SONGS[i]; b.onclick = () => { if (!H) return; sound.stop(); told = 0; X.op_tell(H, 30 + i); b.blur(); document.body.classList.remove("menu"); }; box.append(b); }
+mark(0);
 VIEWS.forEach((name, i) => { const b = document.createElement("button"); b.dataset.view = i; b.textContent = name; b.onclick = () => { X.op_tell(H, 20 + i); b.blur(); document.body.classList.remove("menu"); }; $("views").append(b); });
 const menu = () => { document.body.classList.toggle("menu"); };
 const touch = matchMedia("(pointer: coarse)").matches;
@@ -70,6 +76,7 @@ const env = {
   ...drawing, page_draw: (p, n) => draw(f32(p, n)), page_hud: (p, n) => hud(f32(p, n)),
   page_cue: (id, gain, rate) => sound.cue(id, gain, rate), page_mix: (id, gain) => sound.mix(id, gain),
   page_note: (key, hard, soon, hold) => { if (sound.ac) sound.note(key, hard, sound.ac.currentTime + 0.03 + soon, hold); },
+  page_bow: (part, key, hard, soon, hold, how) => { if (sound.ac) sound.bow(part, key, hard, sound.ac.currentTime + 0.03 + soon, hold, how); },
   page_pcm: (id, p, n) => sound.tape(id, f32(p, n).slice()),
 };
 

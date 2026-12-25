@@ -12,7 +12,8 @@ page("web", "build/santa.wasm", glsl("web/glsl"), "dist/index.html", VOICES={p.s
 # The valley borrows what is not its own: shadows, bloom, film.
 page("v2/web", "build/valley.wasm", glsl("web/glsl", "v2/web/glsl"), "dist/v2/index.html")
 sounds = int(re.search(r"pub const SOUNDS: u32 = (\d+)", pathlib.Path("v3/core/sound.blood").read_text())[1])
-page("v3/web", "build/opera.wasm", glsl("web/glsl", "v3/web/glsl"), "dist/v3/index.html", SOUNDS=sounds)
+rondo = float(re.search(r"pub const RONDO: f32 = ([\d.]+)", pathlib.Path("v3/core/concert.blood").read_text())[1])
+page("v3/web", "build/opera.wasm", glsl("web/glsl", "v3/web/glsl"), "dist/v3/index.html", SOUNDS=sounds, RONDO=rondo)
 shutil.copy("web/card.jpg", "dist/card.jpg")
 for v in ("v2", "v3"): shutil.copy(f"{v}/web/card.jpg", f"dist/{v}/card.jpg")
 # Vercel gives the analytics script its address while it builds, so the pages are finished there.

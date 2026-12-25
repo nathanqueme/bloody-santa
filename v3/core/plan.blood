@@ -15,7 +15,9 @@ pub const PARAPET: u32 = 20
 pub const TIER: u32 = 21
 pub const HALL_5: u32 = 22
 pub const HALL_6: u32 = 23
-pub const SHAPES: u64 = 24
+/// The body of a violin: `players.blood` makes it.
+pub const FIDDLE: u32 = 24
+pub const SHAPES: u64 = 25
 
 // Surfaces, besides those of the first game.
 /// Cloth with a pile, bright at its edges: seats, rails.
@@ -50,6 +52,8 @@ pub const M_TIMBER: f32 = 46.0
 pub const M_SLATS: f32 = 47.0
 /// Brushed pale metal: organ pipes, rails.
 pub const M_STEEL: f32 = 48.0
+/// Red-gold varnish on flamed maple: violins.
+pub const M_VARNISH: f32 = 49.0
 
 pub const HONEY: santa.V3 = santa.V3 { x: 0.78, y: 0.42, z: 0.17 }
 pub const BIRCH: santa.V3 = santa.V3 { x: 0.92, y: 0.70, z: 0.44 }
@@ -97,11 +101,13 @@ pub struct Mood {
     pub music: f32 = 0.0
     /// 1: the people near you turn round, because you clapped in the wrong place.
     pub glare: f32 = 0.0
+    /// Where everybody looks.
+    pub star: santa.V3 = santa.V3 { x: 1.9, y: 1.5, z: 2.5 }
 }
 /// What the pianist is doing.
 @derive(Copy)
 pub struct Turn {
-    /// Seconds into the music; below 0 before it, beyond `LENGTH` after it.
+    /// Seconds into the music; below 0 before it, beyond the length of the piece after it.
     pub at: f32 = 0.0
     /// 0 in the wings, 1 beside the bench. He walks between.
     pub come: f32 = 1.0
