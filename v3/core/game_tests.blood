@@ -136,6 +136,7 @@ test "the player can look all round, from every place, and nothing breaks" {
     g.skip()
     let b = santa.Batch.of(SHAPES)
     for v in 0u32..VIEWS {
+        g.sit(v)
         g.swap(v + 1)
         for k in 0u32..12 {
             g.turn_head(0.5, if k % 2 == 0 { 0.6 } else { -0.8 })
@@ -226,7 +227,7 @@ test "the evening goes on by itself: piano, concerto, romance, piano, and a rein
     g.going = true
     g.start()
     for want in [APPASSIONATA, CONCERTO, ROMANCE, APPASSIONATA] {
-        assert g.song == want && g.who == DEER
+        assert g.song == want && g.who == DEER && g.view == FILM
         assert g.at < -15.0
         run(mut g, 1.0)
         // The first notes come by themselves, from the first on.

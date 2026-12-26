@@ -28,7 +28,7 @@ There is an orchestra too. With a soloist it plays the slow movement and the Ron
 
 The Menu button (or Esc) has every view, who plays, and starting again. The pianist may be the reindeer, an elf, a child, the yeti, or Santa himself, while a reindeer keeps his seat. The keys 1 to 5 do it at once, even in the middle of a bar.
 
-Drag or use the arrows to look around. C (or the wheel) goes from behind Santa to a film of the concert, to the opera glasses, to right over the keys. Holding space claps and Enter skips to the music. The beginning and the end are filmed too, until you take hold of the picture. On a phone, buttons do the same. R and M are as above.
+Drag or use the arrows to look around. It opens as a film of the concert; C goes on to the opera glasses, to right over the keys, and to behind Santa. Holding space claps and Enter skips to the music. Take hold of the picture and the film gives way to your own seat. On a phone, buttons do the same. R and M are as above.
 
 The notes come from the edition Stelios Samelis typeset for the [Mutopia Project](https://www.mutopiaproject.org) (Mutopia-2007/03/12-937, CC0). `v3/score/make.py` turns it into `v3/core/score.blood`, with the fingering. No recording is used: the piano is synthesised.
 
