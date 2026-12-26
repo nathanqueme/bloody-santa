@@ -1,7 +1,7 @@
 // The house and the piano. Strings are struck at exact times; everything ends in one hall and one limiter.
 const PIANO = 14, STRUCK = [48, 36, 60, 24, 72, 12, 84, 0, 42, 54, 30, 66, 18, 78, 6, 45, 51, 39, 57, 33, 63, 27, 69, 21, 75, 15, 81, 9, 87, 3];
 // The orchestra, in the order in which strings.blood makes it: first the wood, then what sets it going.
-const BODY = 44, BITE = 49, DRUM = 83, BRUSH = 111, LINE = 113, DESK = 24000, LINES = matchMedia("(pointer: coarse)").matches ? 32 : 44;
+const BODY = 44, BITE = 49, DRUM = 83, DESK = 24000, LINES = matchMedia("(pointer: coarse)").matches ? 32 : 44;
 const FAMILY = {
   solo: [50, [60, 48, 72, 40, 56, 64, 80, 36, 44, 52, 68, 76, 84]],
   desks: [63, [43, 19, 55, 31, 67, 7, 37, 49, 25, 61, 13, 73, 79]],
@@ -198,7 +198,6 @@ const sound = {
   bow(part, key, hard, when, hold, how) {
     const { ac, lines } = this, p = PARTS[part];
     // Wire brushes on the drum are noise, and that is all.
-    if (ac && part === 12 && how & 64) { if (this.tapes[BRUSH + key]) this.once(this.tapes[BRUSH + key], Math.max(when, ac.currentTime + 0.003), hard * 0.45, 0.97 + 0.06 * Math.random(), this.chairs[part].to); return; }
     if (!ac || !p || !(hard > 0) || !(key >= 0 && key < 88) || !(hold > 0)) return;
     key = Math.round(key); hard = Math.min(hard, 1); how |= 0;
     const plucked = (how & 2) > 0 && p.wood >= 0, struck = plucked || p.tapes === "drum", tape = this.tapeFor(plucked ? "pluck" : p.tapes, key);
@@ -266,25 +265,6 @@ const sound = {
     v.off = off; v.fall = fall; v.ends = till + fall * 8;
     v.out.gain.setTargetAtTime(0, till, fall);
     v.src.stop(v.ends); v.shaker?.stop(v.ends);
-  },
-
-  // A line of the song, through an old microphone: no depth, a little edge, and the hall behind it.
-  sing(line, hard, when) {
-    const { ac } = this, b = this.tapes[LINE + line], cues = this.cues ??= new Set();
-    if (!ac || !b) return;
-    if (!this.mike) {
-      const low = ac.createBiquadFilter(), edge = ac.createBiquadFilter(), top = ac.createBiquadFilter(), wet = ac.createGain();
-      low.type = "highpass"; low.frequency.value = 170; low.Q.value = 0.6;
-      edge.type = "peaking"; edge.frequency.value = 2900; edge.gain.value = 4; edge.Q.value = 0.8;
-      top.type = "lowpass"; top.frequency.value = 9500;
-      wet.gain.value = 0.16;
-      low.connect(edge); edge.connect(top); top.connect(this.desk); top.connect(wet); wet.connect(this.wet);
-      this.mike = low;
-    }
-    const s = ac.createBufferSource(), g = ac.createGain(), v = { s, g };
-    s.buffer = b; g.gain.value = hard * 0.62; s.connect(g); g.connect(this.mike); s.start(Math.max(when, ac.currentTime));
-    cues.add(v);
-    s.onended = () => { cues.delete(v); g.disconnect(); s.disconnect(); };
   },
 
   // A string, or a column of air, set going in line `v`; whatever sounded there gives way over `over` seconds.

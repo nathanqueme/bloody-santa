@@ -3,7 +3,9 @@ namespace opera
 
 /// Seconds before the first note when the page opens, and how long the applause goes on after the last.
 pub const EARLY: f32 = 24.0
-pub const AFTER: f32 = 34.0
+pub const AFTER: f32 = 32.0
+/// The next piece begins its evening a little later than the first: everybody is there already.
+pub const BETWEEN: f32 = 18.5
 /// What is left of the house lights during the music.
 pub const DIM: f32 = 0.36
 
@@ -43,8 +45,6 @@ pub struct Game {
     pub desks: Vec<Item>
     /// The violinist, as he stands just now.
     pub fiddler: Fiddler
-    /// And the singer.
-    pub singer: Singer
     /// Where the evening is: 0 is the first note.
     pub at: f32
     pub clock: f32
@@ -84,11 +84,10 @@ pub struct Game {
 
 pub fn Game.new() -> Game {
     let me = eyes()
-    let concerts: Vec<Concert> = [Concert.new(CONCERTO), Concert.new(ROMANCE), Concert.chanson()]
+    let concerts: Vec<Concert> = [Concert.new(CONCERTO), Concert.new(ROMANCE)]
     let fiddler = concerts[0].fiddler(turn(70.0, 0.0, 900.0), DEER)
-    let singer = concerts[2].singer(turn(70.0, 0.0, 900.0), ELF)
     Game {
-        tune: Tune.new(), hall: Hall.new(), grand: piano(), man: Pianist.new(), song: CONCERTO, long: concerts[0].long, concerts, desks: orchestra(), fiddler, singer, at: 70.0, clock: 0.0, going: false, mood: Mood {}, view: FROM_SEAT, yaw: 0.0, nod: 0.0
+        tune: Tune.new(), hall: Hall.new(), grand: piano(), man: Pianist.new(), song: EVENING[0], long: LENGTH, concerts, desks: orchestra(), fiddler, at: 70.0, clock: 0.0, going: false, mood: Mood {}, view: FROM_SEAT, yaw: 0.0, nod: 0.0
         eye: me, look: me.add(santa.v3(0.0, 0.0, 1.0)), half: 0.55, fixed: false, show: true, film: false, cut: 0, who: DEER, swapped: -9.0, clapping: false, hands: 0.0, cues: [], strikes: [], loops: [0.0; 3], next: 0, next_band: 0, beat: 0.0, cough: 9.0, sorry: 0.0, thanked: false
     }
 }
@@ -107,17 +106,22 @@ pub fn Game.start(mut g: Game) {
     g.show = true
     g.cut = 0
 }
-/// Where in `concerts` the piece is.
-pub fn Game.sheet(g: Game) -> u64 { if g.song == CHANSON { 2 } else { g.song.to_u64() } }
-/// Whoever stands in front of the orchestra: the face.
-pub fn Game.star(g: Game) -> santa.V3 { if g.song == CHANSON { g.singer.face() } else { g.fiddler.face() } }
+/// The next piece, when the applause is over. The view stays as the player left it.
+pub fn Game.carry_on(mut g: Game) {
+    let i: u64 = 0
+    while i < EVENING.len() && EVENING[i] != g.song { i += 1 }
+    g.song = EVENING[(i + 1) % EVENING.len()]
+    g.long = g.length()
+    g.thanked = false
+    g.cut = 0
+    g.seek(-BETWEEN)
+}
+pub fn Game.length(g: Game) -> f32 { if g.song == APPASSIONATA { LENGTH } else { g.concerts[g.song.to_u64()].long } }
 /// Another piece. In the middle of an evening its player is already there; the rondo of the concerto may be asked for by itself, as 3.
 pub fn Game.play_song(mut g: Game, song: u32) {
-    if song > CHANSON { return }
-    // Songs are an elf's first of all; anybody else may have a go.
-    if song == CHANSON && g.song != CHANSON { g.who = ELF }
+    if song > 3 { return }
     g.song = if song == 3 { CONCERTO } else { song }
-    g.long = if g.song == APPASSIONATA { LENGTH } else { g.concerts[g.sheet()].long }
+    g.long = g.length()
     g.thanked = false
     g.cut = 0
     if !g.going { g.seek(70.0); return }
@@ -134,8 +138,8 @@ pub fn Game.swap(mut g: Game, who: u32) {
 }
 pub fn Game.seek(mut g: Game, at: f32) {
     g.at = at
-    g.next = if g.song == APPASSIONATA { g.tune.first(at) } else { next_tone(g.concerts[g.sheet()].solo, at) }
-    g.next_band = if g.song == APPASSIONATA { 0 } else { next_tone(g.concerts[g.sheet()].band, at) }
+    g.next = if g.song == APPASSIONATA { g.tune.first(at) } else { next_tone(g.concerts[g.song.to_u64()].solo, at) }
+    g.next_band = if g.song == APPASSIONATA { 0 } else { next_tone(g.concerts[g.song.to_u64()].band, at) }
     g.strikes.clear()
 }
 /// Straight to the music.
@@ -183,7 +187,7 @@ pub fn Game.update(mut g: Game, dt: f32) {
     g.clock += dt
     g.at += dt
     if !g.going && g.at > g.long - 12.0 { g.seek(70.0) }
-    if g.at > g.long + AFTER { g.start() }
+    if g.at > g.long + AFTER { g.carry_on() }
     let at = g.at
     let end = g.long
     let m = g.mood
@@ -205,8 +209,7 @@ pub fn Game.update(mut g: Game, dt: f32) {
     m.glare = glare
     m.star = if g.song == APPASSIONATA { santa.v3(1.9, 1.5, 2.5) } else { solo_spot().p.add(santa.v3(0.0, 1.05, 0.0)) }
     g.mood = m
-    if g.song == CHANSON { g.singer = g.concerts[2].singer(turn(at, g.clock, end), g.who) }
-    else if g.song != APPASSIONATA { g.fiddler = g.concerts[g.sheet()].fiddler(turn(at, g.clock, end), g.who) }
+    if g.song != APPASSIONATA { g.fiddler = g.concerts[g.song.to_u64()].fiddler(turn(at, g.clock, end), g.who) }
     g.hands += ((if g.clapping { 1.0f32 } else { 0.0 }) - g.hands) * santa.ease(9.0, dt)
     if g.clapping {
         g.beat += dt * 4.4
@@ -238,11 +241,11 @@ priv fn Game.noises(mut g: Game, at: f32, dt: f32) {
     for i in 0u64..3 { g.loops[i] += (goal[i] - g.loops[i]) * santa.ease(5.0, dt) }
 }
 /// How loud the music is about a moment.
-pub fn Game.loud(g: Game, at: f32) -> f32 { if g.song == APPASSIONATA { g.tune.loud(at) } else { g.concerts[g.sheet()].loud(at) } }
+pub fn Game.loud(g: Game, at: f32) -> f32 { if g.song == APPASSIONATA { g.tune.loud(at) } else { g.concerts[g.song.to_u64()].loud(at) } }
 /// Hands over the notes that start within a quarter of a second, so that sound never waits for a picture.
 priv fn Game.play(mut g: Game) {
     if g.song != APPASSIONATA {
-        let c = g.sheet()
+        let c = g.song.to_u64()
         while g.next < g.concerts[c].solo.len() && g.concerts[c].solo[g.next].at < g.at + 0.25 {
             let n = g.concerts[c].solo[g.next]
             g.next += 1
@@ -263,7 +266,7 @@ priv fn Game.play(mut g: Game) {
 }
 
 /// 1 when the orchestra plays by itself.
-priv fn Game.alone(g: Game) -> f32 { g.concerts[g.sheet()].bowing(SOLO, g.at).rest }
+priv fn Game.alone(g: Game) -> f32 { g.concerts[g.song.to_u64()].bowing(SOLO, g.at).rest }
 
 /// Which way somebody at `p` turns his head to see `to`: yaw, nod.
 priv fn aim(p: santa.V3, to: santa.V3) -> (f32, f32) {
@@ -284,11 +287,10 @@ priv fn Game.camera(mut g: Game, dt: f32) {
     let me = eyes().add(santa.v3(0.0, 0.06 + 0.30 * g.mood.stand, 0.0))
     let violin = g.song != APPASSIONATA
     let neck = g.fiddler.neck()
-    let sung_ = g.song == CHANSON
     let there = if violin { neck.p } else { g.man.focus(g.tune, g.at) }
     g.film = g.view == FILM || g.show && filmed(g.at, g.long)
     if g.film {
-        let s = if sung_ { shot_of_singer(g.at, g.long, g.singer.face(), me) } else if violin { shot_of_violin(g.at, g.long, neck, g.fiddler.face(), me, g.alone() > 0.5) } else { shot(g.at, g.long, there, me) }
+        let s = if violin { shot_of_violin(g.at, g.long, neck, g.fiddler.face(), me, g.alone() > 0.5) } else { shot(g.at, g.long, there, me) }
         let new = g.cut != s.id + 1
         // Between two cuts it glides, however the hands jump.
         let k = if new { 1.0 } else { santa.ease(3.0, dt) }
@@ -307,13 +309,6 @@ priv fn Game.camera(mut g: Game, dt: f32) {
         from = me.add(santa.v3(0.5, 0.35, 0.8))
         to = if violin { solo_spot().p.add(santa.v3(-0.05, 0.86, 0.0)) } else { santa.v3(1.75, 1.32, 2.5) }
         half = if violin { 0.185 } else { 0.165 }
-    } else if g.view == KEYS && sung_ {
-        // Before the singer, a step to the side of the microphone.
-        let f = solo_spot()
-        let face = g.singer.face()
-        from = santa.v3(f.p.x, face.y + 0.10, f.p.z).add(f.x.scale(0.62)).add(f.z.scale(1.45))
-        to = santa.v3(santa.mixf(f.p.x, face.x, 0.5), face.y - 0.16, f.p.z)
-        half = 0.36
     } else if g.view == KEYS && violin {
         // Beyond the scroll and above it, in a place that does not swing with him.
         let f = solo_spot()

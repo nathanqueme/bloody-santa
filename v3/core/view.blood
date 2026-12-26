@@ -35,8 +35,8 @@ pub fn Game.shades(g: Game, mut b: santa.Batch) {
 pub fn Game.actors(g: Game, mut b: santa.Batch) {
     if g.song != APPASSIONATA {
         let t = turn(g.at, g.clock, g.long)
-        g.concerts[g.sheet()].orchestra(mut b, t, g.mood, g.eye, g.look.sub(g.eye).unit(santa.UP), g.half, g.who)
-        if t.come > 0.001 { if g.song == CHANSON { g.singer.draw(mut b) } else { g.fiddler.draw(mut b) } }
+        g.concerts[g.song.to_u64()].orchestra(mut b, t, g.mood, g.eye, g.look.sub(g.eye).unit(santa.UP), g.half, g.who)
+        if t.come > 0.001 { g.fiddler.draw(mut b) }
         return
     }
     let k = keyboard().p
@@ -56,7 +56,7 @@ pub fn Game.crowd(g: Game, mut b: santa.Batch) {
 pub fn Game.airs(g: Game, mut b: santa.Batch) {
     let new = g.clock - g.swapped
     if new < 1.6 {
-        let o = if g.song == APPASSIONATA { g.man.body(turn(g.at, g.clock, g.long)).chest.p } else { g.star().sub(santa.UP.scale(0.3)) }
+        let o = if g.song == APPASSIONATA { g.man.body(turn(g.at, g.clock, g.long)).chest.p } else { g.fiddler.face().sub(santa.UP.scale(0.3)) }
         for i in 0u32..46 {
             let a = 6.2831855 * rnd(i, 5)
             let r = 0.15 + (0.35 + 0.75 * rnd(i, 6)) * smooth(-0.6, 1.0, new)

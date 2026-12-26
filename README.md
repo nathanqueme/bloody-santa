@@ -24,15 +24,13 @@ Arrows or WASD steer, push and brake, space jumps, E does what the prompt says, 
 
 An evening out in a modern hall of golden wood. You are Santa, in the second row behind an elf and a child, in a full house of elves, reindeer, children and other Santas. A reindeer plays the finale of Beethoven's *Appassionata*, without its long repeat. Every note is struck by the finger that would play it, on the key it belongs to. Do not clap before the end.
 
-There is an orchestra too. With a soloist it plays the slow movement and the Rondo of Beethoven's violin concerto, and his second Romance. The menu chooses the piece.
+There is an orchestra too. With a soloist it plays the slow movement and the Rondo of Beethoven's violin concerto, and his second Romance. The evening goes on by itself: piano, concerto, Romance, and piano again, round and round. The menu goes straight to a piece.
 
 The Menu button (or Esc) has every view, who plays, and starting again. The pianist may be the reindeer, an elf, a child, the yeti, or Santa himself, while a reindeer keeps his seat. The keys 1 to 5 do it at once, even in the middle of a bar.
 
 Drag or use the arrows to look around. C (or the wheel) goes from behind Santa to a film of the concert, to the opera glasses, to right over the keys. Holding space claps and Enter skips to the music. The beginning and the end are filmed too, until you take hold of the picture. On a phone, buttons do the same. R and M are as above.
 
 The notes come from the edition Stelios Samelis typeset for the [Mutopia Project](https://www.mutopiaproject.org) (Mutopia-2007/03/12-937, CC0). `v3/score/make.py` turns it into `v3/core/score.blood`, with the fingering. No recording is used: the piano is synthesised.
-
-There is also a song: "La neige danse", a chanson in the manner of the forties with words and a tune of its own, for a singer in a red gown at an old microphone, with the words on the screen. Nobody was recorded for it either: `v3/core/voice.blood` makes the voice from a buzz, resonances and noise, one French sound after another.
 
 ## Santa Express, at `/v4`
 
@@ -62,8 +60,6 @@ The course, the sled's physics, the ragdolls, the blood, every 3D model, the cam
 | `v2/core/bout.blood` | the match on TV |
 | `v2/core/sound.blood` | river, wind, fire, crowd, coffee |
 | `v3/core/score.blood` | the finale, note by note, with dynamics, pedal and fingering |
-| `v3/core/chanson.blood` | the song: words, tune, the orchestra's part, and the singer |
-| `v3/core/voice.blood` | the singing voice |
 | `v3/core/cast.blood` | who is in it: the characters of the first two games, sitting, clapping or playing |
 | `v3/core/hands.blood` | the pianist's body and ten fingers |
 | `v3/core/piano.blood` | the concert grand and its 88 keys |
