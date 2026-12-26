@@ -87,7 +87,7 @@ pub fn Game.new() -> Game {
     let concerts: Vec<Concert> = [Concert.new(CONCERTO), Concert.new(ROMANCE)]
     let fiddler = concerts[0].fiddler(turn(70.0, 0.0, 900.0), DEER)
     Game {
-        tune: Tune.new(), hall: Hall.new(), grand: piano(), man: Pianist.new(), song: EVENING[0], long: LENGTH, concerts, desks: orchestra(), fiddler, at: 70.0, clock: 0.0, going: false, mood: Mood {}, view: FROM_SEAT, yaw: 0.0, nod: 0.0
+        tune: Tune.new(), hall: Hall.new(), grand: piano(), man: Pianist.new(), song: EVENING[0], long: LENGTH, concerts, desks: orchestra(), fiddler, at: 70.0, clock: 0.0, going: false, mood: Mood {}, view: FILM, yaw: 0.0, nod: 0.0
         eye: me, look: me.add(santa.v3(0.0, 0.0, 1.0)), half: 0.55, fixed: false, show: true, film: false, cut: 0, who: DEER, swapped: -9.0, clapping: false, hands: 0.0, cues: [], strikes: [], loops: [0.0; 3], next: 0, next_band: 0, beat: 0.0, cough: 9.0, sorry: 0.0, thanked: false
     }
 }
@@ -96,10 +96,10 @@ pub fn eyes() -> santa.V3 {
     let .Some(f) = seat(MY_ROW, MY_SEAT) else { return santa.v3(1.2, 1.9, -3.2) }
     f.world(santa.v3(0.0, EYES, 0.05))
 }
-/// Before the first note again: lights up, everybody chatting.
+/// Before the first note again: lights up, everybody chatting, and it is a film until the player picks another view.
 pub fn Game.start(mut g: Game) {
     g.seek(-EARLY)
-    g.view = FROM_SEAT
+    g.view = FILM
     g.yaw = 0.0
     g.nod = 0.0
     g.thanked = false
