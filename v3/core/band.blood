@@ -28,8 +28,8 @@ pub const HOW_UP: u32 = 16
 pub const CONCERTO: u32 = 0
 pub const ROMANCE: u32 = 1
 pub const APPASSIONATA: u32 = 2
-/// 3 asks for the rondo of the concerto. The song is in `chanson.blood`.
-pub const CHANSON: u32 = 4
+/// What is on: one after the other, each when the applause for the last is over, and round again.
+pub const EVENING: [u32; 3] = [APPASSIONATA, CONCERTO, ROMANCE]
 
 @derive(Copy)
 pub struct Tone {
@@ -71,8 +71,6 @@ pub struct Concert {
     beats: Vec<Beat>
     /// Eight a second: how loud it is.
     swell: Vec<f32>
-    /// What is sung, if anything is.
-    pub lines: Vec<Line>
 }
 priv fn Reader.three(mut r: Reader, from: [u8]) -> u32 {
     let a = r.pair(from)
@@ -110,7 +108,7 @@ pub fn Concert.new(which: u32) -> Concert {
     let one = which == CONCERTO
     let solo = if one { tones(CONCERTO_SOLO_NOTES, CONCERTO_SOLO, true) } else { tones(ROMANCE_SOLO_NOTES, ROMANCE_SOLO, true) }
     let band = if one { tones(CONCERTO_BAND_NOTES, CONCERTO_BAND, false) } else { tones(ROMANCE_BAND_NOTES, ROMANCE_BAND, false) }
-    let c = Concert { long: if one { CONCERTO_LONG } else { ROMANCE_LONG }, solo, band, strokes: [], beats: [], swell: [], lines: [] }
+    let c = Concert { long: if one { CONCERTO_LONG } else { ROMANCE_LONG }, solo, band, strokes: [], beats: [], swell: [] }
     let from = std.bytes.of_str(if one { CONCERTO_BEAT_TIMES } else { ROMANCE_BEAT_TIMES })
     let r = Reader { at: 0 }
     let now = 0u32

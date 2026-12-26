@@ -15,17 +15,16 @@
   body { font: 600 17px/1.3 ui-rounded, "SF Pro Rounded", "Avenir Next", system-ui, sans-serif; color: #fff; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
   button { font: inherit; color: #fff; border: 0; cursor: pointer; } button:focus-visible, a:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
   #view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; opacity: 0; transition: opacity .8s; }
-  .ready #view { opacity: 1; }
+  .ready #view { opacity: 1; } .ready.between #view { opacity: 0; }
   .card { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding: 0 20px max(9vh, 40px); text-align: center; text-shadow: 0 2px 18px #3a1c2abb; transition: opacity .5s; pointer-events: none; }
   h1 { margin: 0; font-size: clamp(52px, 10.5vw, 140px); line-height: .84; font-weight: 800; letter-spacing: -.045em; }
   .card p { margin: 14px 0 22px; font-size: clamp(16px, 2vw, 21px); }
   .card button { pointer-events: auto; font-size: 20px; font-weight: 700; background: #a83a24; border-radius: 99px; padding: 14px 34px; box-shadow: 0 8px 26px #4a1a1a66; } .card button:hover { background: #c04a30; }
-  .by { display: inline-flex; align-items: center; gap: 11px; margin-top: clamp(14px, 2.6vh, 26px); padding: 6px 20px 6px 6px; border-radius: 99px; color: #fff; background: #3a1f33b8; box-shadow: 0 6px 20px #3a1f3355; font-size: clamp(16px, 1.7vw, 21px); font-weight: 700; text-decoration: none; text-shadow: none; white-space: nowrap; } .by:hover { background: #3a1f33f0; } .by img { width: 38px; height: 38px; border-radius: 50%; display: block; } body:not(.play) .by { pointer-events: auto; }
+  .by { display: inline-flex; align-items: center; gap: 11px; margin: clamp(14px, 2.6vh, 26px) 0; padding: 6px 20px 6px 6px; border-radius: 99px; color: #fff; background: #3a1f33b8; box-shadow: 0 6px 20px #3a1f3355; font-size: clamp(16px, 1.7vw, 21px); font-weight: 700; text-decoration: none; text-shadow: none; white-space: nowrap; } .by:hover { background: #3a1f33f0; } .by img { width: 38px; height: 38px; border-radius: 50%; display: block; } body:not(.play) .by { pointer-events: auto; }
   small { display: block; margin-top: 16px; font-size: 14px; opacity: .9; }
   #note { position: fixed; inset: auto 20px 20px; text-align: center; pointer-events: none; }
   .play #title { opacity: 0; } .play #title button { pointer-events: none; }
   #toast { position: fixed; top: 13vh; left: 20px; right: 20px; text-align: center; font-size: clamp(24px, 3.4vw, 44px); font-weight: 800; letter-spacing: -.02em; line-height: 1.1; text-shadow: 0 2px 18px #000c; opacity: 0; pointer-events: none; transition: opacity .6s; } #toast.on { opacity: 1; } #toast::after { content: attr(data-small); display: block; margin-top: 8px; font-size: 17px; font-weight: 600; letter-spacing: 0; }
-  #words { position: fixed; left: 20px; right: 20px; bottom: calc(max(22px, env(safe-area-inset-bottom)) + 74px); text-align: center; font-family: Georgia, "Times New Roman", serif; font-style: italic; font-size: clamp(24px, 3.2vw, 42px); line-height: 1.15; color: #fff; text-shadow: 0 2px 4px #000c, 0 2px 20px #000c; opacity: 0; pointer-events: none; transition: opacity .3s; z-index: 1; white-space: pre-wrap; } .play #words.on { opacity: 1; } #words span { transition: color .12s; } #words .on { color: #ffd27a; }
   #tools { position: fixed; left: 0; right: 0; bottom: max(22px, env(safe-area-inset-bottom)); display: flex; justify-content: center; gap: 10px; opacity: 0; pointer-events: none; transition: opacity .6s; } .play #tools { opacity: 1; } .play.music #tools { opacity: .62; } #tools:hover { opacity: 1 !important; } .play #tools button { pointer-events: auto; }
   #tools button { display: flex; gap: 10px; align-items: center; padding: 9px 20px 9px 10px; border-radius: 99px; background: #2a1014d9; white-space: nowrap; touch-action: none; } #tools button:hover { background: #4a1c22ee; } #tools kbd { font: inherit; font-size: 13px; font-weight: 800; min-width: 28px; height: 28px; padding: 0 8px; box-sizing: border-box; border-radius: 9px; background: #e9b85e; color: #2a1014; display: grid; place-items: center; } #skip { display: none !important; } #skip.on { display: flex !important; }
   #sound { position: fixed; top: max(12px, env(safe-area-inset-top)); right: 16px; font-size: 14px; background: none; opacity: .75; padding: 8px; text-shadow: 0 1px 6px #000c; }
@@ -38,20 +37,17 @@
   #menu { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -46%); width: min(520px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; box-sizing: border-box; padding: 20px 22px 22px; border-radius: 26px; background: #2a1014f2; box-shadow: 0 18px 60px #0009; opacity: 0; visibility: hidden; transition: opacity .2s, transform .2s, visibility .2s; z-index: 3; } .menu.play #menu { opacity: 1; visibility: visible; transform: translate(-50%, -50%); }
   #menu b { display: block; margin: 0 0 9px; font-size: 15px; opacity: .8; } #menu .cast { justify-content: flex-start; margin: 0 0 18px; } #menu .cast:last-child { margin: 0; } #menu .cast button { background: #54262e; } #menu .cast button:hover { background: #6d333d; } #menu .cast button.on { background: #e9b85e; }
   #open { display: none; position: fixed; left: 16px; top: max(14px, env(safe-area-inset-top)); padding: 10px 20px; border-radius: 99px; background: #2a1014d9; z-index: 2; } #open:hover { background: #4a1c22; } .play #open { display: block; } .play #time { left: 118px; top: max(25px, env(safe-area-inset-top)); }
-  .play #title .cast { pointer-events: none; }
   .bar { position: fixed; left: 0; right: 0; top: 0; height: 9vh; background: #000; transform: translateY(-101%); transition: transform .8s; pointer-events: none; z-index: 0; } #title, #toast, #tools, #time, #sound { z-index: 1; } .bar.low { top: auto; bottom: 0; transform: translateY(101%); } .film .bar { transform: none; }
   @media (max-width: 560px) { #menu { padding: 16px; } .cast { gap: 7px; margin-bottom: 14px; } .cast button { padding: 10px 13px; font-size: 14px; } #menu .cast { margin-bottom: 14px; } .card p { margin: 10px 0 14px; } }
-  @media (max-width: 800px) { #words { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 124px); } }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
-<div class="card" id="title"><h1>Santa at<br>the Opera</h1><a class="by" href="https://x.com/nathanqueme" target="_blank" rel="noopener"><img src="me.jpg" alt=""><span>by @nathanqueme on 𝕏</span></a><p>You are Santa, in the second row. What will it be tonight, and who plays or sings?</p><div class="cast songs"></div><div class="cast who"></div><button id="start">Take your seat</button><small>Sound on. <span class="keysonly">Drag to look around, C to change view, Esc for the menu, space to clap.</span></small></div>
+<div class="card" id="title"><h1>Santa at<br>the Opera</h1><a class="by" href="https://x.com/nathanqueme" target="_blank" rel="noopener"><img src="me.jpg" alt=""><span>by @nathanqueme on 𝕏</span></a><button id="start">Take your seat</button></div>
 <div id="line"><i id="bar"></i></div><div id="time"></div>
 <div id="tools"><button id="closer"><kbd>C</kbd><span>Change view</span></button><button id="pianist"><kbd>P</kbd><span>Programme</span></button><button id="clap"><kbd>Space</kbd><span>Clap</span></button><button id="skip"><kbd>Enter</kbd><span>Skip to the music</span></button></div>
-<div id="menu"><b>View</b><div class="cast" id="views"></div><b>What is on tonight?</b><div class="cast songs" id="songs"></div><b>Who plays or sings?</b><div class="cast who"></div><b>Concert</b><div class="cast"><button id="again">Start again</button><button id="hush">Sound off</button><button id="close">Close</button></div></div><i class="bar"></i><i class="bar low"></i>
+<div id="menu"><b>View</b><div class="cast" id="views"></div><b>What is on?</b><div class="cast songs" id="songs"></div><b>Who plays?</b><div class="cast who"></div><b>Concert</b><div class="cast"><button id="again">Start again</button><button id="hush">Sound off</button><button id="close">Close</button></div></div><i class="bar"></i><i class="bar low"></i>
 <button id="open">Menu</button><button id="sound">sound on</button>
-<div id="words"></div>
 <div id="toast"></div>
 <div id="note"></div>
 <script>
