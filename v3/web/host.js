@@ -92,7 +92,7 @@ function begin() {
   say("Second row", "You are Santa. Drag to look around");
 }
 function again() { told = 0; document.body.classList.remove("menu"); sound.stop(); X.op_tell(H, 0); }
-const closer = () => { X.op_tell(H, 2); const film = last[7] > 0.5; if (last[0] < last[1]) say(VIEWS[film && view !== 1 ? view : (view + 1) % 4], "", 1300); }, skip = () => { if (last[0] < -4) X.op_tell(H, 1); }, clap = (on) => X.op_tell(H, on ? 3 : 4);
+const closer = () => { X.op_tell(H, 2); if (last[0] < last[1]) say(VIEWS[(view + 1) % 4], "", 1300); }, skip = () => { if (last[0] < -4) X.op_tell(H, 1); }, clap = (on) => X.op_tell(H, on ? 3 : 4);
 addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (/^(Arrow|Space|Enter)/.test(e.code)) e.preventDefault();

@@ -59,7 +59,7 @@ pub struct Game {
     pub half: f32
     /// Set by `peek`: a camera of its own, for looking at one thing.
     pub fixed: bool
-    /// The beginning and the end are filmed, unless the player would rather look for himself.
+    /// The view changes by itself: the beginning and the end are filmed, and between them we sit behind Santa. Until the player picks a view.
     pub show: bool
     /// It is a film just now, and which shot; 0 when it is not.
     pub film: bool
@@ -96,7 +96,7 @@ pub fn eyes() -> santa.V3 {
     let .Some(f) = seat(MY_ROW, MY_SEAT) else { return santa.v3(1.2, 1.9, -3.2) }
     f.world(santa.v3(0.0, EYES, 0.05))
 }
-/// Before the first note again: lights up, everybody chatting, and it is a film until the player picks another view.
+/// Before the first note again: lights up, everybody chatting, and it is a film until the music is well under way.
 pub fn Game.start(mut g: Game) {
     g.seek(-EARLY)
     g.view = FILM
@@ -106,7 +106,7 @@ pub fn Game.start(mut g: Game) {
     g.show = true
     g.cut = 0
 }
-/// The next piece, when the applause is over. The view stays as the player left it.
+/// The next piece, when the applause is over. It opens as a film too, unless the player has picked another place than Santa's seat.
 pub fn Game.carry_on(mut g: Game) {
     let i: u64 = 0
     while i < EVENING.len() && EVENING[i] != g.song { i += 1 }
@@ -114,6 +114,7 @@ pub fn Game.carry_on(mut g: Game) {
     g.long = g.length()
     g.thanked = false
     g.cut = 0
+    if g.view == FROM_SEAT { g.show = true }
     g.seek(-BETWEEN)
 }
 pub fn Game.length(g: Game) -> f32 { if g.song == APPASSIONATA { LENGTH } else { g.concerts[g.song.to_u64()].long } }
@@ -124,6 +125,7 @@ pub fn Game.play_song(mut g: Game, song: u32) {
     g.long = g.length()
     g.thanked = false
     g.cut = 0
+    if g.view == FROM_SEAT { g.show = true }
     if !g.going { g.seek(70.0); return }
     // A soloist waits for the orchestra; a hurried listener need not.
     g.seek(if song == 3 { RONDO - 1.2 } else { -5.5 })
@@ -144,10 +146,7 @@ pub fn Game.seek(mut g: Game, at: f32) {
 }
 /// Straight to the music.
 pub fn Game.skip(mut g: Game) { if g.at < -3.2 { g.seek(-2.6) } }
-pub fn Game.closer(mut g: Game) {
-    // Out of the opening film first, to where he would be anyway.
-    g.sit(if g.film && g.view != FILM { g.view } else { (g.view + 1) % VIEWS })
-}
+pub fn Game.closer(mut g: Game) { g.sit((g.view + 1) % VIEWS) }
 /// Straight to one of the views.
 pub fn Game.sit(mut g: Game, view: u32) {
     if view >= VIEWS { return }
@@ -169,6 +168,19 @@ pub fn Game.turn_head(mut g: Game, a: f32, b: f32) {
     g.nod = std.f32.clamp(g.nod + b * k, if g.view == FROM_SEAT { -0.55 } else { -0.4 }, if g.view == FROM_SEAT { 0.9 } else { 0.5 })
 }
 
+/// Seconds into a piece when the film gives way to the seat behind Santa, where the music itself takes a breath: after the chords that
+/// open the finale, in the first silence of the orchestra, at the end of the violin's first phrase.
+pub fn settled(song: u32) -> f32 { if song == APPASSIONATA { 4.7 } else if song == CONCERTO { 9.0 } else { 8.3 } }
+/// As long as the player leaves it alone: a film, then his seat, and a film again for the applause.
+priv fn Game.settle(mut g: Game) {
+    if !g.show { return }
+    let v = if g.at >= settled(g.song) && g.at <= g.long + 1.2 { FROM_SEAT } else { FILM }
+    if g.view == v { return }
+    g.view = v
+    g.yaw = 0.0
+    g.nod = 0.0
+}
+
 /// What the player does at this moment of the evening. The music ends at `end`.
 pub fn turn(at: f32, clock: f32, end: f32) -> Turn {
     let bow = std.f32.max(hump(at, -7.2, -4.9), std.f32.max(hump(at, end + 5.5, end + 9.0), std.f32.max(hump(at, end + 11.0, end + 14.5), hump(at, end + 17.0, end + 20.0))))
@@ -188,6 +200,7 @@ pub fn Game.update(mut g: Game, dt: f32) {
     g.at += dt
     if !g.going && g.at > g.long - 12.0 { g.seek(70.0) }
     if g.at > g.long + AFTER { g.carry_on() }
+    if g.going { g.settle() }
     let at = g.at
     let end = g.long
     let m = g.mood
@@ -288,7 +301,7 @@ priv fn Game.camera(mut g: Game, dt: f32) {
     let violin = g.song != APPASSIONATA
     let neck = g.fiddler.neck()
     let there = if violin { neck.p } else { g.man.focus(g.tune, g.at) }
-    g.film = g.view == FILM || g.show && filmed(g.at, g.long)
+    g.film = g.view == FILM
     if g.film {
         let s = if violin { shot_of_violin(g.at, g.long, neck, g.fiddler.face(), me, g.alone() > 0.5) } else { shot(g.at, g.long, there, me) }
         let new = g.cut != s.id + 1
