@@ -14,9 +14,6 @@ priv fn go(id: u32, half: f32, u: f32, a: santa.V3, b: santa.V3, c: santa.V3, d:
     let k = santa.mixf(u, smooth(0.0, 1.0, u), 0.7)
     Shot { eye: a.mix(b, k), look: c.mix(d, k), half, id }
 }
-/// The moments before the music and after it that are always filmed.
-pub fn filmed(at: f32, end: f32) -> bool { at < -2.7 || at > end + 1.2 && at < end + 29.0 }
-
 /// The shot for a moment of the evening. `hands` is where the pianist's are; `beside` the player's head.
 pub fn shot(at: f32, end: f32, hands: santa.V3, beside: santa.V3) -> Shot {
     let me = beside

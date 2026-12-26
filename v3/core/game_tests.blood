@@ -222,6 +222,44 @@ test "a whole evening with the violin, and the rondo by itself" {
     g.update(0.05)
     assert g.mood.clap > 0.1
 }
+test "it opens as a film, then we sit behind Santa, and the applause is a film again" {
+    let g = Game.new()
+    g.going = true
+    g.start()
+    for song in [APPASSIONATA, CONCERTO, ROMANCE] {
+        g.update(0.05)
+        assert g.song == song && g.film
+        g.seek(settled(song) - 0.2)
+        g.update(0.05)
+        assert g.film
+        run(mut g, 0.3)
+        assert !g.film && g.view == FROM_SEAT
+        // Looking round from the seat changes nothing about that.
+        g.turn_head(0.4, 0.0)
+        g.seek(g.long + 1.0)
+        run(mut g, 0.4)
+        assert g.film
+        g.seek(g.long + AFTER - 0.1)
+        run(mut g, 0.15)
+    }
+    // Whoever takes hold of the film sits down at once; the next piece opens as a film again.
+    g.turn_head(0.1, 0.0)
+    run(mut g, 0.2)
+    assert !g.film
+    g.carry_on()
+    g.update(0.05)
+    assert g.film
+    // A view of the player's own choice stays, whatever happens.
+    for v in [FILM, GLASSES, KEYS] {
+        g.sit(v)
+        g.seek(30.0)
+        g.update(0.05)
+        assert g.view == v
+        g.carry_on()
+        g.update(0.05)
+        assert g.view == v
+    }
+}
 test "the evening goes on by itself: piano, concerto, romance, piano, and a reindeer plays" {
     let g = Game.new()
     g.going = true
