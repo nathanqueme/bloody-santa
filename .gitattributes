@@ -1,2 +1,2 @@
 # Sheet music the concert is made from, not code: leave it out of the language label.
-*.ly linguist-detectable=false
+*.ly linguist-vendored -linguist-detectable
